@@ -1,4 +1,6 @@
+import { useEffect, useState } from 'react';
 import { Hash, Mail, MessageCircle } from '@/lib/lucide-react';
+import { safeAvatarDataUrl } from './hermes-presentation';
 import a2a from '@/assets/hermes-platforms/a2a.svg';
 import buzz from '@/assets/hermes-platforms/buzz.svg';
 import dingtalk from '@/assets/hermes-platforms/dingtalk.svg';
@@ -55,5 +57,25 @@ export function HermesPlatformIcon({ platform, large = false }: { platform: stri
       ? <img src={brand.src} alt="" draggable={false}
           className={brand.adaptive ? 'hermes-platform-mark hermes-platform-mark-adaptive' : 'hermes-platform-mark'} />
       : <Icon />}
+  </span>;
+}
+
+export function HermesBotAvatar({ platform, avatarDataUrl, name, large = false }: {
+  platform: string;
+  avatarDataUrl?: string | null;
+  name?: string | null;
+  large?: boolean;
+}) {
+  const validSrc = safeAvatarDataUrl(avatarDataUrl);
+  const [failedSrc, setFailedSrc] = useState<string | null>(null);
+  useEffect(() => {
+    setFailedSrc(null);
+  }, [validSrc]);
+  if (!validSrc || failedSrc === validSrc) {
+    return <HermesPlatformIcon platform={platform} large={large} />;
+  }
+  return <span className={`hermes-bot-avatar${large ? ' hermes-bot-avatar-large' : ''}`} data-hermes-bot-avatar={platform}>
+    <img src={validSrc} alt={name?.trim() || ''} draggable={false} className="hermes-bot-avatar-img" onError={() => setFailedSrc(validSrc)} />
+    <span className="hermes-bot-avatar-badge"><HermesPlatformIcon platform={platform} /></span>
   </span>;
 }

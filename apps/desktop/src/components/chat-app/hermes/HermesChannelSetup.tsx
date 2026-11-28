@@ -79,7 +79,8 @@ export function HermesChannelForm({ platform, connection, disabled, run, onSaved
   const [label, setLabel] = useState(connection?.label ?? '');
   const configured = connection?.configuredFields ?? [];
   const unavailable = platformAvailabilityKey(platform);
-  const changed = !connection || label.trim() !== connection.label || platform.fields.some((field) => Boolean(fields[field.key]?.trim()));
+  const credentialsChanged = platform.fields.some((field) => Boolean(fields[field.key]?.trim()));
+  const changed = !connection || label.trim() !== connection.label || credentialsChanged;
   const valid = !unavailable && platform.fields.every((field) => !field.required || Boolean(fields[field.key]?.trim()) || configured.includes(field.key));
   return <form className="hermes-manual-layout" data-hermes-manual data-account-ref={connection?.accountRef ?? ''} onSubmit={(event) => {
     event.preventDefault();
@@ -116,7 +117,7 @@ export function HermesChannelForm({ platform, connection, disabled, run, onSaved
       <div className="hermes-field"><Label htmlFor="hermes-connection-label">{t('hermes.connectionLabel')}</Label>
         <Input id="hermes-connection-label" value={label} maxLength={128} disabled={disabled} placeholder={platformDisplayName(platform.id, platform.label, t)} onChange={(event) => setLabel(event.target.value)} />
       </div>
-      {connection && changed && <p className="hermes-caption">{t('hermes.configRequiresPairing')}</p>}
+      {connection && credentialsChanged && <p className="hermes-caption">{t('hermes.configRequiresPairing')}</p>}
       <div className="hermes-form-actions"><Button type="submit" disabled={disabled || !valid || !changed}>{t('hermes.saveChannel')}</Button>
         <Button type="button" variant="ghost" disabled={disabled} onClick={onCancel}>{t('hermes.cancel')}</Button></div>
     </div>

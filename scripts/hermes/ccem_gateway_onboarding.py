@@ -51,6 +51,60 @@ def validate_begin(identifier, platform):
     return identifier
 
 
+def _clean_optional_text(value, maximum=120):
+    if not isinstance(value, str):
+        return None
+    cleaned = value.strip()
+    if not cleaned or len(cleaned) > maximum or any(ord(char) < 32 or ord(char) == 127 for char in cleaned):
+        return None
+    return cleaned
+
+
+def _clean_optional_https_url(value):
+    cleaned = _clean_optional_text(value, 2048)
+    if not cleaned:
+        return None
+    try:
+        parsed = urllib.parse.urlsplit(cleaned)
+    except ValueError:
+        return None
+    if (parsed.scheme != "https" or not parsed.hostname or parsed.port not in (None, 443)
+            or parsed.username or parsed.password or parsed.fragment):
+        return None
+    return cleaned
+
+
+def _optional_bot_profile(*mappings):
+    profile = {}
+    for mapping in mappings:
+        if not isinstance(mapping, dict):
+            continue
+        if "name" not in profile:
+            for key in ("bot_name", "app_name", "name", "nickname", "title"):
+                candidate = _clean_optional_text(mapping.get(key), 120)
+                if candidate:
+                    profile["name"] = candidate
+                    break
+        if "handle" not in profile:
+            for key in ("username", "bot_username", "handle"):
+                candidate = _clean_optional_text(mapping.get(key), 80)
+                if candidate:
+                    if key in ("username", "bot_username") and not candidate.startswith("@") and re.fullmatch(r"[A-Za-z0-9_]{3,64}", candidate):
+                        candidate = "@" + candidate
+                    profile["handle"] = candidate
+                    break
+        if "avatarUrl" not in profile:
+            for key in ("avatar_url", "avatar", "head_url", "headimgurl", "icon_url", "logo"):
+                candidate = _clean_optional_https_url(mapping.get(key))
+                if candidate:
+                    profile["avatarUrl"] = candidate
+                    break
+    handle = profile.get("handle", "")
+    if handle.startswith("@") and re.fullmatch(r"@[A-Za-z0-9_]{5,32}", handle):
+        profile.setdefault("openUrl", f"https://t.me/{handle[1:]}")
+    return profile or None
+
+
 def tls_context():
     # Portable Python cannot rely on a build-machine OpenSSL certificate path.
     try:
@@ -284,8 +338,12 @@ class WeComSetup:
                           "WECOM_SECRET": _text(info.get("secret"))}
             except ValueError:
                 raise SetupError("setup_credentials_missing") from None
+            profile = _optional_bot_profile(info, data)
             self.clear("consumed")
-            return {"id": identifier, "state": "ready", "platform": "wecom", "fields": fields}
+            response = {"id": identifier, "state": "ready", "platform": "wecom", "fields": fields}
+            if profile:
+                response["botProfile"] = profile
+            return response
         except (asyncio.CancelledError, SetupError):
             if self._current is session:
                 self.clear("failed")
@@ -380,8 +438,12 @@ class TelegramSetup(WeComSetup):
             token = data.get("token")
             if not isinstance(token, str) or len(token) > 4096 or not re.fullmatch(r"[0-9]+:[A-Za-z0-9_-]{30,}", token):
                 raise SetupError("setup_credentials_missing")
+            profile = _optional_bot_profile(data.get("bot") if isinstance(data.get("bot"), dict) else None, data)
             self.clear("consumed")
-            return {"id": identifier, "state": "ready", "platform": "telegram", "fields": {"TELEGRAM_BOT_TOKEN": token}}
+            response = {"id": identifier, "state": "ready", "platform": "telegram", "fields": {"TELEGRAM_BOT_TOKEN": token}}
+            if profile:
+                response["botProfile"] = profile
+            return response
         except (asyncio.CancelledError, SetupError):
             if self._current is session:
                 self.clear("failed")
@@ -483,8 +545,12 @@ class FeishuSetup(WeComSetup):
                           "FEISHU_DOMAIN": secret["domain"]}
             except SetupError:
                 raise SetupError("setup_credentials_missing") from None
+            profile = _optional_bot_profile(data.get("app_info") if isinstance(data.get("app_info"), dict) else None, data)
             self.clear("consumed")
-            return {"id": identifier, "state": "ready", "platform": self.platform, "fields": fields}
+            response = {"id": identifier, "state": "ready", "platform": self.platform, "fields": fields}
+            if profile:
+                response["botProfile"] = profile
+            return response
         except SetupError as error:
             self._check(session)
             if str(error) in ("setup_network_failed", "setup_request_timeout"):

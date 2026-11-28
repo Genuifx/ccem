@@ -11,10 +11,18 @@ export interface CronHermesDelivery {
   status: string;
 }
 
+export interface HermesBotProfile {
+  name?: string | null;
+  handle?: string | null;
+  avatarDataUrl?: string | null;
+  openUrl?: string | null;
+}
+
 export interface HermesNotificationTarget extends CronHermesNotification {
   accountRef: string;
   platform: string;
   label: string;
+  botProfile?: HermesBotProfile | null;
   chatId: string;
   threadId?: string | null;
   userId: string;
@@ -91,6 +99,7 @@ export interface HermesConnection {
   accountRef: string;
   platform: string;
   label: string;
+  botProfile?: HermesBotProfile | null;
   configuredFields: string[];
   enabled: boolean;
   conversationModel?: { envName: string; model: string } | null;
@@ -173,6 +182,7 @@ export interface HermesActionPayloads {
   cancelInstall: undefined;
   removeRuntime: undefined;
   configureChannel: { platform: string; fields: Record<string, string>; accountRef?: string; label?: string };
+  renameChannel: { accountRef: string; label: string };
   configureConversation: { accountRef: string; modelEnv: string };
   configureTools: { accountRef: string; toolsMode: 'native' | 'ccem' };
   refreshPlatforms: undefined;

@@ -257,3 +257,26 @@
 .hermes-onboarding-lead { font-size: 13px; color: hsl(var(--foreground)); line-height: 1.65; }
 .hermes-onboarding-pills { display: flex; flex-wrap: wrap; gap: 6px; }
 .hermes-onboarding-pills span { font-size: 11px; padding: 3px 9px; border-radius: 999px; background: hsl(var(--muted) / .7); color: hsl(var(--muted-foreground)); }
+.hermes-bot-avatar { position: relative; width: 40px; height: 40px; display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; }
+.hermes-bot-avatar-img { width: 100%; height: 100%; border-radius: 10px; object-fit: cover; display: block; border: 1px solid hsl(var(--border-subtle)); background: hsl(var(--surface)); user-select: none; }
+.hermes-bot-avatar-large { width: 48px; height: 48px; }
+.hermes-bot-avatar-large .hermes-bot-avatar-img { border-radius: 12px; }
+.hermes-bot-avatar-badge { position: absolute; right: -4px; bottom: -4px; display: inline-flex; border-radius: 999px; background: hsl(var(--surface-raised)); padding: 1.5px; box-shadow: 0 1px 3px hsl(var(--foreground) / .14); }
+.hermes-bot-avatar-badge .hermes-platform-icon { width: 16px; height: 16px; border-radius: 999px; background: hsl(var(--muted)); }
+.hermes-bot-avatar-badge .hermes-platform-icon svg, .hermes-bot-avatar-badge .hermes-platform-mark { width: 11px; height: 11px; }
+.hermes-bot-avatar-large .hermes-bot-avatar-badge .hermes-platform-icon { width: 18px; height: 18px; }
+.hermes-bot-avatar-large .hermes-bot-avatar-badge .hermes-platform-icon svg, .hermes-bot-avatar-large .hermes-bot-avatar-badge .hermes-platform-mark { width: 12px; height: 12px; }
+.hermes-bot-identity-card { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; padding: 12px 14px; margin-bottom: 14px; border-radius: 10px; border: 1px solid hsl(var(--border-subtle)); background: hsl(var(--muted) / .28); }
+.hermes-bot-identity-main { display: flex; align-items: center; gap: 12px; min-width: 0; flex: 1; }
+.hermes-bot-identity-copy { min-width: 0; flex: 1; }
+.hermes-bot-identity-title-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.hermes-bot-identity-title-row h4 { font-size: 14px; font-weight: 600; overflow-wrap: anywhere; }
+.hermes-bot-identity-meta { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; margin-top: 3px; font-size: 12px; color: hsl(var(--muted-foreground)); }
+.hermes-bot-handle-chip { display: inline-flex; align-items: center; gap: 4px; padding: 1px 7px; border-radius: 5px; background: hsl(var(--surface)); border: 1px solid hsl(var(--border-subtle)); font-family: monospace; font-size: 11px; color: hsl(var(--foreground)); cursor: pointer; }
+.hermes-bot-handle-chip:hover { border-color: hsl(var(--primary) / .45); }
+.hermes-bot-handle-chip svg { width: 11px; height: 11px; color: hsl(var(--muted-foreground)); }
+.hermes-rename-row { display: flex; align-items: center; gap: 6px; margin-top: 8px; width: 100%; }
+.hermes-rename-row input { height: 32px; font-size: 12.5px; flex: 1; min-width: 0; }
+.hermes-open-bot-link { display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 11px; border-radius: 7px; border: 1px solid hsl(var(--primary) / .3); background: hsl(var(--primary) / .08); color: hsl(var(--primary)); font-size: 12px; font-weight: 500; text-decoration: none; white-space: nowrap; flex-shrink: 0; }
+.hermes-open-bot-link:hover { background: hsl(var(--primary) / .14); }
+.hermes-open-bot-link svg { width: 13px; height: 13px; }

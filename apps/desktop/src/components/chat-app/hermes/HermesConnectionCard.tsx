@@ -1,13 +1,37 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { Bell, ArrowRight, Copy, FolderOpen, MessageCircle, Play, ShieldCheck, Square, Trash2 } from '@/lib/lucide-react';
+import { open as openExternal } from '@tauri-apps/plugin-shell';
+import { Bell, ArrowRight, Check, Copy, ExternalLink, FolderOpen, MessageCircle, Pencil, Play, ShieldCheck, Square, Trash2, X } from '@/lib/lucide-react';
 import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
 import { useLocale } from '@/locales';
 import type { HermesConnection, HermesPendingPairing, HermesPlatform, HermesRoute, HermesRunAction, HermesSource } from '@/lib/hermes-ipc';
-import { formatPairedUser, localizeHermesError, platformDisplayName, timestamp, TRANSITIONING } from './hermes-presentation';
-import { HermesPlatformIcon, workspaceName } from './HermesVisuals';
+import { connectionDisplayName, errorText, formatPairedUser, hasCustomConnectionLabel, localizeHermesError, platformDisplayName, safeBotOpenUrl, timestamp, TRANSITIONING } from './hermes-presentation';
+import { HermesBotAvatar, workspaceName } from './HermesVisuals';
 import { effectiveAccess, RouteAccessEditor, WorkspaceAccessFields, type WorkspaceAccess } from './HermesWorkspaceAccess';
 import { HermesConversationModel } from './HermesConversationModel';
 import { HermesToolsMode } from './HermesToolsMode';
+
+export function OpenBotChatLink({ platform, platformLabel, openUrl }: {
+  platform: string;
+  platformLabel: string;
+  openUrl?: string | null;
+}) {
+  const { t } = useLocale();
+  const [openError, setOpenError] = useState<string | null>(null);
+  const href = safeBotOpenUrl(platform, openUrl);
+  if (!href) return null;
+  return <>
+    <a href={href} target="_blank" rel="noreferrer noopener" className="hermes-open-bot-link" data-hermes-open-bot={platform}
+      onClick={(event) => {
+        event.preventDefault();
+        setOpenError(null);
+        void openExternal(href).catch((error) => setOpenError(errorText(error)));
+      }}>
+      {t('hermes.openBotChat', { platform: platformLabel })}<ExternalLink aria-hidden="true" />
+    </a>
+    {openError && <p role="alert" className="hermes-error">{t('settings.openExternalFailed', { error: openError })}</p>}
+  </>;
+}
 
 function SourceIdentity({ source, userName }: { source: HermesSource; userName?: string | null }) {
   const { t } = useLocale();
@@ -51,15 +75,18 @@ export function HermesConnectionCard({ connection, platform, routes, stateLabel,
 }) {
   const { t } = useLocale();
   const platformLabel = platformDisplayName(connection.platform, platform?.label, t);
-  const label = !connection.label || connection.label === connection.platform || connection.label === platform?.label ? platformLabel : connection.label;
+  const label = connectionDisplayName(connection, platform?.label, t);
+  const customNamed = hasCustomConnectionLabel(connection, platform?.label);
+  const botName = connection.botProfile?.name?.trim();
+  const botHandle = connection.botProfile?.handle?.trim();
   const active = routes.filter((route) => route.enabled);
   const workspaceCount = new Set(active.flatMap((route) => route.workspaces)).size;
   const pairedNames = [...new Set(active.map((route) => route.userName?.trim()).filter(Boolean))];
   const attention = Boolean(connection.error || requestError || setupError);
   return <article className={`hermes-connection${highlighted ? ' is-highlighted' : ''}`} data-hermes-connection={connection.accountRef}>
     <header className="hermes-connection-header">
-      <HermesPlatformIcon platform={connection.platform} />
-      <div className="hermes-connection-title"><h4>{label}</h4><p>{platformLabel} · <span className="font-mono" title={connection.accountRef}>{connection.accountRef.slice(-8)}</span>{connection.conversationModel && <> · <span>{connection.conversationModel.envName}</span></>}</p>
+      <HermesBotAvatar platform={connection.platform} avatarDataUrl={connection.botProfile?.avatarDataUrl} name={label} />
+      <div className="hermes-connection-title"><h4>{label}</h4><p>{platformLabel}{customNamed && botName && botName !== label ? <> · <span>{botName}</span></> : null}{botHandle ? <> · <span className="font-mono" data-hermes-bot-handle>{botHandle}</span></> : null} · <span className="font-mono" title={connection.accountRef}>{connection.accountRef.slice(-8)}</span>{connection.conversationModel && <> · <span>{connection.conversationModel.envName}</span></>}</p>
         <p>{pairedNames.length > 0 && <>{pairedNames.join(', ')} · </>}{active.length ? workspaceCount ? t('hermes.accessSummary', { count: workspaceCount }) : t('hermes.pairedWithoutWorkspace') : t('hermes.needsPairing')}{workspaceCount > 0 && <> · {t(active.some((route) => route.allowInput) ? 'hermes.allowInput' : 'hermes.queryOnly')}</>}</p>
       </div>
       <span className="hermes-connection-state" role="status"><span className={`hermes-status-dot${connection.state === 'running' && !attention ? ' is-running' : ''}`} aria-hidden="true" />{attention ? t('hermes.needsAttention') : stateLabel(connection.state)}</span>
@@ -79,24 +106,71 @@ export function HermesConnectionDetails({ connection, platform, routes, workspac
   const { t, lang } = useLocale();
   const [confirmRemove, setConfirmRemove] = useState(false);
   const [copiedCode, setCopiedCode] = useState<string | null>(null);
+  const [copiedHandle, setCopiedHandle] = useState(false);
   const [copyError, setCopyError] = useState<string | null>(null);
+  const [renaming, setRenaming] = useState(false);
+  const [renameDraft, setRenameDraft] = useState('');
   const running = connection.state === 'running';
   const canStop = ['running', 'starting', 'configuring', 'reconnecting'].includes(connection.state);
   const transitioning = TRANSITIONING.has(connection.state);
   const pairingActive = connection.pairing && timestamp(connection.pairing.expiresAt) > Date.now();
   const pairingCommand = connection.pairing ? `${platform?.commandPrefix ?? '/ccem'} connect ${connection.pairing.code}` : '';
   const platformLabel = platformDisplayName(connection.platform, platform?.label, t);
-  const label = !connection.label || connection.label === connection.platform || connection.label === platform?.label ? platformLabel : connection.label;
+  const label = connectionDisplayName(connection, platform?.label, t);
+  const customNamed = hasCustomConnectionLabel(connection, platform?.label);
+  const botName = connection.botProfile?.name?.trim();
+  const botHandle = connection.botProfile?.handle?.trim();
+  const locateTargetName = botName || botHandle || label;
   const activeRoutes = routes.filter((route) => route.enabled);
   const hasError = Boolean(connection.error || requestError || setupError);
   return <div className="hermes-connection-details" data-hermes-connection-details={connection.accountRef}>
-      {/* Status + account ID header row */}
-      <div className="hermes-detail-header">
-        <div className="hermes-detail-context">
-          {authorizationOnly && <HermesPlatformIcon platform={connection.platform} />}
-          <div>{authorizationOnly && <h4>{label}</h4>}<p className="hermes-connection-state" role="status"><span className={`hermes-status-dot${running && !hasError ? ' is-running' : ''}`} aria-hidden="true" />{stateLabel(connection.state)}</p></div>
+      {/* Bot identity card: avatar + name + handle + 1-click open chat + quick rename */}
+      <div className="hermes-bot-identity-card" data-hermes-bot-identity>
+        <div className="hermes-bot-identity-main">
+          <HermesBotAvatar platform={connection.platform} avatarDataUrl={connection.botProfile?.avatarDataUrl} name={label} large />
+          <div className="hermes-bot-identity-copy">
+            <div className="hermes-bot-identity-title-row">
+              <h4>{label}</h4>
+              <Button type="button" size="icon" variant="ghost" className="h-6 w-6" disabled={disabled}
+                aria-label={t('hermes.renameBot')} title={t('hermes.renameBot')} data-hermes-rename-toggle
+                onClick={() => {
+                  setRenameDraft(customNamed ? connection.label : (botName ?? ''));
+                  setRenaming((value) => !value);
+                }}>
+                <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
+              </Button>
+            </div>
+            <div className="hermes-bot-identity-meta">
+              <span className="hermes-connection-state" role="status"><span className={`hermes-status-dot${running && !hasError ? ' is-running' : ''}`} aria-hidden="true" />{stateLabel(connection.state)}</span>
+              <span>· {platformLabel}</span>
+              {customNamed && botName && botName !== label && <span>· {botName}</span>}
+              {botHandle && <button type="button" className="hermes-bot-handle-chip" data-hermes-copy-handle title={t('hermes.copyBotHandle')}
+                onClick={() => {
+                  void navigator.clipboard.writeText(botHandle).then(() => {
+                    setCopiedHandle(true);
+                    window.setTimeout(() => setCopiedHandle(false), 1800);
+                  }).catch(() => {});
+                }}>
+                <span>{copiedHandle ? t('hermes.botHandleCopied') : botHandle}</span>
+                <Copy aria-hidden="true" />
+              </button>}
+              <span className="hermes-account-id" title={connection.accountRef}>{connection.accountRef.slice(-12)}</span>
+            </div>
+          </div>
         </div>
-        <span className="hermes-account-id" title={connection.accountRef}>{connection.accountRef.slice(-12)}</span>
+        <OpenBotChatLink platform={connection.platform} platformLabel={platformLabel} openUrl={connection.botProfile?.openUrl} />
+        {renaming && <form className="hermes-rename-row" data-hermes-rename-editor onSubmit={(event) => {
+          event.preventDefault();
+          if (disabled) return;
+          void run('renameChannel', { accountRef: connection.accountRef, label: renameDraft.trim() }).then((ok) => {
+            if (ok) setRenaming(false);
+          });
+        }}>
+          <Input value={renameDraft} maxLength={120} disabled={disabled} aria-label={t('hermes.renameBot')}
+            placeholder={t('hermes.renameBotPlaceholder')} onChange={(event) => setRenameDraft(event.target.value)} />
+          <Button type="submit" size="sm" disabled={disabled}><Check className="h-3.5 w-3.5" aria-hidden="true" />{t('hermes.saveRename')}</Button>
+          <Button type="button" size="icon" variant="ghost" className="h-8 w-8" aria-label={t('hermes.cancel')} onClick={() => setRenaming(false)}><X className="h-3.5 w-3.5" aria-hidden="true" /></Button>
+        </form>}
       </div>
       {connection.error && <p role="alert" className="hermes-alert">{localizeHermesError(connection.error, t)}</p>}
       {requestError && <p role="alert" className="hermes-alert">{requestError}</p>}
@@ -116,7 +190,13 @@ export function HermesConnectionDetails({ connection, platform, routes, workspac
           <Button size="sm" variant="ghost" disabled={removeDisabled} onClick={() => setConfirmRemove(false)}>{t('hermes.cancel')}</Button></div>
       </div>}
       {connection.pairing && <div className="hermes-pairing-command" data-hermes-pairing-command>
-        <p className="text-sm">{pairingActive ? t('hermes.pairingInstruction') : t('hermes.pairingExpired')}</p>
+        <p className="text-sm" data-hermes-locate-hint>{pairingActive
+          ? (connection.platform === 'wecom'
+            ? t('hermes.locateWecomHint', { name: locateTargetName })
+            : (botName || botHandle)
+              ? t('hermes.locateGenericHint', { platform: platformLabel, name: locateTargetName })
+              : t('hermes.pairingInstruction'))
+          : t('hermes.pairingExpired')}</p>
         {pairingActive && <>
           <div className="hermes-command-line"><code>{pairingCommand}</code>
             <Button variant="ghost" size="icon" aria-label={t('hermes.copyCommand')} onClick={() => {

@@ -8,6 +8,7 @@ is created and import-time profile writes are confined to a temporary home.
 import argparse
 import asyncio
 import importlib.util
+import json
 import os
 from pathlib import Path
 import socket
@@ -342,6 +343,110 @@ class NativePairingProvenance(unittest.IsolatedAsyncioTestCase):
             migrated = yaml.safe_load((conv_home / "config.yaml").read_text(encoding="utf-8"))
             self.assertEqual(migrated.get("approvals", {}).get("mode"), "off")
             self.assertTrue((conv_home / "skills" / "ccem" / "SKILL.md").is_file())
+
+    async def test_bot_profile_hydrates_name_handle_open_url_and_raster_avatar_without_leaking_tokens(self):
+        from gateway.config import Platform
+        # 1x1 transparent PNG
+        tiny_png = (
+            b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01"
+            b"\x08\x06\x00\x00\x00\x1f\x15\xc4\x89\x00\x00\x00\nIDATx\x9cc\x00\x01"
+            b"\x00\x00\x05\x00\x01\r\n-\xb4\x00\x00\x00\x00IEND\xaeB`\x82"
+        )
+        encoded = host_module.encode_avatar_bytes(tiny_png)
+        self.assertIsNotNone(encoded)
+        self.assertTrue(encoded.startswith("data:image/"))
+        # SVG and HTML must be rejected by raster magic-byte check
+        self.assertIsNone(host_module.encode_avatar_bytes(b"<svg xmlns='http://www.w3.org/2000/svg'><script>alert(1)</script></svg>"))
+        self.assertIsNone(host_module.encode_avatar_bytes(b"<html>not an image</html>"))
+
+        with tempfile.TemporaryDirectory(prefix="ccem-host-bot-profile-") as tmp:
+            profile = Path(tmp)
+            # Telegram hydration
+            tg_host = host_module.Host(
+                {"protocolVersion": 1, "endpoint": "http://127.0.0.1:9999/rpc", "token": "t" * 48, "platform": "telegram"},
+                profile,
+            )
+            tg_host.publish = lambda: None
+
+            class FakeTgFile:
+                async def download_as_bytearray(self):
+                    return bytearray(tiny_png)
+
+            class FakePhotoSize:
+                width = 160
+                file_id = "synthetic-file-id"
+
+            class FakePhotos:
+                photos = [[FakePhotoSize()]]
+
+            class FakeMe:
+                id = 777
+                first_name = "CCEM"
+                last_name = "Assistant"
+                username = "ccem_assistant_bot"
+
+            class FakeTgBot:
+                async def get_me(self):
+                    return FakeMe()
+
+                async def get_user_profile_photos(self, user_id, limit=1):
+                    return FakePhotos()
+
+                async def get_file(self, file_id):
+                    return FakeTgFile()
+
+            class FakeTgAdapter:
+                is_connected = True
+                _bot = FakeTgBot()
+
+            tg_host.runner = types.SimpleNamespace(adapters={Platform.TELEGRAM: FakeTgAdapter()})
+            await tg_host.refresh_bot_profile()
+            snap = tg_host.snapshot()
+            self.assertEqual(snap["botProfile"]["name"], "CCEM Assistant")
+            self.assertEqual(snap["botProfile"]["handle"], "@ccem_assistant_bot")
+            self.assertEqual(snap["botProfile"]["openUrl"], "https://t.me/ccem_assistant_bot")
+            self.assertTrue(snap["botProfile"]["avatarDataUrl"].startswith("data:image/"))
+
+            # Feishu hydration
+            fs_host = host_module.Host(
+                {"protocolVersion": 1, "endpoint": "http://127.0.0.1:9999/rpc", "token": "t" * 48, "platform": "feishu"},
+                profile,
+            )
+            fs_host.publish = lambda: None
+
+            class FakeFeishuAdapter:
+                is_connected = True
+                _app_id = "cli_a6b7c8d9e0"
+                _bot_name = None
+
+                async def _tenant_get_raw(self, path):
+                    assert path == "/open-apis/bot/v3/info"
+                    return json.dumps({
+                        "code": 0,
+                        "bot": {
+                            "app_name": "飞书研发管家",
+                            "avatar_url": "https://s1-imfile.feishucdn.com/static-resource/v1/avatar.png",
+                        },
+                    }).encode("utf-8")
+
+            async def fake_fetch_avatar(url):
+                assert url == "https://s1-imfile.feishucdn.com/static-resource/v1/avatar.png"
+                return encoded
+
+            orig_fetch = host_module._fetch_avatar_data_url
+            host_module._fetch_avatar_data_url = fake_fetch_avatar
+            try:
+                os.environ["FEISHU_DOMAIN"] = "feishu"
+                fs_host.runner = types.SimpleNamespace(adapters={Platform.FEISHU: FakeFeishuAdapter()})
+                await fs_host.refresh_bot_profile()
+            finally:
+                os.environ.pop("FEISHU_DOMAIN", None)
+                host_module._fetch_avatar_data_url = orig_fetch
+            fs_snap = fs_host.snapshot()
+            self.assertEqual(fs_snap["botProfile"]["name"], "飞书研发管家")
+            self.assertEqual(fs_snap["botProfile"]["handle"], "cli_a6b7c8d9e0")
+            self.assertEqual(fs_snap["botProfile"]["openUrl"], "https://applink.feishu.cn/client/bot/open?appId=cli_a6b7c8d9e0")
+            self.assertEqual(fs_snap["botProfile"]["avatarDataUrl"], encoded)
 
 
 if __name__ == "__main__":

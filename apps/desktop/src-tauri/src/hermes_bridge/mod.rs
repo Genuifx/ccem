@@ -34,7 +34,10 @@ use std::{
     thread,
     time::Duration,
 };
-use store::{digest, now, random_id, ConnectionRecord, Delivery, Route, Source, Store};
+use store::{
+    digest, now, random_id, sanitize_bot_profile, BotProfile, ConnectionRecord, Delivery, Route,
+    Source, Store,
+};
 use tauri::{AppHandle, Manager};
 
 struct OwnedGateway {
@@ -175,9 +178,25 @@ impl HermesBridgeManager {
             result["installer"]["state"] = json!("checking");
         }
         if self.root.join("bridge.sqlite3").exists() {
+            let live_snapshots: HashMap<String, Value> = self
+                .gateways
+                .lock()
+                .unwrap()
+                .iter()
+                .map(|(acc, g)| (acc.clone(), g.process.snapshot()))
+                .collect();
             let records = self.with_store(|s| {
                 let routes = s.routes()?;
                 let conns = s.connections()?;
+                let mut profiles = HashMap::new();
+                for conn in &conns {
+                    let profile = resolve_bot_profile_in_store(
+                        s,
+                        conn,
+                        live_snapshots.get(&conn.account_ref),
+                    );
+                    profiles.insert(conn.account_ref.clone(), profile);
+                }
                 result["operations"] = json!(s.operations()?.into_iter().take(30).map(|op| {
                     let route = routes.iter().find(|r| r.id == op.route_id);
                     let account = route.map(|r| &r.source.account_ref);
@@ -186,7 +205,7 @@ impl HermesBridgeManager {
                     json!({
                         "id": op.id,
                         "accountRef": account,
-                        "botLabel": conn.map(|c| &c.label),
+                        "botLabel": conn.map(|c| effective_bot_label(c, profiles.get(&c.account_ref))),
                         "platform": conn.map(|c| &c.platform).or_else(|| route.map(|r| &r.source.platform)),
                         "runtimeId": op.runtime_id,
                         "sessionTitle": session_title,
@@ -211,25 +230,28 @@ impl HermesBridgeManager {
                         "generation": d.generation,
                         "status": d.status,
                         "createdAt": d.created_at,
-                        "botLabel": conn.map(|c| &c.label),
+                        "botLabel": conn.map(|c| effective_bot_label(c, profiles.get(&c.account_ref))),
                         "platform": conn.map(|c| &c.platform).or_else(|| route.map(|r| &r.source.platform)),
                         "preview": preview,
                         "retryable": retryable,
                     })
                 }).collect::<Vec<_>>());
-                Ok(conns)
+                Ok((conns, profiles))
             });
             match records {
-                Ok(records) => {
+                Ok((records, profiles)) => {
                     result["connections"] = json!(records
                         .iter()
                         .map(|record| {
                             let mut public = record.public_status();
+                            public["botProfile"] = profiles
+                                .get(&record.account_ref)
+                                .map(BotProfile::public_value)
+                                .unwrap_or(Value::Null);
                             public["conversationModel"] = self.conversation_model(&record.account_ref).unwrap_or(Value::Null);
                             public["toolsMode"] = json!(self.conversation_tools_mode(&record.account_ref).unwrap_or_else(|_| "ccem".into()));
                             public["nativeToolsAvailable"] = json!(self.native_tools_available(&record.account_ref));
-                            if let Ok(process) = self.connection_process(&record.account_ref) {
-                                let snapshot = process.snapshot();
+                            if let Some(snapshot) = live_snapshots.get(&record.account_ref) {
                                 public["state"] = snapshot["state"].clone();
                                 public["error"] = snapshot["error"].clone();
                                 public["pending"] = snapshot["pending"]
@@ -364,10 +386,14 @@ impl HermesBridgeManager {
         let port = app
             .state::<Arc<ExternalControlManager>>()
             .start(app.clone())?;
-        let instance = self.with_store(|s| {
+        let (instance, initial_profile) = self.with_store(|s| {
             let instance = s.setting("instance")?.unwrap_or_else(random_id);
             s.set_setting("instance", &instance)?;
-            Ok(instance)
+            let profile = connection
+                .and_then(|c| s.bot_profile(&c.account_ref).ok().flatten())
+                .map(|p| json!(p))
+                .unwrap_or(Value::Null);
+            Ok((instance, profile))
         })?;
         let fields = connection
             .map(|c| decode_fields(&c.cipher))
@@ -379,7 +405,7 @@ impl HermesBridgeManager {
             .unwrap_or("discovery");
         let token = random_id();
         let tools_mode = self.conversation_tools_mode(account)?;
-        let boot = json!({"protocolVersion":1,"instanceId":instance,"accountRef":account,"endpoint":format!("http://127.0.0.1:{port}/rpc"),"token":token,"platform":connection.map(|c| &c.platform),"fields":fields,"connect":connection.is_some(),"toolsMode":tools_mode});
+        let boot = json!({"protocolVersion":1,"instanceId":instance,"accountRef":account,"endpoint":format!("http://127.0.0.1:{port}/rpc"),"token":token,"platform":connection.map(|c| &c.platform),"fields":fields,"connect":connection.is_some(),"toolsMode":tools_mode,"botProfile":initial_profile});
         let launch = &lease.launch;
         let host_script = if launch.host.starts_with(self.root.join("runtime")) {
             self.ensure_bundled_host_scripts()?
@@ -493,6 +519,15 @@ impl HermesBridgeManager {
                 let mut result = self.status();
                 result["configuredAccountRef"] = json!(account_ref);
                 return Ok(result);
+            }
+            "renameChannel" => {
+                let account = payload["accountRef"]
+                    .as_str()
+                    .ok_or("account_ref_required")?;
+                let label = payload["label"]
+                    .as_str()
+                    .ok_or("invalid_connection_label")?;
+                self.with_store(|s| s.rename_connection(account, label).map(|_| ()))?;
             }
             "refreshPlatforms" => {
                 if self.setup_in_progress() {
@@ -1228,6 +1263,78 @@ fn apply_connection_error(public: &mut Value, error: &str) {
 }
 fn decode_fields(cipher: &str) -> Result<serde_json::Map<String, Value>, String> {
     serde_json::from_str(&crypto::decrypt(cipher)?).map_err(|_| "channel_config_corrupt".into())
+}
+
+pub(super) fn derived_bot_profile_hints(platform: &str, cipher: &str) -> BotProfile {
+    let Ok(fields) = decode_fields(cipher) else {
+        return BotProfile::default();
+    };
+    match platform {
+        "wecom" => {
+            let bot_id = fields.get("WECOM_BOT_ID").and_then(Value::as_str);
+            sanitize_bot_profile("wecom", &json!({ "handle": bot_id }))
+        }
+        "feishu" => {
+            let app_id = fields
+                .get("FEISHU_APP_ID")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .unwrap_or("");
+            let domain = fields
+                .get("FEISHU_DOMAIN")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .unwrap_or("feishu");
+            let host = if domain.eq_ignore_ascii_case("lark") {
+                "applink.larksuite.com"
+            } else {
+                "applink.feishu.cn"
+            };
+            let open_url = (!app_id.is_empty())
+                .then(|| format!("https://{host}/client/bot/open?appId={app_id}"));
+            sanitize_bot_profile(
+                "feishu",
+                &json!({ "handle": app_id, "openUrl": open_url }),
+            )
+        }
+        _ => BotProfile::default(),
+    }
+}
+
+pub(super) fn resolve_bot_profile_in_store(
+    store: &mut Store,
+    record: &ConnectionRecord,
+    live_snapshot: Option<&Value>,
+) -> BotProfile {
+    let mut persisted = store
+        .bot_profile(&record.account_ref)
+        .ok()
+        .flatten()
+        .unwrap_or_default();
+    let before = persisted.clone();
+    if let Some(snap) = live_snapshot {
+        let live = sanitize_bot_profile(&record.platform, &snap["botProfile"]);
+        persisted.merge_from(&live);
+    }
+    if persisted != before && !persisted.is_empty() {
+        let _ = store.save_bot_profile(&record.account_ref, &persisted);
+    }
+    let mut effective = derived_bot_profile_hints(&record.platform, &record.cipher);
+    effective.merge_from(&persisted);
+    effective
+}
+
+pub(super) fn effective_bot_label(
+    record: &ConnectionRecord,
+    profile: Option<&BotProfile>,
+) -> String {
+    if !record.label.trim().is_empty() && record.label != record.platform {
+        record.label.clone()
+    } else {
+        profile
+            .and_then(|p| p.name.clone())
+            .unwrap_or_else(|| record.label.clone())
+    }
 }
 fn make_delivery(route: &Route, event: &str, text: String) -> Delivery {
     Delivery {

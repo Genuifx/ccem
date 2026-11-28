@@ -420,6 +420,8 @@ impl HermesBridgeManager {
                 _ => return Err("setup_invalid_response".into()),
             }
             let fields = complete_credentials(id, platform, &reply)?;
+            let initial_profile =
+                super::store::sanitize_bot_profile(platform, &reply["botProfile"]);
             let cipher = crypto::encrypt(
                 &serde_json::to_string(&fields).map_err(|_| "setup_invalid_credentials")?,
             )?;
@@ -442,14 +444,18 @@ impl HermesBridgeManager {
                     .unwrap_or(json!({}));
                 self.ensure_unique_connection_locked(platform, &fields, None, &meta)?;
                 let connection = self.with_store(|s| {
-                    s.save_connection(
+                    let saved = s.save_connection(
                         None,
                         platform,
                         None,
                         &cipher,
                         &fields.keys().cloned().collect::<Vec<_>>(),
                         true,
-                    )
+                    )?;
+                    if !initial_profile.is_empty() {
+                        s.save_bot_profile(&saved.account_ref, &initial_profile)?;
+                    }
+                    Ok(saved)
                 })?;
                 // The credentials and new identity commit together; existing
                 // connections and their authorizations remain untouched.

@@ -1,7 +1,7 @@
 import { Check } from '@/lib/lucide-react';
 import { useLocale } from '@/locales';
 
-export { HermesPlatformIcon } from './HermesPlatformIcon';
+export { HermesBotAvatar, HermesPlatformIcon } from './HermesPlatformIcon';
 
 export function HermesSteps({ current }: { current: 1 | 2 | 3 }) {
   const { t } = useLocale();

@@ -1,4 +1,4 @@
-import type { HermesPlatform } from '@/lib/hermes-ipc';
+import type { HermesBotProfile, HermesPlatform } from '@/lib/hermes-ipc';
 
 export const INSTALLING = new Set(['checking', 'downloading', 'verifying', 'extracting', 'health_check', 'verifying_final', 'activating']);
 export const TRANSITIONING = new Set(['starting', 'stopping', 'configuring', 'reconnecting']);
@@ -117,4 +117,60 @@ export function platformDisplayName(id: string, label: string | undefined, t: (k
   if (id === 'wecom') return t('hermes.platformWecom');
   if (id === 'feishu') return t('hermes.platformFeishu');
   return label || id;
+}
+
+const AVATAR_DATA_URL_RE = /^data:image\/(?:png|jpeg|webp|gif);base64,[A-Za-z0-9+/=]{16,}$/;
+
+export function safeAvatarDataUrl(value?: string | null): string | null {
+  if (!value || value.length > 32768) return null;
+  const trimmed = value.trim();
+  return AVATAR_DATA_URL_RE.test(trimmed) ? trimmed : null;
+}
+
+export function safeBotOpenUrl(platform: string, value?: string | null): string | null {
+  if (!value || value.length > 512) return null;
+  let url: URL;
+  try {
+    url = new URL(value.trim());
+  } catch {
+    return null;
+  }
+  if (url.protocol !== 'https:' || url.port || url.username || url.password || url.hash) return null;
+  if (platform === 'telegram') {
+    return url.hostname === 't.me' && !url.search && /^\/[A-Za-z0-9_]{5,32}$/.test(url.pathname) ? url.href : null;
+  }
+  if (platform === 'feishu') {
+    const appId = url.searchParams.get('appId') ?? '';
+    return (url.hostname === 'applink.feishu.cn' || url.hostname === 'applink.larksuite.com')
+      && url.pathname === '/client/bot/open'
+      && [...url.searchParams.keys()].length === 1
+      && /^[A-Za-z0-9_-]{4,64}$/.test(appId)
+      ? url.href : null;
+  }
+  if (platform === 'discord') {
+    return url.hostname === 'discord.com' && !url.search && /^\/users\/[0-9]{5,30}$/.test(url.pathname) ? url.href : null;
+  }
+  if (platform === 'slack') {
+    return url.hostname === 'app.slack.com' && !url.search && /^\/client\/[A-Z0-9]{5,24}\/[A-Z0-9]{5,24}$/.test(url.pathname) ? url.href : null;
+  }
+  return null;
+}
+
+export function hasCustomConnectionLabel(
+  connection: { label: string; platform: string },
+  platformLabel?: string,
+): boolean {
+  const clean = connection.label?.trim();
+  return Boolean(clean && clean !== connection.platform && clean !== platformLabel);
+}
+
+export function connectionDisplayName(
+  connection: { label: string; platform: string; botProfile?: HermesBotProfile | null },
+  platformLabel: string | undefined,
+  t: (key: string) => string,
+): string {
+  if (hasCustomConnectionLabel(connection, platformLabel)) return connection.label.trim();
+  const botName = connection.botProfile?.name?.trim();
+  if (botName) return botName;
+  return platformDisplayName(connection.platform, platformLabel, t);
 }

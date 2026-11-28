@@ -4,15 +4,15 @@ import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Label } from '@/components/ui/label';
-import { HermesPlatformIcon } from '@/components/chat-app/hermes/HermesPlatformIcon';
-import { platformDisplayName } from '@/components/chat-app/hermes/hermes-presentation';
-import { sessionHermesAction, type HermesSessionHandoff } from '@/lib/hermes-ipc';
+import { HermesBotAvatar } from '@/components/chat-app/hermes/HermesPlatformIcon';
+import { connectionDisplayName } from '@/components/chat-app/hermes/hermes-presentation';
+import { sessionHermesAction, type HermesBotProfile, type HermesSessionHandoff } from '@/lib/hermes-ipc';
 import { useLocale } from '@/locales';
 import type { NativeSessionSummary } from '@/lib/tauri-ipc';
 import '@/components/chat-app/hermes/hermes.css';
 
-function botLabel(target: { label: string; platform: string }, t: (key: string) => string) {
-  return target.label && target.label !== target.platform ? target.label : platformDisplayName(target.platform, target.label, t);
+function botLabel(target: { label: string; platform: string; botProfile?: HermesBotProfile | null }, t: (key: string) => string) {
+  return connectionDisplayName(target, undefined, t);
 }
 
 function resolvePreferredModelEnv(data: HermesSessionHandoff, chosen?: HermesSessionHandoff['targets'][number]): string {
@@ -122,7 +122,7 @@ export function WorkspaceHermesBindDialog({ open, onOpenChange, session, onLegac
         <p className="truncate text-sm font-medium">{session.display_title || session.project_dir.split('/').pop()}</p>
         {loading && <p className="flex items-center gap-2 text-sm text-muted-foreground" role="status"><LoaderCircle className="h-4 w-4 animate-spin" />{t('workspace.hermesHandoffLoading')}</p>}
         {active && <div className="rounded-xl border border-border bg-muted/30 p-3 space-y-1.5" data-hermes-current-binding>
-          <p className="flex items-center gap-2 text-sm font-medium">{activeTarget && <HermesPlatformIcon platform={activeTarget.platform} />} {activeTarget ? botLabel(activeTarget, t) : t('cron.hermesUnavailableTarget')}</p>
+          <p className="flex items-center gap-2 text-sm font-medium [&_.hermes-bot-avatar]:h-6 [&_.hermes-bot-avatar]:w-6 [&_.hermes-platform-icon]:h-6 [&_.hermes-platform-icon]:w-6">{activeTarget && <HermesBotAvatar platform={activeTarget.platform} avatarDataUrl={activeTarget.botProfile?.avatarDataUrl} name={botLabel(activeTarget, t)} />} {activeTarget ? <>{botLabel(activeTarget, t)}{activeTarget.botProfile?.handle ? <span className="font-mono text-xs font-normal text-muted-foreground">{activeTarget.botProfile.handle}</span> : null}</> : t('cron.hermesUnavailableTarget')}</p>
           <p className={`text-xs ${issue ? 'text-amber-600 dark:text-amber-400' : 'text-muted-foreground'}`} role="status">{t(issue || 'workspace.hermesHandoffActive')}</p>
           {snapshot.deliveryStatus && issue !== `cron.hermesDelivery_${snapshot.deliveryStatus}` && <p className="text-xs text-muted-foreground">{t(`cron.hermesDelivery_${snapshot.deliveryStatus}`)}</p>}
         </div>}
@@ -136,7 +136,7 @@ export function WorkspaceHermesBindDialog({ open, onOpenChange, session, onLegac
               }
             }} disabled={busy || loading}><SelectTrigger id="hermes-handoff-target"><SelectValue placeholder={t('workspace.hermesHandoffChoose')} /></SelectTrigger>
               <SelectContent>{snapshot.targets.map((r) => <SelectItem key={`${r.routeId}:${r.generation}`} value={`${r.routeId}:${r.generation}`}>
-                <span className="flex items-center gap-2 [&_.hermes-platform-icon]:h-6 [&_.hermes-platform-icon]:w-6 [&_img]:h-4 [&_img]:w-4"><HermesPlatformIcon platform={r.platform} /><span className="truncate">{botLabel(r, t)}{r.userName?.trim() ? ` · ${r.userName.trim()}` : ''} · …{r.chatId.slice(-8)}</span></span>
+                <span className="flex items-center gap-2 [&_.hermes-platform-icon]:h-6 [&_.hermes-platform-icon]:w-6 [&_.hermes-bot-avatar]:h-6 [&_.hermes-bot-avatar]:w-6 [&_.hermes-platform-mark]:h-4 [&_.hermes-platform-mark]:w-4"><HermesBotAvatar platform={r.platform} avatarDataUrl={r.botProfile?.avatarDataUrl} name={botLabel(r, t)} /><span className="truncate">{botLabel(r, t)}{r.botProfile?.handle ? ` (${r.botProfile.handle})` : ''}{r.userName?.trim() ? ` · ${r.userName.trim()}` : ''} · …{r.chatId.slice(-8)}</span></span>
               </SelectItem>)}</SelectContent></Select>
             {!snapshot.targets.length && <div className="flex flex-wrap items-center justify-between gap-2">
               <p className="text-xs text-muted-foreground">{t('cron.hermesNoTargets')}</p>
@@ -195,9 +195,9 @@ export function WorkspaceHermesSessionBadge({ runtimeId, dialogOpen, onClick }: 
   const target = status.targets.find((r) => r.routeId === status.binding?.routeId && r.generation === status.binding?.generation);
   const issue = handoffIssue(status);
   return <Button variant="ghost" size="sm" onClick={onClick} data-hermes-session-badge
-    className={`h-8 max-w-36 gap-1.5 rounded-full text-xs [&_.hermes-platform-icon]:h-5 [&_.hermes-platform-icon]:w-5 [&_img]:h-3.5 [&_img]:w-3.5 ${issue ? 'text-amber-600 dark:text-amber-400' : ''}`}
+    className={`h-8 max-w-40 gap-1.5 rounded-full text-xs [&_.hermes-platform-icon]:h-5 [&_.hermes-platform-icon]:w-5 [&_.hermes-bot-avatar]:h-5 [&_.hermes-bot-avatar]:w-5 [&_.hermes-platform-mark]:h-3.5 [&_.hermes-platform-mark]:w-3.5 ${issue ? 'text-amber-600 dark:text-amber-400' : ''}`}
     title={t(issue || 'workspace.hermesHandoffActive')}>
-    {target ? <HermesPlatformIcon platform={target.platform} /> : <Bot className="h-4 w-4" />}
+    {target ? <HermesBotAvatar platform={target.platform} avatarDataUrl={target.botProfile?.avatarDataUrl} name={botLabel(target, t)} /> : <Bot className="h-4 w-4" />}
     <span className="truncate">{!issue && target ? botLabel(target, t) : t('workspace.hermesHandoffNeedsAttention')}</span>
   </Button>;
 }

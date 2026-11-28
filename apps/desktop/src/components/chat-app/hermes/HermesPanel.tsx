@@ -4,13 +4,13 @@ import { Button } from '@/components/ui/button';
 import { useLocale } from '@/locales';
 import { getHermesStatus, performHermesAction, type HermesAction, type HermesPlatform, type HermesRunAction, type HermesStatus } from '@/lib/hermes-ipc';
 import { HermesRuntime } from './HermesRuntime';
-import { HermesSteps } from './HermesVisuals';
+import { HermesBotAvatar, HermesSteps } from './HermesVisuals';
 import './hermes.css';
 import { HermesConnectionDrawer } from './HermesConnectionDrawer';
-import { HermesConnectionCard, HermesConnectionDetails } from './HermesConnectionCard';
+import { HermesConnectionCard, HermesConnectionDetails, OpenBotChatLink } from './HermesConnectionCard';
 import { HermesChannelForm, HermesChannelPicker, HermesQrSetup } from './HermesChannelSetup';
 import { HermesConversationModel } from './HermesConversationModel';
-import { INSTALLING, localizeHermesError, localizeOperationDetail, platformDisplayName, SETUP_CANCELLABLE, SETUP_WAIT_MS, setupErrorKey, timestamp, TRANSITIONING } from './hermes-presentation';
+import { connectionDisplayName, INSTALLING, localizeHermesError, localizeOperationDetail, platformDisplayName, SETUP_CANCELLABLE, SETUP_WAIT_MS, setupErrorKey, timestamp, TRANSITIONING } from './hermes-presentation';
 
 type Wizard = { kind: 'add'; platformId?: string; manual: boolean } | { kind: 'authorize'; accountRef: string };
 type Details = { accountRef: string; editing: boolean };
@@ -269,6 +269,19 @@ export function HermesPanel({ children }: { children?: ReactNode }) {
           {wizard.kind === 'authorize' ? authorizationConnection ? <>
             {authorized ? <div className="hermes-complete" role="status"><CheckCircle2 aria-hidden="true" /><h4>{t('hermes.connectionReady')}</h4><p>{t('hermes.connectionReadyHint')}</p>
               <div className="hermes-complete-config">
+                <div className="hermes-bot-identity-card my-2">
+                  <div className="hermes-bot-identity-main">
+                    <HermesBotAvatar platform={authorizationConnection.platform} avatarDataUrl={authorizationConnection.botProfile?.avatarDataUrl} name={connectionDisplayName(authorizationConnection, platform?.label, t)} />
+                    <div className="hermes-bot-identity-copy">
+                      <h4>{connectionDisplayName(authorizationConnection, platform?.label, t)}</h4>
+                      <div className="hermes-bot-identity-meta">
+                        <span>{platformDisplayName(authorizationConnection.platform, platform?.label, t)}</span>
+                        {authorizationConnection.botProfile?.handle && <span className="font-mono">· {authorizationConnection.botProfile.handle}</span>}
+                      </div>
+                    </div>
+                  </div>
+                  <OpenBotChatLink platform={authorizationConnection.platform} platformLabel={platformDisplayName(authorizationConnection.platform, platform?.label, t)} openUrl={authorizationConnection.botProfile?.openUrl} />
+                </div>
                 <HermesConversationModel connection={authorizationConnection} models={status?.conversationModels ?? []} unavailableModels={status?.unavailableModels ?? []} disabled={runtimeDisabled || Boolean(busyActions[`account:${authorizationConnection.accountRef}`])} run={run} />
               </div>
               <Button onClick={() => void changeWizard(null, authorizationConnection.accountRef)}>{t('hermes.finishSetup')}</Button>
@@ -310,10 +323,14 @@ export function HermesPanel({ children }: { children?: ReactNode }) {
       {(status.operations.length > 0 || status.deliveries.length > 0) && <section className="hermes-activity" aria-labelledby="hermes-activity-title">
         <div className="hermes-section-heading"><h3 id="hermes-activity-title">{t('hermes.activity')}</h3><Activity aria-hidden="true" /></div>
         <div className="hermes-activity-columns">
-          {status.operations.length > 0 && <div><h4 className="hermes-caption">{t('hermes.operations')}</h4>{recentOperations.map((operation) => <div key={operation.id} className="hermes-activity-row"><div className="min-w-0"><p className="hermes-activity-detail">{localizeOperationDetail(operation.detail, t)}</p><p className="hermes-activity-id" title={operation.runtimeId}>{[operation.botLabel, operation.sessionTitle, operation.runtimeId].filter(Boolean).join(' · ')}</p></div><span className="hermes-activity-state">{stateLabel(operation.state === 'running' ? 'started' : operation.state)}</span></div>)}</div>}
+          {status.operations.length > 0 && <div><h4 className="hermes-caption">{t('hermes.operations')}</h4>{recentOperations.map((operation) => {
+            const opBot = operation.botLabel && operation.botLabel === operation.platform ? platformDisplayName(operation.platform, operation.botLabel, t) : operation.botLabel;
+            return <div key={operation.id} className="hermes-activity-row"><div className="min-w-0"><p className="hermes-activity-detail">{localizeOperationDetail(operation.detail, t)}</p><p className="hermes-activity-id" title={operation.runtimeId}>{[opBot, operation.sessionTitle, operation.runtimeId].filter(Boolean).join(' · ')}</p></div><span className="hermes-activity-state">{stateLabel(operation.state === 'running' ? 'started' : operation.state)}</span></div>;
+          })}</div>}
           {status.deliveries.length > 0 && <div><h4 className="hermes-caption">{t('hermes.deliveries')}</h4>{recentDeliveries.map((delivery) => {
             const date = new Date(timestamp(delivery.createdAt));
-            return <div key={delivery.id} className="hermes-activity-row"><div className="min-w-0"><p>{delivery.botLabel || t('hermes.chatNotification')}{Number.isFinite(date.getTime()) && <> · <time dateTime={date.toISOString()}>{date.toLocaleString(lang === 'zh' ? 'zh-CN' : 'en-US', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}</time></>}</p>{delivery.preview && <p className="hermes-activity-detail text-muted-foreground">{delivery.preview}</p>}<p className="hermes-activity-id" title={delivery.id}>{delivery.id.length > 16 ? `…${delivery.id.slice(-8)}` : delivery.id}</p></div><div className="flex items-center gap-2 shrink-0"><span className="hermes-activity-state">{stateLabel(delivery.status)}</span>{delivery.retryable && <Button size="sm" variant="outline" className="h-6 px-2 text-[11px]" disabled={disabled} data-hermes-retry-delivery={delivery.id} onClick={() => void run('retryDelivery', { id: delivery.id })}>{t('hermes.retryDelivery')}</Button>}</div></div>;
+            const delivBot = delivery.botLabel && delivery.botLabel === delivery.platform ? platformDisplayName(delivery.platform, delivery.botLabel, t) : delivery.botLabel;
+            return <div key={delivery.id} className="hermes-activity-row"><div className="min-w-0"><p>{delivBot || t('hermes.chatNotification')}{Number.isFinite(date.getTime()) && <> · <time dateTime={date.toISOString()}>{date.toLocaleString(lang === 'zh' ? 'zh-CN' : 'en-US', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}</time></>}</p>{delivery.preview && <p className="hermes-activity-detail text-muted-foreground">{delivery.preview}</p>}<p className="hermes-activity-id" title={delivery.id}>{delivery.id.length > 16 ? `…${delivery.id.slice(-8)}` : delivery.id}</p></div><div className="flex items-center gap-2 shrink-0"><span className="hermes-activity-state">{stateLabel(delivery.status)}</span>{delivery.retryable && <Button size="sm" variant="outline" className="h-6 px-2 text-[11px]" disabled={disabled} data-hermes-retry-delivery={delivery.id} onClick={() => void run('retryDelivery', { id: delivery.id })}>{t('hermes.retryDelivery')}</Button>}</div></div>;
           })}</div>}
         </div>
       </section>}
@@ -335,7 +352,7 @@ export function HermesPanel({ children }: { children?: ReactNode }) {
         })),
       } : null);
       return <HermesConnectionDrawer key={detailConnection.accountRef} accountRef={detailConnection.accountRef}
-        title={detailConnection.label && detailConnection.label !== detailConnection.platform ? detailConnection.label : platformDisplayName(detailConnection.platform, detailPlatform?.label, t)}
+        title={connectionDisplayName(detailConnection, detailPlatform?.label, t)}
         description={t(details.editing ? 'hermes.editConnection' : 'hermes.connectionDetails')} onClose={() => setDetails(null)}>
         {details.editing ? <>
           {connectionRequestErrors[detailConnection.accountRef] && <p role="alert" className="hermes-alert">{connectionRequestErrors[detailConnection.accountRef]}</p>}

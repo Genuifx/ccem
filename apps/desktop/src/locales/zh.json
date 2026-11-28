@@ -2043,7 +2043,16 @@
     "needsPairing": "待关联账号",
     "directChat": "私聊",
     "identityDetails": "查看身份与工作区详情",
-    "componentLocal": "本机运行组件"
+    "componentLocal": "本机运行组件",
+    "openBotChat": "在 {platform} 中打开机器人",
+    "copyBotHandle": "复制机器人标识",
+    "botHandleCopied": "已复制标识",
+    "renameBot": "备注名称",
+    "renameBotPlaceholder": "输入便于区分的备注名称（留空使用机器人原名）",
+    "saveRename": "保存",
+    "locateWecomHint": "在企业微信「工作台 → 智能机器人」或通讯录搜索「{name}」，打开私聊发送：",
+    "locateGenericHint": "在 {platform} 中打开与「{name}」的私聊，发送这条指令：",
+    "targetBot": "当前机器人"
   },
   "proxyDebug": {
     "subtitle": "透明反代、SSE 流与请求日志调试",

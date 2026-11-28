@@ -151,7 +151,7 @@ test.before(async () => {
             return { contents: 'export const invoke=(name,args)=>globalThis.__overhaulInvoke(name,args);', loader: 'js' };
           }
           if (args.path === 'shell') {
-            return { contents: 'export const open=async()=>{};', loader: 'js' };
+            return { contents: 'export const open=async(url)=>globalThis.__overhaulOpenShell?.(url);', loader: 'js' };
           }
           if (args.path === 'occlusion') {
             return { contents: 'export const useNativeSurfaceOcclusion=(open)=>open;', loader: 'js' };
@@ -265,6 +265,16 @@ test.beforeEach(() => {
           ...currentStatus,
           deliveries: currentStatus.deliveries.map((d) => (
             d.id === args.payload.id ? { ...d, status: 'pending', retryable: false } : d
+          )),
+        };
+      }
+      if (args.action === 'renameChannel') {
+        currentStatus = {
+          ...currentStatus,
+          connections: currentStatus.connections.map((c) => (
+            c.accountRef === args.payload.accountRef
+              ? { ...c, label: args.payload.label.trim() || c.platform }
+              : c
           )),
         };
       }
@@ -569,4 +579,101 @@ test('route access defaults to direct execution without confirmation and allows 
   const updateCall = invokeCalls.findLast((c) => c.name === 'hermes_action' && c.args.action === 'updateRoute');
   assert.equal(updateCall.args.payload.requireConfirmation, true);
   assert.ok(drawer.textContent.includes('需二次确认'));
+});
+
+test('bot identity surfaces real avatar, bot name, handle, 1-click chat entry link, WeCom guide, and inline rename', async () => {
+  const openedUrls = [];
+  globalThis.__overhaulOpenShell = async (url) => { openedUrls.push(url); };
+  const avatarPng = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+  currentStatus = makeStatus({
+    gateway: {
+      state: 'ready',
+      platforms: [
+        feishuPlatform,
+        { id: 'wecom', label: 'WeCom', available: true, strictSend: true, qrSetup: true, fields: [] },
+      ],
+    },
+    connections: [
+      {
+        accountRef: source.accountRef,
+        platform: 'feishu',
+        label: 'feishu',
+        botProfile: {
+          name: '飞书产研值班管家',
+          handle: 'cli_a6b7c8d9e0',
+          avatarDataUrl: avatarPng,
+          openUrl: 'https://applink.feishu.cn/client/bot/open?appId=cli_a6b7c8d9e0',
+        },
+        configuredFields: ['FEISHU_APP_ID', 'FEISHU_APP_SECRET'],
+        enabled: true,
+        state: 'running',
+        pending: [],
+        pairing: { code: 'aabbccddeeff001122334455', expiresAt: Date.now() + 240_000 },
+      },
+      {
+        accountRef: 'wecom-bot-account-02',
+        platform: 'wecom',
+        label: 'wecom',
+        botProfile: {
+          handle: 'aib_wecom_prod_88',
+          // Unsafe SVG and spoofed URL must be blocked on the frontend too
+          avatarDataUrl: 'data:image/svg+xml;base64,PHN2Zz48L3N2Zz4=',
+          openUrl: 'https://evil.example.com/open',
+        },
+        configuredFields: ['WECOM_BOT_ID', 'WECOM_SECRET'],
+        enabled: true,
+        state: 'running',
+        pending: [],
+        pairing: { code: '11223344556677889900aabb', expiresAt: Date.now() + 240_000 },
+      },
+    ],
+  });
+
+  root = harness.mountPanel(mountPoint);
+  await flush();
+
+  // List card shows hydrated bot name, raster avatar, and handle instead of generic platform label
+  const feishuCard = mountPoint.querySelector(`[data-hermes-connection="${source.accountRef}"]`);
+  assert.equal(feishuCard.querySelector('h4').textContent, '飞书产研值班管家');
+  assert.equal(feishuCard.querySelector('[data-hermes-bot-avatar="feishu"] img.hermes-bot-avatar-img').getAttribute('src'), avatarPng);
+  assert.equal(feishuCard.querySelector('[data-hermes-bot-handle]').textContent, 'cli_a6b7c8d9e0');
+
+  // WeCom card rejects SVG data URL, falls back to platform icon, and shows real Bot ID
+  const wecomCard = mountPoint.querySelector('[data-hermes-connection="wecom-bot-account-02"]');
+  assert.equal(wecomCard.querySelector('[data-hermes-bot-avatar]'), null);
+  assert.ok(wecomCard.querySelector('[data-platform-icon="wecom"]'));
+  assert.equal(wecomCard.querySelector('[data-hermes-bot-handle]').textContent, 'aib_wecom_prod_88');
+
+  // Open Feishu bot drawer: verify 1-click Open Bot button & inline rename
+  await click(mountPoint.querySelector(`[data-hermes-open="${source.accountRef}"]`));
+  const drawer = document.querySelector(`[data-hermes-connection-details="${source.accountRef}"]`);
+  const openBtn = drawer.querySelector('[data-hermes-open-bot="feishu"]');
+  assert.ok(openBtn);
+  assert.equal(openBtn.getAttribute('href'), 'https://applink.feishu.cn/client/bot/open?appId=cli_a6b7c8d9e0');
+  await click(openBtn);
+  assert.deepEqual(openedUrls, ['https://applink.feishu.cn/client/bot/open?appId=cli_a6b7c8d9e0']);
+
+  // Inline rename sets custom remark while keeping real bot name visible in meta
+  await click(drawer.querySelector('[data-hermes-rename-toggle]'));
+  const renameInput = drawer.querySelector('[data-hermes-rename-editor] input');
+  assert.ok(renameInput);
+  await harness.act(async () => {
+    const setter = Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, 'value').set;
+    setter.call(renameInput, '一号告警机器人');
+    renameInput.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
+  });
+  await click(drawer.querySelector('[data-hermes-rename-editor] button[type="submit"]'));
+  assert.ok(invokeCalls.some((c) => c.name === 'hermes_action' && c.args.action === 'renameChannel' && c.args.payload.label === '一号告警机器人'));
+  assert.equal(feishuCard.querySelector('h4').textContent, '一号告警机器人');
+  assert.ok(feishuCard.textContent.includes('飞书产研值班管家'), 'original platform bot name stays visible alongside custom remark');
+
+  // Close Feishu drawer and inspect WeCom pairing locate guide
+  await harness.act(async () => {
+    document.activeElement.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+  });
+  await flush();
+  await click(mountPoint.querySelector('[data-hermes-open="wecom-bot-account-02"]'));
+  const wecomDrawer = document.querySelector('[data-hermes-connection-details="wecom-bot-account-02"]');
+  assert.equal(wecomDrawer.querySelector('[data-hermes-open-bot]'), null, 'spoofed openUrl is rejected');
+  assert.match(wecomDrawer.querySelector('[data-hermes-locate-hint]').textContent, /工作台 → 智能机器人.*aib_wecom_prod_88/);
 });

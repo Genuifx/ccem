@@ -2,7 +2,8 @@ import { useEffect, useId, useState } from 'react';
 import { useLocale } from '@/locales';
 import { Button } from '@/components/ui/button';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
-import { HermesPlatformIcon } from '@/components/chat-app/hermes/HermesPlatformIcon';
+import { HermesBotAvatar } from '@/components/chat-app/hermes/HermesPlatformIcon';
+import { connectionDisplayName } from '@/components/chat-app/hermes/hermes-presentation';
 import { getHermesNotificationTargets, type CronHermesNotification, type HermesNotificationTarget } from '@/lib/hermes-ipc';
 import '@/components/chat-app/hermes/hermes.css';
 
@@ -40,12 +41,15 @@ export function HermesNotificationPicker({ value, onChange }: {
       <SelectContent className="z-[160] max-w-[min(90vw,600px)]">
         <SelectItem value="off">{t('cron.hermesOff')}</SelectItem>
         {missing && <SelectItem value={key(value)} disabled>{t('cron.hermesUnavailableTarget')}</SelectItem>}
-        {targets.map((target) => <SelectItem key={key(target)} value={key(target)}>
-          <span className="flex items-center gap-2 text-xs [&_.hermes-platform-icon]:h-6 [&_.hermes-platform-icon]:w-6 [&_img]:h-4 [&_img]:w-4">
-            <HermesPlatformIcon platform={target.platform} />
-            <span className="truncate">{target.label} · {target.userName?.trim() ? `${target.userName.trim()} · ` : ''}{target.chatType === 'dm' || target.chatType === 'private' ? t('cron.hermesPrivateChat') : t('cron.hermesGroupChat')} {target.chatId}{target.threadId ? ` / ${target.threadId}` : ''}</span>
-          </span>
-        </SelectItem>)}
+        {targets.map((target) => {
+          const resolvedName = connectionDisplayName(target, undefined, t);
+          return <SelectItem key={key(target)} value={key(target)}>
+            <span className="flex items-center gap-2 text-xs [&_.hermes-platform-icon]:h-6 [&_.hermes-platform-icon]:w-6 [&_.hermes-bot-avatar]:h-6 [&_.hermes-bot-avatar]:w-6 [&_.hermes-platform-mark]:h-4 [&_.hermes-platform-mark]:w-4">
+              <HermesBotAvatar platform={target.platform} avatarDataUrl={target.botProfile?.avatarDataUrl} name={resolvedName} />
+              <span className="truncate">{resolvedName}{target.botProfile?.handle ? ` (${target.botProfile.handle})` : ''} · {target.userName?.trim() ? `${target.userName.trim()} · ` : ''}{target.chatType === 'dm' || target.chatType === 'private' ? t('cron.hermesPrivateChat') : t('cron.hermesGroupChat')} {target.chatId}{target.threadId ? ` / ${target.threadId}` : ''}</span>
+            </span>
+          </SelectItem>;
+        })}
       </SelectContent>
     </Select>
     <div id={`${id}-hint`} className="flex items-start justify-between gap-2 text-xs text-muted-foreground">

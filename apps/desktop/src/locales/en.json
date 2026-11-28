@@ -2043,7 +2043,16 @@
     "needsPairing": "Account pairing needed",
     "directChat": "Direct chat",
     "identityDetails": "Identity and workspace details",
-    "componentLocal": "Runs on this device"
+    "componentLocal": "Runs on this device",
+    "openBotChat": "Open bot in {platform}",
+    "copyBotHandle": "Copy bot identifier",
+    "botHandleCopied": "Identifier copied",
+    "renameBot": "Custom name",
+    "renameBotPlaceholder": "Enter a custom display name (leave blank for bot name)",
+    "saveRename": "Save",
+    "locateWecomHint": "In WeCom, open Workbench → Smart Bot or search “{name}” in Contacts, then send in DM:",
+    "locateGenericHint": "Open a direct chat with “{name}” in {platform} and send this command:",
+    "targetBot": "Target bot"
   },
   "proxyDebug": {
     "subtitle": "Transparent reverse proxy, SSE stream, and request log debugging",

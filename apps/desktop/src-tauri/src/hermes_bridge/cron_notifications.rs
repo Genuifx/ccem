@@ -62,8 +62,24 @@ fn enqueue(store: &mut Store, task: &CronTask, run: &CronTaskRun) -> Result<Stri
 
 impl HermesBridgeManager {
     pub fn cron_notification_targets(&self) -> Result<Value, String> {
+        let live_snapshots: std::collections::HashMap<String, Value> = self
+            .gateways
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|(acc, g)| (acc.clone(), g.process.snapshot()))
+            .collect();
         self.with_store(|store| {
             let connections = store.connections()?;
+            let mut profiles = std::collections::HashMap::new();
+            for conn in &connections {
+                let profile = super::resolve_bot_profile_in_store(
+                    store,
+                    conn,
+                    live_snapshots.get(&conn.account_ref),
+                );
+                profiles.insert(conn.account_ref.clone(), profile);
+            }
             let targets: Vec<_> = store
                 .routes()?
                 .iter()
@@ -74,10 +90,13 @@ impl HermesBridgeManager {
                             && c.enabled
                             && c.platform == route.source.platform
                     })?;
+                    let profile = profiles.get(&connection.account_ref);
                     Some(json!({
                         "routeId": route.id, "generation": route.generation,
                         "accountRef": connection.account_ref, "platform": connection.platform,
-                        "label": connection.label, "chatId": route.source.chat_id,
+                        "label": connection.label,
+                        "botProfile": profile.map(super::store::BotProfile::public_value).unwrap_or(Value::Null),
+                        "chatId": route.source.chat_id,
                         "threadId": route.source.thread_id, "userId": route.source.user_id,
                         "userName": route.user_name,
                         "chatType": route.source.chat_type,

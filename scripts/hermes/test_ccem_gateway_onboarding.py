@@ -61,6 +61,47 @@ class SetupTests(unittest.IsolatedAsyncioTestCase):
         await manager.begin("session", "wecom")
         self.assertEqual(await manager.poll("session"), {"id": "session", "state": "waiting"})
 
+    async def test_ready_extracts_optional_sanitized_bot_profile_when_present(self):
+        manager = self.manager()
+        self.responses[1] = {
+            "data": {
+                "status": "success",
+                "bot_info": {
+                    "botid": "aib-prod-01",
+                    "secret": "synthetic-bot-secret",
+                    "bot_name": "  研发小助手  ",
+                    "avatar_url": "https://wework.qpic.cn/bizmail/synthetic-avatar/0",
+                },
+            }
+        }
+        await manager.begin("session", "wecom")
+        result = await manager.poll("session")
+        self.assertEqual(
+            result["botProfile"],
+            {
+                "name": "研发小助手",
+                "avatarUrl": "https://wework.qpic.cn/bizmail/synthetic-avatar/0",
+            },
+        )
+        # Unsafe HTTP or credentialed avatar URLs are stripped rather than failing setup
+        manager2 = self.manager()
+        self.responses = [
+            GENERATED,
+            {
+                "data": {
+                    "status": "success",
+                    "bot_info": {
+                        "botid": "aib-prod-02",
+                        "secret": "synthetic-bot-secret",
+                        "avatar_url": "http://insecure.example.com/avatar.png",
+                    },
+                }
+            },
+        ]
+        await manager2.begin("session2", "wecom")
+        result2 = await manager2.poll("session2")
+        self.assertNotIn("botProfile", result2)
+
     async def test_cancel_during_generate_rejects_late_result(self):
         started, released = asyncio.Event(), asyncio.Event()
         async def fetch(url):

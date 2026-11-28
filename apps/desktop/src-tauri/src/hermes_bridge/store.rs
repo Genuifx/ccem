@@ -12,7 +12,7 @@ use std::{
 
 #[path = "connections.rs"]
 mod connections;
-pub use connections::ConnectionRecord;
+pub use connections::{sanitize_bot_profile, BotProfile, ConnectionRecord};
 #[path = "session_store.rs"]
 mod session_store;
 pub use session_store::{SessionBinding, SessionDecision};

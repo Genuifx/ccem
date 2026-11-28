@@ -9,8 +9,11 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import base64
 import dataclasses
 import importlib.util
+import io
+import ipaddress
 import json
 import os
 from pathlib import Path
@@ -206,6 +209,173 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
         raise ValueError("bridge_redirect_rejected")
 
 
+AVATAR_RAW_LIMIT = 1024 * 1024
+AVATAR_DATA_URL_LIMIT = 20 * 1024
+
+
+def _clean_profile_text(value, limit=120):
+    if not isinstance(value, str):
+        return None
+    cleaned = value.strip()
+    if not cleaned or len(cleaned) > limit or any(ord(ch) < 32 or ord(ch) == 127 for ch in cleaned):
+        return None
+    return cleaned
+
+
+def _detect_raster_mime(raw):
+    if not isinstance(raw, (bytes, bytearray)) or len(raw) < 16:
+        return None
+    head = bytes(raw[:16])
+    if head.startswith(b"\x89PNG\r\n\x1a\n"):
+        return "image/png"
+    if head.startswith(b"\xff\xd8\xff"):
+        return "image/jpeg"
+    if head.startswith((b"GIF87a", b"GIF89a")):
+        return "image/gif"
+    if head[:4] == b"RIFF" and head[8:12] == b"WEBP":
+        return "image/webp"
+    return None
+
+
+def encode_avatar_bytes(raw):
+    """Validate raster magic bytes, thumbnail when Pillow is available, and return a bounded data URL."""
+    if not isinstance(raw, (bytes, bytearray)) or len(raw) < 16 or len(raw) > AVATAR_RAW_LIMIT:
+        return None
+    raw_bytes = bytes(raw)
+    mime = _detect_raster_mime(raw_bytes)
+    if not mime:
+        return None
+    out_bytes, out_mime = None, None
+    try:
+        from PIL import Image
+        with Image.open(io.BytesIO(raw_bytes)) as img:
+            width, height = img.size
+            if width <= 0 or height <= 0 or width > 4096 or height > 4096:
+                return None
+            if getattr(img, "is_animated", False):
+                img.seek(0)
+            has_alpha = img.mode in ("RGBA", "LA") or (img.mode == "P" and "transparency" in img.info)
+            converted = img.convert("RGBA" if has_alpha else "RGB")
+            side = min(converted.size)
+            if converted.size[0] != converted.size[1]:
+                left = (converted.size[0] - side) // 2
+                top = (converted.size[1] - side) // 2
+                converted = converted.crop((left, top, left + side, top + side))
+            if side > 96:
+                resample = getattr(getattr(Image, "Resampling", Image), "LANCZOS", Image.BICUBIC)
+                converted = converted.resize((96, 96), resample)
+            candidates = [("WEBP", "image/webp", {"quality": 82})]
+            if has_alpha:
+                candidates.append(("PNG", "image/png", {"optimize": True}))
+            else:
+                candidates.append(("JPEG", "image/jpeg", {"quality": 82, "optimize": True}))
+            for fmt, fmt_mime, save_kwargs in candidates:
+                try:
+                    buf = io.BytesIO()
+                    converted.save(buf, format=fmt, **save_kwargs)
+                    candidate_bytes = buf.getvalue()
+                    if 16 <= len(candidate_bytes) <= 14 * 1024:
+                        out_bytes, out_mime = candidate_bytes, fmt_mime
+                        break
+                except Exception:
+                    continue
+    except Exception:
+        pass
+    if out_bytes is None and len(raw_bytes) <= 14 * 1024:
+        out_bytes, out_mime = raw_bytes, mime
+    if not out_bytes or not out_mime:
+        return None
+    encoded = f"data:{out_mime};base64,{base64.b64encode(out_bytes).decode('ascii')}"
+    return encoded if len(encoded) <= AVATAR_DATA_URL_LIMIT else None
+
+
+def _safe_avatar_https_url(value):
+    cleaned = _clean_profile_text(value, 2048)
+    if not cleaned:
+        return None
+    try:
+        parsed = urllib.parse.urlsplit(cleaned)
+    except ValueError:
+        return None
+    host = (parsed.hostname or "").strip().lower()
+    if (parsed.scheme != "https" or not host or parsed.port not in (None, 443)
+            or parsed.username or parsed.password or parsed.fragment
+            or host == "localhost" or host.endswith(".local")):
+        return None
+    try:
+        addr = ipaddress.ip_address(host)
+        if addr.is_private or addr.is_loopback or addr.is_link_local or addr.is_multicast or addr.is_reserved or addr.is_unspecified:
+            return None
+    except ValueError:
+        pass
+    return cleaned
+
+
+async def _fetch_avatar_data_url(url):
+    safe_url = _safe_avatar_https_url(url)
+    if not safe_url:
+        return None
+    try:
+        import aiohttp
+        trust_env = False
+        try:
+            from gateway.platforms.base import gateway_trust_env
+            trust_env = bool(gateway_trust_env())
+        except Exception:
+            pass
+        timeout = aiohttp.ClientTimeout(total=6)
+        connector = aiohttp.TCPConnector(ssl=_setup_module.tls_context())
+        async with aiohttp.ClientSession(timeout=timeout, trust_env=trust_env, connector=connector) as session:
+            current = safe_url
+            for _ in range(3):
+                async with session.get(current, allow_redirects=False, headers={"User-Agent": "HermesAgent/1.0"}) as response:
+                    if response.status in (301, 302, 303, 307, 308):
+                        location = response.headers.get("Location", "")
+                        resolved = urllib.parse.urljoin(current, location)
+                        current = _safe_avatar_https_url(resolved)
+                        if not current:
+                            return None
+                        continue
+                    if response.status != 200:
+                        return None
+                    if response.content_length is not None and response.content_length > AVATAR_RAW_LIMIT:
+                        return None
+                    raw = bytearray()
+                    while chunk := await response.content.read(min(16384, AVATAR_RAW_LIMIT + 1 - len(raw))):
+                        raw.extend(chunk)
+                        if len(raw) > AVATAR_RAW_LIMIT:
+                            return None
+                    return encode_avatar_bytes(bytes(raw))
+    except Exception:
+        return None
+    return None
+
+
+def _sanitize_open_url(platform, value):
+    cleaned = _clean_profile_text(value, 512)
+    if not cleaned:
+        return None
+    try:
+        parsed = urllib.parse.urlsplit(cleaned)
+    except ValueError:
+        return None
+    if parsed.scheme != "https" or parsed.port not in (None, 443) or parsed.username or parsed.password or parsed.fragment:
+        return None
+    host = (parsed.hostname or "").lower()
+    if platform == "telegram" and host == "t.me" and not parsed.query and re.fullmatch(r"/[A-Za-z0-9_]{5,32}", parsed.path):
+        return f"https://t.me{parsed.path}"
+    if platform == "feishu" and host in ("applink.feishu.cn", "applink.larksuite.com") and parsed.path == "/client/bot/open":
+        qs = urllib.parse.parse_qs(parsed.query, keep_blank_values=True)
+        app_ids = qs.get("appId") or []
+        if set(qs) == {"appId"} and len(app_ids) == 1 and re.fullmatch(r"[A-Za-z0-9_-]{4,64}", app_ids[0]):
+            return f"https://{host}/client/bot/open?appId={app_ids[0]}"
+    if platform == "discord" and host == "discord.com" and not parsed.query and re.fullmatch(r"/users/[0-9]{5,30}", parsed.path):
+        return f"https://discord.com{parsed.path}"
+    if platform == "slack" and host == "app.slack.com" and not parsed.query and re.fullmatch(r"/client/[A-Z0-9]{5,24}/[A-Z0-9]{5,24}", parsed.path):
+        return f"https://app.slack.com{parsed.path}"
+    return None
+
+
 class Host:
     def __init__(self, boot, profile, source=None):
         if boot.get("protocolVersion") != PROTOCOL:
@@ -223,12 +393,32 @@ class Host:
         self.platforms = []
         self.pending = {}
         self.pairing = None
+        self.bot_profile = {}
+        self._initial_avatar_url = None
+        self._observed_wecom_meta = {}
+        self._bot_profile_hydrated = False
+        self._bot_profile_lock = asyncio.Lock()
         self.lock = threading.RLock()
         self.stopped = asyncio.Event()
         self.loop = asyncio.get_running_loop()
         self.command_slots = asyncio.Semaphore(4)
         self.setup = _setup_module.WeComSetup()
         self._prepared_conversation_homes = set()
+        initial_profile = boot.get("botProfile")
+        if isinstance(initial_profile, dict):
+            name = _clean_profile_text(initial_profile.get("name"), 120)
+            handle = _clean_profile_text(initial_profile.get("handle"), 120)
+            open_url = _sanitize_open_url(boot.get("platform"), initial_profile.get("openUrl"))
+            avatar_data = initial_profile.get("avatarDataUrl")
+            if name:
+                self.bot_profile["name"] = name
+            if handle:
+                self.bot_profile["handle"] = handle
+            if open_url:
+                self.bot_profile["openUrl"] = open_url
+            if isinstance(avatar_data, str) and avatar_data.startswith(("data:image/png;base64,", "data:image/jpeg;base64,", "data:image/webp;base64,", "data:image/gif;base64,")) and len(avatar_data) <= AVATAR_DATA_URL_LIMIT:
+                self.bot_profile["avatarDataUrl"] = avatar_data
+            self._initial_avatar_url = _safe_avatar_https_url(initial_profile.get("avatarUrl"))
 
     def snapshot(self):
         with self.lock:
@@ -240,9 +430,12 @@ class Host:
             if state == "running" and self.runner:
                 connected = self.transport_ready and any(getattr(adapter, "is_connected", False) is True for adapter in self.runner.adapters.values())
                 state = "running" if connected else "reconnecting"
-            return {"state": state, "error": self.error, "platforms": self.platforms, "sessionHandoff": 1, "nativeConversation": 1, "nativeTools": 1,
+            snap = {"state": state, "error": self.error, "platforms": self.platforms, "sessionHandoff": 1, "nativeConversation": 1, "nativeTools": 1,
                     "pending": [{k: v for k, v in p.items() if k not in ("nativeCode", "nativeRequestId", "nativeApproved", "nativeSource")} for p in self.pending.values()],
                     "pairing": self.pairing}
+            if self.bot_profile:
+                snap["botProfile"] = dict(self.bot_profile)
+            return snap
 
     def publish(self):
         emit({"event": "status", "payload": self.snapshot()})
@@ -263,6 +456,174 @@ class Host:
             self.transport_ready = True
             break
         return self.transport_ready
+
+    def _install_wecom_handshake_observer(self):
+        if self.boot.get("platform") != "wecom":
+            return
+        try:
+            from plugins.platforms.wecom.adapter import WeComAdapter
+            original = getattr(WeComAdapter, "_wait_for_handshake", None)
+            if not callable(original) or getattr(original, "_ccem_observed", False):
+                return
+            host = self
+            async def _observed(adapter_self, req_id):
+                payload = await original(adapter_self, req_id)
+                try:
+                    if isinstance(payload, dict):
+                        body = payload.get("body") if isinstance(payload.get("body"), dict) else {}
+                        meta = _setup_module._optional_bot_profile(body, payload)
+                        if meta:
+                            host._observed_wecom_meta.update(meta)
+                except Exception:
+                    pass
+                return payload
+            _observed._ccem_observed = True
+            WeComAdapter._wait_for_handshake = _observed
+        except Exception:
+            pass
+
+    async def refresh_bot_profile(self):
+        if self._bot_profile_hydrated or not self.runner or self._bot_profile_lock.locked():
+            return
+        async with self._bot_profile_lock:
+            if self._bot_profile_hydrated or not self.runner:
+                return
+            platform = self.boot.get("platform")
+            adapter = next(
+                (item for key, item in getattr(self.runner, "adapters", {}).items()
+                 if str(getattr(key, "value", key)) == platform and getattr(item, "is_connected", False) is True),
+                None,
+            )
+            if adapter is None:
+                return
+            updates = {}
+            avatar_url = self._initial_avatar_url
+            try:
+                if platform == "telegram":
+                    bot = getattr(adapter, "_bot", None) or getattr(getattr(adapter, "_app", None), "bot", None)
+                    if bot is not None and callable(getattr(bot, "get_me", None)):
+                        me = await asyncio.wait_for(bot.get_me(), timeout=6.0)
+                        first = (getattr(me, "first_name", None) or "").strip()
+                        last = (getattr(me, "last_name", None) or "").strip()
+                        full_name = _clean_profile_text(f"{first} {last}".strip(), 120)
+                        if full_name:
+                            updates["name"] = full_name
+                        username = (getattr(me, "username", None) or "").strip().lstrip("@")
+                        if re.fullmatch(r"[A-Za-z0-9_]{5,32}", username):
+                            updates["handle"] = f"@{username}"
+                            updates["openUrl"] = f"https://t.me/{username}"
+                        if "avatarDataUrl" not in self.bot_profile and callable(getattr(bot, "get_user_profile_photos", None)) and getattr(me, "id", None) is not None:
+                            try:
+                                photos = await asyncio.wait_for(bot.get_user_profile_photos(me.id, limit=1), timeout=6.0)
+                                rows = getattr(photos, "photos", None) or []
+                                if rows and rows[0]:
+                                    chosen = next((item for item in rows[0] if (getattr(item, "width", 0) or 0) >= 96), rows[0][-1])
+                                    tg_file = await asyncio.wait_for(bot.get_file(chosen.file_id), timeout=6.0)
+                                    raw = bytes(await asyncio.wait_for(tg_file.download_as_bytearray(), timeout=6.0))
+                                    encoded = encode_avatar_bytes(raw)
+                                    if encoded:
+                                        updates["avatarDataUrl"] = encoded
+                            except Exception:
+                                pass
+                        if "name" in updates or "handle" in updates:
+                            self._bot_profile_hydrated = True
+                elif platform == "feishu":
+                    app_id = _clean_profile_text(getattr(adapter, "_app_id", None) or os.environ.get("FEISHU_APP_ID", ""), 80)
+                    domain = (os.environ.get("FEISHU_DOMAIN", "feishu") or "feishu").strip().lower()
+                    if app_id:
+                        updates["handle"] = app_id
+                        open_url = _sanitize_open_url("feishu", f"https://{'applink.larksuite.com' if domain == 'lark' else 'applink.feishu.cn'}/client/bot/open?appId={app_id}")
+                        if open_url:
+                            updates["openUrl"] = open_url
+                    bot_name = _clean_profile_text(getattr(adapter, "_bot_name", None), 120)
+                    tenant_get = getattr(adapter, "_tenant_get_raw", None)
+                    if callable(tenant_get):
+                        try:
+                            raw_info = await asyncio.wait_for(tenant_get("/open-apis/bot/v3/info"), timeout=6.0)
+                            if raw_info:
+                                parsed = json.loads(raw_info)
+                                if isinstance(parsed, dict) and parsed.get("code") == 0:
+                                    bot_info = parsed.get("bot") or (parsed.get("data") or {}).get("bot") or {}
+                                    if isinstance(bot_info, dict):
+                                        bot_name = _clean_profile_text(bot_info.get("app_name") or bot_info.get("bot_name"), 120) or bot_name
+                                        avatar_url = _safe_avatar_https_url(bot_info.get("avatar_url")) or avatar_url
+                        except Exception:
+                            pass
+                    if bot_name:
+                        updates["name"] = bot_name
+                        self._bot_profile_hydrated = True
+                elif platform == "wecom":
+                    bot_id = _clean_profile_text(getattr(adapter, "_bot_id", None) or os.environ.get("WECOM_BOT_ID", ""), 120)
+                    if bot_id:
+                        updates["handle"] = bot_id
+                    observed_name = _clean_profile_text(self._observed_wecom_meta.get("name"), 120)
+                    if observed_name:
+                        updates["name"] = observed_name
+                    avatar_url = _safe_avatar_https_url(self._observed_wecom_meta.get("avatarUrl")) or avatar_url
+                    self._bot_profile_hydrated = True
+                elif platform == "discord":
+                    user = getattr(getattr(adapter, "_client", None), "user", None)
+                    if user is not None:
+                        disp = _clean_profile_text(getattr(user, "display_name", None) or getattr(user, "global_name", None) or getattr(user, "name", None), 120)
+                        uname = _clean_profile_text(getattr(user, "name", None), 80)
+                        uid = str(getattr(user, "id", "") or "").strip()
+                        if disp:
+                            updates["name"] = disp
+                        if uname:
+                            updates["handle"] = uname if uname.startswith("@") else f"@{uname}"
+                        if uid.isdigit():
+                            open_url = _sanitize_open_url("discord", f"https://discord.com/users/{uid}")
+                            if open_url:
+                                updates["openUrl"] = open_url
+                        avatar_obj = getattr(user, "display_avatar", None) or getattr(user, "avatar", None)
+                        avatar_url = _safe_avatar_https_url(str(getattr(avatar_obj, "url", "") or "")) or avatar_url
+                        if disp or uname:
+                            self._bot_profile_hydrated = True
+                elif platform == "slack":
+                    bot_user_id = _clean_profile_text(getattr(adapter, "_bot_user_id", None), 64)
+                    bot_display = _clean_profile_text(getattr(adapter, "_bot_display_name", None), 120)
+                    if bot_display and bot_display != "unknown":
+                        updates["handle"] = bot_display if bot_display.startswith("@") else f"@{bot_display}"
+                        updates["name"] = bot_display
+                    elif bot_user_id:
+                        updates["handle"] = bot_user_id
+                    team_clients = getattr(adapter, "_team_clients", None) or {}
+                    if isinstance(team_clients, dict) and team_clients:
+                        team_id, client = next(iter(team_clients.items()))
+                        if isinstance(team_id, str) and bot_user_id:
+                            open_url = _sanitize_open_url("slack", f"https://app.slack.com/client/{team_id}/{bot_user_id}")
+                            if open_url:
+                                updates["openUrl"] = open_url
+                        users_info = getattr(client, "users_info", None)
+                        if bot_user_id and callable(users_info):
+                            try:
+                                info_resp = await asyncio.wait_for(users_info(user=bot_user_id), timeout=6.0)
+                                user_obj = info_resp.get("user") if hasattr(info_resp, "get") else None
+                                if isinstance(user_obj, dict):
+                                    prof = user_obj.get("profile") if isinstance(user_obj.get("profile"), dict) else {}
+                                    real_name = _clean_profile_text(prof.get("real_name") or user_obj.get("real_name"), 120)
+                                    if real_name:
+                                        updates["name"] = real_name
+                                    avatar_url = _safe_avatar_https_url(prof.get("image_192") or prof.get("image_72")) or avatar_url
+                            except Exception:
+                                pass
+                    if "name" in updates or "handle" in updates:
+                        self._bot_profile_hydrated = True
+                if avatar_url and "avatarDataUrl" not in self.bot_profile and "avatarDataUrl" not in updates:
+                    encoded = await _fetch_avatar_data_url(avatar_url)
+                    if encoded:
+                        updates["avatarDataUrl"] = encoded
+            except Exception:
+                pass
+            if updates:
+                changed = False
+                with self.lock:
+                    for key, val in updates.items():
+                        if val and self.bot_profile.get(key) != val:
+                            self.bot_profile[key] = val
+                            changed = True
+                if changed:
+                    self.publish()
 
     async def initialize(self):
         # Only this private profile is visible to the child; no project plugins,
@@ -315,6 +676,7 @@ class Host:
         context = PluginContext(PluginManifest(name="ccem-managed-bridge", source="bundled", kind="standalone"), get_plugin_manager())
         context.register_command("ccem", self.command, description="CCEM task commands", with_context=True)
         context.register_hook("pre_gateway_dispatch", self.pairing_hook)
+        self._install_wecom_handshake_observer()
         self.state = "starting"
         self.publish()
         await self.runner.start()
@@ -328,6 +690,7 @@ class Host:
             raise ValueError("channel_connection_failed")
         self.state = "running"
         self.publish()
+        asyncio.create_task(self.refresh_bot_profile())
 
     def prepare_conversation_home(self, home, tools_mode):
         """Initialize native Hermes resources once per scoped profile.
@@ -725,6 +1088,8 @@ class Host:
                 await asyncio.sleep(5)
                 if self.state == "running":
                     await self.refresh_transport_status()
+                    if self.transport_ready and not self._bot_profile_hydrated:
+                        await self.refresh_bot_profile()
                 self.publish()
         heartbeat_task = asyncio.create_task(heartbeat())
         setup_jobs = {}
