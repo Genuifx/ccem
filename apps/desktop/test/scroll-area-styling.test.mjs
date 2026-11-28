@@ -52,8 +52,11 @@ test('workspace transcript scroll surfaces clip horizontal overflow and reset sc
   assert.match(markdownRenderer, /'break-words underline-offset-2'/);
 });
 
-test('workspace virtualized transcript rows keep paint slop for left-edge glyphs', async () => {
-  const styles = await fs.readFile(path.join(desktopDir, 'src', 'index.css'), 'utf8');
+test('workspace virtualized transcript rows keep paint slop for left-edge glyphs and list markers', async () => {
+  const [styles, markdownRenderer] = await Promise.all([
+    fs.readFile(path.join(desktopDir, 'src', 'index.css'), 'utf8'),
+    fs.readFile(path.join(desktopDir, 'src/components/history/MarkdownRenderer.tsx'), 'utf8'),
+  ]);
 
   assert.match(
     styles,
@@ -61,8 +64,18 @@ test('workspace virtualized transcript rows keep paint slop for left-edge glyphs
   );
   assert.match(
     styles,
-    /\.workspace-msg-virtualized,\s*\.workspace-tool-row-virtualized,\s*\.workspace-tool-digest-virtualized\s*\{[\s\S]*margin-inline:\s*-2px;[\s\S]*padding-inline:\s*2px;/,
+    /\.workspace-msg-virtualized\s*\{\s*margin-inline:\s*-8px;\s*padding-inline:\s*8px;\s*\}/,
   );
+  assert.match(
+    styles,
+    /\.history-msg-virtualized\s*\{[\s\S]*margin-inline:\s*-8px;[\s\S]*padding-inline:\s*8px;/,
+  );
+  assert.match(
+    styles,
+    /\.workspace-tool-row-virtualized,\s*\.workspace-tool-digest-virtualized\s*\{[\s\S]*margin-inline:\s*-2px;[\s\S]*padding-inline:\s*2px;/,
+  );
+  assert.match(markdownRenderer, /<ul className="pl-\[1\.625em\] list-disc /);
+  assert.match(markdownRenderer, /<ol className="pl-\[2em\] list-decimal /);
 });
 
 test('fullscreen mac window controls stay centered in the titlebar row', async () => {

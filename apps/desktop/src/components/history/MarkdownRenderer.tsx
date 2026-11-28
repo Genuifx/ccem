@@ -536,12 +536,14 @@ function getMarkdownComponents(
             <p className="break-words text-[14px] leading-[1.75] mb-3 last:mb-0">{children}</p>
           ),
 
-          // Lists
+          // Lists — font-relative `em` padding scales with WebKit pageZoom/CSS zoom
+          // (unlike `rem`, which stays at root 16px while `14px` list markers scale up
+          // and clip against `.workspace-msg-virtualized`'s `contain: layout paint`).
           ul: ({ children }) => (
-            <ul className="pl-5 list-disc text-[14px] leading-[1.75] mb-3 last:mb-0 space-y-1 [&_ul]:mt-1 [&_ol]:mt-1 [&_ul]:mb-0 [&_ol]:mb-0">{children}</ul>
+            <ul className="pl-[1.625em] list-disc text-[14px] leading-[1.75] mb-3 last:mb-0 space-y-1 [&_ul]:mt-1 [&_ol]:mt-1 [&_ul]:mb-0 [&_ol]:mb-0">{children}</ul>
           ),
           ol: ({ children }) => (
-            <ol className="pl-5 list-decimal text-[14px] leading-[1.75] mb-3 last:mb-0 space-y-1 [&_ul]:mt-1 [&_ol]:mt-1 [&_ul]:mb-0 [&_ol]:mb-0">{children}</ol>
+            <ol className="pl-[2em] list-decimal text-[14px] leading-[1.75] mb-3 last:mb-0 space-y-1 [&_ul]:mt-1 [&_ol]:mt-1 [&_ul]:mb-0 [&_ol]:mb-0">{children}</ol>
           ),
           li: ({ children }) => (
             <li className="break-words text-[14px] leading-[1.75]">{children}</li>

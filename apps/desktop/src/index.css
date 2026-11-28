@@ -3044,6 +3044,8 @@ html[data-native-browser-hole='true'] [data-ccem-native-browser-viewport]::befor
 
 .history-msg-virtualized {
   contain-intrinsic-size: auto 280px;
+  margin-inline: -8px;
+  padding-inline: 8px;
 }
 
 .history-item-virtualized {
@@ -3080,7 +3082,11 @@ html[data-native-browser-hole='true'] [data-ccem-native-browser-viewport]::befor
   contain: layout paint;
 }
 
-.workspace-msg-virtualized,
+.workspace-msg-virtualized {
+  margin-inline: -8px;
+  padding-inline: 8px;
+}
+
 .workspace-tool-row-virtualized,
 .workspace-tool-digest-virtualized {
   margin-inline: -2px;
