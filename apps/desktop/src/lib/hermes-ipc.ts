@@ -118,6 +118,7 @@ export interface HermesRoute {
   workspaces: string[];
   enabled: boolean;
   allowInput: boolean;
+  requireConfirmation?: boolean;
   notifications: boolean;
 }
 
@@ -181,8 +182,8 @@ export interface HermesActionPayloads {
   stop: { accountRef: string };
   removeChannel: { accountRef: string };
   openPairing: { accountRef: string };
-  approvePairing: { accountRef: string; id: string; workspaces: string[]; allowInput: boolean; notifications: boolean };
-  updateRoute: { accountRef: string; id: string; generation: number; revision?: number; workspaces: string[]; allowInput: boolean; notifications: boolean };
+  approvePairing: { accountRef: string; id: string; workspaces: string[]; allowInput: boolean; requireConfirmation?: boolean; notifications: boolean };
+  updateRoute: { accountRef: string; id: string; generation: number; revision?: number; workspaces: string[]; allowInput: boolean; requireConfirmation?: boolean; notifications: boolean };
   disableRoute: { id: string };
   removeRoute: { id: string };
   retryDelivery: { id: string };

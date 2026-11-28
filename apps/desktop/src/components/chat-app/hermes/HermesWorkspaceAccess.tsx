@@ -7,9 +7,15 @@ import { useLocale } from '@/locales';
 import { openDirectoryDialog, type HermesRoute, type HermesRunAction } from '@/lib/hermes-ipc';
 import { workspaceName } from './HermesVisuals';
 
-export type WorkspaceAccess = { workspaces: string[]; allowInput: boolean; notifications: boolean };
+export type WorkspaceAccess = { workspaces: string[]; allowInput: boolean; requireConfirmation?: boolean; notifications: boolean };
 export function effectiveAccess(value: WorkspaceAccess): WorkspaceAccess {
-  return { ...value, allowInput: value.workspaces.length > 0 && value.allowInput, notifications: value.workspaces.length > 0 && value.notifications };
+  const allowInput = value.workspaces.length > 0 && value.allowInput;
+  return {
+    workspaces: value.workspaces,
+    allowInput,
+    notifications: value.workspaces.length > 0 && value.notifications,
+    ...(value.requireConfirmation !== undefined ? { requireConfirmation: allowInput && Boolean(value.requireConfirmation) } : {}),
+  };
 }
 
 export function WorkspaceAccessFields({ id, workspaces, value, onChange, disabled }: {
@@ -46,6 +52,8 @@ export function WorkspaceAccessFields({ id, workspaces, value, onChange, disable
     {value.workspaces.length === 0 && <p className="hermes-caption">{t('hermes.noWorkspaceAccessHint')}</p>}
     <label className="hermes-permission-option"><span>{t('hermes.allowInput')}</span><Switch checked={value.workspaces.length > 0 && value.allowInput}
       onCheckedChange={(allowInput) => onChange({ ...value, allowInput })} disabled={disabled || value.workspaces.length === 0} aria-label={t('hermes.allowInput')} /></label>
+    {value.workspaces.length > 0 && value.allowInput && <label className="hermes-permission-option pl-3 text-muted-foreground"><span>{t('hermes.requireConfirmation')}</span><Switch checked={Boolean(value.requireConfirmation)}
+      onCheckedChange={(requireConfirmation) => onChange({ ...value, requireConfirmation })} disabled={disabled} aria-label={t('hermes.requireConfirmation')} /></label>}
     <label className="hermes-permission-option"><span>{t('hermes.notifications')}</span><Switch checked={value.workspaces.length > 0 && value.notifications}
       onCheckedChange={(notifications) => onChange({ ...value, notifications })} disabled={disabled || value.workspaces.length === 0} aria-label={t('hermes.notifications')} /></label>
   </fieldset>;
@@ -55,11 +63,17 @@ export function RouteAccessEditor({ route, workspaces, disabled, run, onClose }:
   route: HermesRoute; workspaces: string[]; disabled: boolean; run: HermesRunAction; onClose: () => void;
 }) {
   const { t } = useLocale();
-  const [value, setValue] = useState<WorkspaceAccess>({ workspaces: route.workspaces, allowInput: route.allowInput,
-    notifications: route.workspaces.length ? route.notifications : true });
+  const [value, setValue] = useState<WorkspaceAccess>({
+    workspaces: route.workspaces,
+    allowInput: route.allowInput,
+    ...(route.requireConfirmation !== undefined ? { requireConfirmation: route.requireConfirmation } : {}),
+    notifications: route.workspaces.length ? route.notifications : true,
+  });
   const effective = effectiveAccess(value);
   const changed = JSON.stringify([...effective.workspaces].sort()) !== JSON.stringify([...route.workspaces].sort())
-    || effective.allowInput !== route.allowInput || effective.notifications !== route.notifications;
+    || effective.allowInput !== route.allowInput
+    || Boolean(effective.requireConfirmation) !== Boolean(route.requireConfirmation)
+    || effective.notifications !== route.notifications;
   // Existing grants remain visible even if that workspace was removed from the desktop list.
   const available = [...new Set([...route.workspaces, ...workspaces])];
   return <form tabIndex={-1} aria-label={t('hermes.manageWorkspaceAccess')} className="hermes-route-editor" data-hermes-route-editor={route.id} onSubmit={(event) => {

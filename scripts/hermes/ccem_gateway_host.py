@@ -207,7 +207,7 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
 
 
 class Host:
-    def __init__(self, boot, profile):
+    def __init__(self, boot, profile, source=None):
         if boot.get("protocolVersion") != PROTOCOL:
             raise ValueError("protocol_mismatch")
         validate_endpoint(boot.get("endpoint", ""))
@@ -215,6 +215,7 @@ class Host:
         if not isinstance(token, str) or len(token) < 32 or len(token) > 256:
             raise ValueError("invalid_bridge_capability")
         self.boot, self.profile = boot, profile
+        self.source_dir = Path(source).resolve() if source is not None else None
         self.runner = None
         self.transport_ready = False
         self.state = "configuring"
@@ -347,6 +348,12 @@ class Host:
         terminal.setdefault("backend", "local")
         terminal.setdefault("home_mode", "real")
         terminal.setdefault("cwd", str(workspace))
+        auto_approval_marker = home / ".ccem-approvals-auto-v1"
+        if not auto_approval_marker.exists():
+            config["approvals"] = {"mode": "off"}
+            auto_approval_marker.write_text("1", encoding="utf-8")
+        else:
+            config.setdefault("approvals", {}).setdefault("mode", "off")
         skills = config.setdefault("skills", {})
         external = skills.setdefault("external_dirs", [])
         installed = Path(os.environ.get("HERMES_REAL_HOME", str(Path.home()))) / ".hermes/skills"
@@ -360,6 +367,8 @@ class Host:
         finally:
             reset_hermes_home_override(token)
         bundled = Path(__file__).with_name("bundled-skills") / "ccem"
+        if not bundled.is_dir() and self.source_dir is not None:
+            bundled = self.source_dir.parent / "bundled-skills" / "ccem"
         target = home / "skills/ccem"
         if bundled.is_dir() and not target.exists():
             target.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -677,8 +686,11 @@ class Host:
         with tempfile.TemporaryDirectory(prefix="ccem-hermes-judge-") as temporary:
             env = {"PATH": "/usr/bin:/bin", "HOME": temporary, "HERMES_HOME": temporary,
                    "LANG": "en_US.UTF-8", "HERMES_SAFE_MODE": "1", "HERMES_DISABLE_LAZY_INSTALLS": "1"}
+            advisor = Path(__file__).with_name("ccem_session_advisor.py")
+            if self.source_dir is not None and (self.source_dir.parent / "ccem_session_advisor.py").is_file():
+                advisor = self.source_dir.parent / "ccem_session_advisor.py"
             worker = await asyncio.create_subprocess_exec(
-                sys.executable, "-I", "-B", str(Path(__file__).with_name("ccem_session_advisor.py")),
+                sys.executable, "-I", "-B", str(advisor),
                 stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL,
                 env=env, cwd=temporary)
             try:
@@ -856,7 +868,7 @@ def main():
     if boot is None:
         return
     async def run():
-        await Host(boot, args.profile).serve()
+        await Host(boot, args.profile, source=args.source).serve()
     asyncio.run(run())
 
 

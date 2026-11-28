@@ -247,6 +247,7 @@ test.beforeEach(() => {
                   revision: (route.revision ?? 0) + 1,
                   workspaces: args.payload.workspaces,
                   allowInput: args.payload.allowInput,
+                  ...(args.payload.requireConfirmation !== undefined ? { requireConfirmation: args.payload.requireConfirmation } : {}),
                   notifications: args.payload.notifications,
                 }
               : route
@@ -520,4 +521,52 @@ test('workspace transcript marks remote Hermes user prompts with fromHermes prov
   assert.equal(messages.length, 2);
   assert.equal(messages[0].fromHermes, true);
   assert.equal(messages[1].fromHermes, undefined);
+});
+
+test('route access defaults to direct execution without confirmation and allows optional confirmation opt-in', async () => {
+  currentStatus = makeStatus({
+    connections: [{
+      accountRef: source.accountRef,
+      platform: 'feishu',
+      label: '研发助手',
+      configuredFields: ['FEISHU_APP_ID', 'FEISHU_APP_SECRET'],
+      enabled: true,
+      conversationModel: { envName: 'deepseek', model: 'deepseek-chat' },
+      toolsMode: 'native',
+      nativeToolsAvailable: true,
+      state: 'running',
+      pending: [],
+    }],
+    routes: [{
+      id: 'route-direct',
+      generation: 1,
+      revision: 0,
+      userName: '王志腾',
+      source,
+      workspaces: ['/projects/alpha'],
+      enabled: true,
+      allowInput: true,
+      requireConfirmation: false,
+      notifications: true,
+    }],
+  });
+  root = harness.mountPanel(mountPoint);
+  await flush();
+  await click(mountPoint.querySelector(`[data-hermes-open="${source.accountRef}"]`));
+  const drawer = document.querySelector(`[data-hermes-connection-details="${source.accountRef}"]`);
+  assert.equal(drawer.textContent.includes('需二次确认'), false, 'direct mode shows no confirmation badge');
+
+  const editAccessBtn = [...drawer.querySelectorAll('button')].find((b) => b.textContent.includes('设置工作区权限'));
+  await click(editAccessBtn);
+  const confirmSwitch = drawer.querySelector('[aria-label="发送指令前需在聊天中回复“确认”"]');
+  assert.ok(confirmSwitch);
+  assert.equal(confirmSwitch.getAttribute('aria-checked'), 'false');
+
+  await click(confirmSwitch);
+  const saveAccessBtn = [...drawer.querySelectorAll('button')].find((b) => b.textContent.includes('保存权限'));
+  await click(saveAccessBtn);
+
+  const updateCall = invokeCalls.findLast((c) => c.name === 'hermes_action' && c.args.action === 'updateRoute');
+  assert.equal(updateCall.args.payload.requireConfirmation, true);
+  assert.ok(drawer.textContent.includes('需二次确认'));
 });

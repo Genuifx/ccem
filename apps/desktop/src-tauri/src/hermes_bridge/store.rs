@@ -94,6 +94,8 @@ pub struct Route {
     pub target_ref: String,
     pub workspaces: Vec<String>,
     pub allow_input: bool,
+    #[serde(default)]
+    pub require_confirmation: bool,
     pub notifications: bool,
     pub enabled: bool,
     pub created_at: i64,
@@ -285,6 +287,26 @@ impl Store {
         notifications: bool,
         baselines: &[(String, String, u64)],
     ) -> Result<Route, String> {
+        self.approve_route_with_options(
+            source,
+            user_name,
+            workspaces,
+            allow_input,
+            false,
+            notifications,
+            baselines,
+        )
+    }
+    pub fn approve_route_with_options(
+        &mut self,
+        source: Source,
+        user_name: Option<String>,
+        workspaces: Vec<String>,
+        allow_input: bool,
+        require_confirmation: bool,
+        notifications: bool,
+        baselines: &[(String, String, u64)],
+    ) -> Result<Route, String> {
         source.validate()?;
         let scopes = Self::canonical_workspaces(workspaces)?;
         let has_access = !scopes.is_empty();
@@ -293,6 +315,7 @@ impl Store {
             .map(|n| n.trim().chars().take(120).collect::<String>())
             .filter(|n| !n.is_empty() && !n.chars().any(char::is_control))
             .or_else(|| old.as_ref().and_then(|r| r.user_name.clone()));
+        let effective_input = has_access && allow_input;
         let route = Route {
             id: old.as_ref().map(|r| r.id.clone()).unwrap_or_else(random_id),
             generation: old.as_ref().map_or(1, |r| r.generation + 1),
@@ -305,7 +328,8 @@ impl Store {
             target_ref: digest(&format!("{}:{}", source.account_ref, source.target())),
             source,
             workspaces: scopes,
-            allow_input: has_access && allow_input,
+            allow_input: effective_input,
+            require_confirmation: effective_input && require_confirmation,
             notifications: has_access && notifications,
             enabled: true,
             created_at: now(),
@@ -364,6 +388,31 @@ impl Store {
         notifications: bool,
         baselines: &[(String, String, u64)],
     ) -> Result<Route, String> {
+        self.update_route_access_with_options(
+            account,
+            id,
+            generation,
+            expected_revision,
+            workspaces,
+            allow_input,
+            None,
+            notifications,
+            baselines,
+        )
+    }
+    #[allow(clippy::too_many_arguments)]
+    pub fn update_route_access_with_options(
+        &mut self,
+        account: &str,
+        id: &str,
+        generation: i64,
+        expected_revision: Option<i64>,
+        workspaces: Vec<String>,
+        allow_input: bool,
+        require_confirmation: Option<bool>,
+        notifications: bool,
+        baselines: &[(String, String, u64)],
+    ) -> Result<Route, String> {
         let connection = self.connection(account)?;
         let mut route = self
             .routes()?
@@ -384,8 +433,11 @@ impl Store {
         }
         let scopes = Self::canonical_workspaces(workspaces)?;
         let has_access = !scopes.is_empty();
+        let effective_input = has_access && allow_input;
         route.workspaces = scopes;
-        route.allow_input = has_access && allow_input;
+        route.allow_input = effective_input;
+        route.require_confirmation =
+            effective_input && require_confirmation.unwrap_or(route.require_confirmation);
         route.notifications = has_access && notifications;
         route.revision += 1;
         let tx = self.db.transaction().map_err(err)?;
@@ -524,6 +576,61 @@ impl Store {
         .map_err(err)?;
         tx.commit().map_err(err)?;
         Ok(reply)
+    }
+    /// Directly records an authorized operation without a separate confirmation round-trip.
+    pub fn submit_direct(
+        &mut self,
+        route: &Route,
+        message: &str,
+        runtime: &str,
+        text: &str,
+    ) -> Result<(Operation, bool), String> {
+        if !route.allow_input {
+            return Err("input_not_allowed".into());
+        }
+        validate_message_id(message)?;
+        if text.trim().is_empty() || text.len() > 2000 {
+            return Err("invalid_input_size".into());
+        }
+        let request = digest(&format!(
+            "{}:{}:direct:{}:{}:{}",
+            route.id,
+            route.generation,
+            message,
+            digest(runtime),
+            digest(text)
+        ));
+        let hash = digest(&json!([runtime, text]).to_string());
+        let tx = self.db.transaction().map_err(err)?;
+        if let Some(reply) = replay(&tx, &request, &hash)? {
+            let id = reply["operationId"].as_str().ok_or("corrupt_operation")?;
+            return Ok((read_operation(&tx, id)?, false));
+        }
+        let op = Operation {
+            id: format!("hermes:{}", random_id()),
+            route_id: route.id.clone(),
+            generation: route.generation,
+            runtime_id: runtime.into(),
+            text: text.into(),
+            state: "submitting".into(),
+            detail: "已直接提交给会话执行".into(),
+            invocation_id: None,
+            ambiguous_invocation: false,
+            created_at: now(),
+            updated_at: now(),
+        };
+        tx.execute(
+            "INSERT INTO operations VALUES(?1,?2,?3)",
+            params![op.id, op.route_id, serde_json::to_string(&op).map_err(err)?],
+        )
+        .map_err(err)?;
+        tx.execute(
+            "INSERT INTO requests VALUES(?1,?2,?3)",
+            params![request, hash, json!({"operationId": op.id}).to_string()],
+        )
+        .map_err(err)?;
+        tx.commit().map_err(err)?;
+        Ok((op, true))
     }
     /// Returns a durable operation and whether this call owns its one permitted submission.
     pub fn confirm(

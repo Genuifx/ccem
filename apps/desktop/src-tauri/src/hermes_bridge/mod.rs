@@ -313,6 +313,48 @@ impl HermesBridgeManager {
         drop(gateways);
         drop(discovery);
     }
+    fn ensure_bundled_host_scripts(&self) -> Result<PathBuf, String> {
+        let dir = self.root.join("bundled-host");
+        std::fs::create_dir_all(&dir).map_err(|e| format!("bundled_host_dir_failed: {e}"))?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700));
+        }
+        for (name, contents) in [
+            (
+                "ccem_gateway_host.py",
+                include_str!("../../../../../scripts/hermes/ccem_gateway_host.py"),
+            ),
+            (
+                "ccem_gateway_conversation.py",
+                include_str!("../../../../../scripts/hermes/ccem_gateway_conversation.py"),
+            ),
+            (
+                "ccem_gateway_onboarding.py",
+                include_str!("../../../../../scripts/hermes/ccem_gateway_onboarding.py"),
+            ),
+        ] {
+            let path = dir.join(name);
+            let unchanged = std::fs::read_to_string(&path)
+                .ok()
+                .is_some_and(|existing| existing == contents);
+            if !unchanged {
+                let tmp = dir.join(format!(".{name}.{}.tmp", random_id()));
+                std::fs::write(&tmp, contents.as_bytes())
+                    .map_err(|e| format!("bundled_host_write_failed: {e}"))?;
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::PermissionsExt;
+                    let _ = std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o600));
+                }
+                std::fs::rename(&tmp, &path)
+                    .map_err(|e| format!("bundled_host_rename_failed: {e}"))?;
+            }
+        }
+        Ok(dir.join("ccem_gateway_host.py"))
+    }
+
     fn spawn_gateway(
         &self,
         app: &AppHandle,
@@ -339,9 +381,14 @@ impl HermesBridgeManager {
         let tools_mode = self.conversation_tools_mode(account)?;
         let boot = json!({"protocolVersion":1,"instanceId":instance,"accountRef":account,"endpoint":format!("http://127.0.0.1:{port}/rpc"),"token":token,"platform":connection.map(|c| &c.platform),"fields":fields,"connect":connection.is_some(),"toolsMode":tools_mode});
         let launch = &lease.launch;
+        let host_script = if launch.host.starts_with(self.root.join("runtime")) {
+            self.ensure_bundled_host_scripts()?
+        } else {
+            launch.host.clone()
+        };
         let process = GatewayProcess::spawn(
             &launch.python,
-            &launch.host,
+            &host_script,
             &launch.source,
             &self.root.join("profiles").join(account),
             boot,
@@ -487,7 +534,7 @@ impl HermesBridgeManager {
                     .map(|s| (s.runtime_id, s.project_dir, s.last_event_seq.unwrap_or(0)))
                     .collect();
                 self.with_store(|s| {
-                    s.update_route_access_with_revision(
+                    s.update_route_access_with_options(
                         payload["accountRef"]
                             .as_str()
                             .ok_or("account_ref_required")?,
@@ -499,6 +546,7 @@ impl HermesBridgeManager {
                         serde_json::from_value(payload["workspaces"].clone())
                             .map_err(|_| "workspace_scope_required")?,
                         payload["allowInput"] == true,
+                        payload.get("requireConfirmation").and_then(Value::as_bool),
                         payload["notifications"] != false,
                         &baselines,
                     )
@@ -710,16 +758,74 @@ impl HermesBridgeManager {
                 if !route.permits(&canonical) {
                     return Err("workspace_not_authorized".into());
                 }
-                if p.conversation_scope.is_some() && p.text.as_deref().unwrap_or("").len() > 1400 {
+                let text = p.text.as_deref().unwrap_or("");
+                if p.conversation_scope.is_some() && text.len() > 1400 {
                     return Err("invalid_input_size".into());
                 }
                 let create_target = format!("create:{canonical}");
+                if !route.require_confirmation {
+                    let (mut op, submit) = self.with_store(|s| {
+                        s.submit_direct(
+                            &route,
+                            p.source_message_id.as_deref().unwrap_or(""),
+                            &create_target,
+                            text,
+                        )
+                    })?;
+                    if submit {
+                        let control = app.state::<Arc<ExternalControlManager>>();
+                        match control.create_managed_session(app.clone(), canonical.clone(), op.text.clone()) {
+                            Ok(created_runtime_id) => {
+                                let folder = std::path::Path::new(&canonical)
+                                    .file_name()
+                                    .map(|n| n.to_string_lossy().into_owned())
+                                    .unwrap_or_else(|| canonical.clone());
+                                op.runtime_id = created_runtime_id.clone();
+                                op.state = "running".into();
+                                op.detail = format!("已在「{folder}」新建会话并开始执行");
+                                op.updated_at = now();
+                                self.with_store(|s| s.save_operation(&op))?;
+                                if let Ok(pref) = self.conversation_model(&account) {
+                                    if let (Some(env_name), Some(model_name)) = (pref["envName"].as_str(), pref["model"].as_str()) {
+                                        let _ = self.with_store(|s| {
+                                            s.bind_session(
+                                                store::SessionBinding {
+                                                    id: String::new(),
+                                                    runtime_id: created_runtime_id.clone(),
+                                                    route_id: route.id.clone(),
+                                                    generation: route.generation,
+                                                    title: op.text.chars().take(80).collect(),
+                                                    model_env: env_name.into(),
+                                                    model: model_name.into(),
+                                                    cursor: 0,
+                                                    input_context: Some(op.text.chars().take(600).collect()),
+                                                    created_at: now(),
+                                                    last_decision_at: None,
+                                                    last_decision: None,
+                                                    error: None,
+                                                },
+                                                &route,
+                                            )
+                                        });
+                                    }
+                                }
+                            }
+                            Err(_) => {
+                                op.state = "failed".into();
+                                op.detail = "新建会话失败，请在桌面端检查运行环境。".into();
+                                op.updated_at = now();
+                                self.with_store(|s| s.save_operation(&op))?;
+                            }
+                        }
+                    }
+                    return Ok(json!({"operationId":op.id,"runtimeId":op.runtime_id,"state":op.state,"detail":op.detail,"text":op.text,"executed":true}));
+                }
                 let prepared = self.with_store(|s| {
                     s.prepare(
                         &route,
                         p.source_message_id.as_deref().unwrap_or(""),
                         &create_target,
-                        p.text.as_deref().unwrap_or(""),
+                        text,
                     )
                 })?;
                 if p.conversation_scope.is_some() {
@@ -754,15 +860,46 @@ impl HermesBridgeManager {
                     p.runtime_id.as_deref().ok_or("runtime_id_required")?
                 };
                 let input_route = self.input_route(&route, id)?;
-                if p.conversation_scope.is_some() && p.text.as_deref().unwrap_or("").len() > 1400 {
+                let text = p.text.as_deref().unwrap_or("");
+                if p.conversation_scope.is_some() && text.len() > 1400 {
                     return Err("invalid_input_size".into());
+                }
+                if !input_route.require_confirmation {
+                    self.scoped_session(&input_route, id)?;
+                    let (mut op, submit) = self.with_store(|s| {
+                        s.submit_direct(
+                            &input_route,
+                            p.source_message_id.as_deref().unwrap_or(""),
+                            id,
+                            text,
+                        )
+                    })?;
+                    if submit {
+                        let _environment = self.environment.lock()?;
+                        let outcome = self.native.send_user_message(
+                            app,
+                            id,
+                            &op.text,
+                            None,
+                            None,
+                            None,
+                            Some(&op.id),
+                        );
+                        if outcome.is_err() {
+                            op.state = "unknown".into();
+                            op.detail = "提交结果未能确认，请在桌面端查看任务状态。".into();
+                            op.updated_at = now();
+                            self.with_store(|s| s.save_operation(&op))?;
+                        }
+                    }
+                    return Ok(json!({"operationId":op.id,"runtimeId":op.runtime_id,"state":op.state,"detail":op.detail,"text":op.text,"executed":true}));
                 }
                 let prepared = self.with_store(|s| {
                     s.prepare(
                         &input_route,
                         p.source_message_id.as_deref().unwrap_or(""),
                         id,
-                        p.text.as_deref().unwrap_or(""),
+                        text,
                     )
                 })?;
                 if p.conversation_scope.is_some() {

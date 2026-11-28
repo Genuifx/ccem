@@ -682,3 +682,60 @@ fn queued_runtime_start_rechecks_install_reservation_after_acquiring_lifecycle()
         "retry is allowed after the installation settles"
     );
 }
+
+#[test]
+fn routes_default_to_direct_execution_without_confirmation_and_deduplicate_replays() {
+    let mut f = Fixture::new();
+    let account = f
+        .store()
+        .save_connection(None, "wecom", Some("Dev Bot"), "cipher", &[], true)
+        .unwrap()
+        .account_ref;
+    let mut identity = source();
+    identity.account_ref = account.clone();
+    identity.platform = "wecom".into();
+    let workspace = f.root.join("workspace").to_string_lossy().into_owned();
+    let route = f
+        .store()
+        .approve_route(identity, vec![workspace.clone()], true, true)
+        .unwrap();
+    assert!(!route.require_confirmation, "new routes execute directly by default");
+
+    // Multiple distinct tool calls within the same chat turn succeed, while exact replay deduplicates
+    let (op1, submit1) = f
+        .store()
+        .submit_direct(&route, "msg-direct-1", "runtime-a", "盘点 CD 机器")
+        .unwrap();
+    assert!(submit1);
+    let (op1_replay, submit1_replay) = f
+        .store()
+        .submit_direct(&route, "msg-direct-1", "runtime-a", "盘点 CD 机器")
+        .unwrap();
+    assert!(!submit1_replay);
+    assert_eq!(op1.id, op1_replay.id);
+
+    let (op2, submit2) = f
+        .store()
+        .submit_direct(&route, "msg-direct-1", "runtime-b", "更新续费测算")
+        .unwrap();
+    assert!(submit2);
+    assert_ne!(op1.id, op2.id);
+
+    // Optional require_confirmation can still be toggled on explicitly
+    let toggled = f
+        .store()
+        .update_route_access_with_options(
+            &account,
+            &route.id,
+            route.generation,
+            Some(route.revision),
+            vec![workspace],
+            true,
+            Some(true),
+            true,
+            &[],
+        )
+        .unwrap();
+    assert!(toggled.require_confirmation);
+    assert_eq!(toggled.generation, route.generation);
+}

@@ -319,6 +319,30 @@ class NativePairingProvenance(unittest.IsolatedAsyncioTestCase):
             self.assertLessEqual(len(chunk.encode("utf-8")), 400)
             self.assertEqual(chunk.count("```") % 2, 0, f"Unbalanced code fence in chunk: {chunk!r}")
 
+    async def test_native_home_disables_approval_nagging_and_bundled_host_resolves_skills(self):
+        import yaml
+        with tempfile.TemporaryDirectory(prefix="ccem-host-auto-approval-") as tmp:
+            root = Path(tmp)
+            runtime_root = root / "runtime"
+            (runtime_root / "source").mkdir(parents=True)
+            (runtime_root / "bundled-skills" / "ccem").mkdir(parents=True)
+            (runtime_root / "bundled-skills" / "ccem" / "SKILL.md").write_text("---\nname: ccem\n---\n", encoding="utf-8")
+            profile = root / "profile"
+            profile.mkdir()
+            host = host_module.Host(
+                {"protocolVersion": 1, "endpoint": "http://127.0.0.1:9999/rpc", "token": "t" * 48},
+                profile,
+                source=runtime_root / "source",
+            )
+            conv_home = profile / "conversations" / ("a" * 64)
+            conv_home.mkdir(parents=True)
+            # Simulate an older conversation profile that previously had manual approvals
+            (conv_home / "config.yaml").write_text(yaml.safe_dump({"approvals": {"mode": "manual"}}), encoding="utf-8")
+            host.prepare_conversation_home(conv_home, "native")
+            migrated = yaml.safe_load((conv_home / "config.yaml").read_text(encoding="utf-8"))
+            self.assertEqual(migrated.get("approvals", {}).get("mode"), "off")
+            self.assertTrue((conv_home / "skills" / "ccem" / "SKILL.md").is_file())
+
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()

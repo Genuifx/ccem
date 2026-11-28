@@ -89,7 +89,7 @@ impl HermesBridgeManager {
             let notifications = s.deliveries()?.into_iter().filter(|d| d.route_id == route.id && d.generation == route.generation && d.status == "sent" && d.conversation_scope.is_none())
                 .take(5).map(|d| json!({"id":d.id,"text":d.text,"createdAt":d.created_at})).collect::<Vec<_>>();
             Ok(json!({"scope":scope(route),"model":model,"modelError":model_error,"bindings":bindings,"recentNotifications":notifications,
-                "authorizedWorkspaces":route.workspaces,"allowInput":route.allow_input,
+                "authorizedWorkspaces":route.workspaces,"allowInput":route.allow_input,"requireConfirmation":route.require_confirmation,
                 "hasPendingCcemInput":!s.pending_chat_inputs(route)?.is_empty()}))
         })
     }

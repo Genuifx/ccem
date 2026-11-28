@@ -270,11 +270,12 @@ impl HermesBridgeManager {
                 .ok()
                 .is_some_and(|m| !m.is_null());
             self.with_store(|s| {
-                let route = s.approve_route_with_meta(
+                let route = s.approve_route_with_options(
                     source,
                     user_name,
                     workspaces,
                     payload["allowInput"] == true,
+                    payload["requireConfirmation"] == true,
                     payload["notifications"] != false,
                     &baselines,
                 )?;
