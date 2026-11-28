@@ -35,12 +35,12 @@ import type { SessionReferenceClient } from './sessionReferenceClient';
 
 function renderActiveEngineIcon(provider: WorkspaceComposerProvider) {
   if (provider === 'codex') {
-    return <Codex.Color size={16} className="shrink-0" />;
+    return <Codex.Color size="1rem" className="shrink-0" />;
   }
   if (provider === 'agy') {
-    return <Antigravity.Color size={16} className="shrink-0" />;
+    return <Antigravity.Color size="1rem" className="shrink-0" />;
   }
-  return <Claude.Color size={16} className="shrink-0" />;
+  return <Claude.Color size="1rem" className="shrink-0" />;
 }
 
 export interface ComposerEnginePickerProps {
@@ -64,10 +64,10 @@ export function ComposerEnginePicker({
   const [open, setOpen] = useState(false);
 
   const engineItems: { client: LaunchClient; icon: ReactNode; label: string; installed: boolean }[] = [
-    { client: 'claude', icon: <Claude.Color size={15} />, label: t('workspace.newSessionClaude'), installed: true },
-    { client: 'codex', icon: <Codex.Color size={15} />, label: t('workspace.newSessionCodex'), installed: codexInstalled },
-    { client: 'agy', icon: <Antigravity.Color size={15} />, label: t('workspace.newSessionAgy'), installed: agyInstalled },
-    { client: 'opencode', icon: <OpenCode size={15} />, label: t('workspace.newSessionOpenCode'), installed: opencodeInstalled },
+    { client: 'claude', icon: <Claude.Color size="0.9375rem" />, label: t('workspace.newSessionClaude'), installed: true },
+    { client: 'codex', icon: <Codex.Color size="0.9375rem" />, label: t('workspace.newSessionCodex'), installed: codexInstalled },
+    { client: 'agy', icon: <Antigravity.Color size="0.9375rem" />, label: t('workspace.newSessionAgy'), installed: agyInstalled },
+    { client: 'opencode', icon: <OpenCode size="0.9375rem" />, label: t('workspace.newSessionOpenCode'), installed: opencodeInstalled },
   ];
 
   const currentLabel = engineItems.find((item) => item.client === provider)?.label ?? t('workspace.newSessionClaude');

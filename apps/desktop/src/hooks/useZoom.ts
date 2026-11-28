@@ -1,31 +1,46 @@
 import { useEffect } from 'react';
 import { getCurrentWebview } from '@tauri-apps/api/webview';
 
-// Native-style zoom shortcuts for the whole desktop app:
+// Whole-app zoom shortcuts for the desktop shell:
 //   Cmd+= / Cmd++ / Cmd+- / Cmd+0 on macOS
 //   Ctrl+= / Ctrl++ / Ctrl+- / Ctrl+0 elsewhere
 //
-// Uses Tauri's built-in `webview.setZoom()` (under the hood:
-// `plugin:webview|set_webview_zoom`) so the entire webview scales the way a
-// browser's Cmd-+/- does, instead of layering CSS hacks. The chosen level is
-// persisted to localStorage so it survives reloads. The shortcut listener is
-// installed in the capture phase so it wins against inputs, textareas,
-// terminals, and other contenteditable surfaces — matching native macOS apps.
+// Why root `rem` scaling instead of `webview.setZoom()` / CSS `zoom`:
+//   1. `WKWebView.setPageZoom` and WebKit CSS `zoom` share WebKit's internal
+//      `effectiveZoom` path, which fails to scale `em` padding on inherited
+//      font sizes (clipping ordered list markers) and mutates
+//      `window.devicePixelRatio` to fractional values (`2.2`, `2.6`, `3.2`),
+//      blurring GPU-composited layers (`contain: layout paint`, glass cards,
+//      transforms, and canvases) on Retina displays.
+//   2. Scaling `:root` font-size (`16px * zoom`) paired with build-time
+//      `postcss-zoom-rem` keeps `devicePixelRatio` at exact native hardware
+//      scale for razor-sharp vector text/SVG rasterization up to 2.0x, keeps
+//      `100vh`/`100vw` exact, and keeps `getBoundingClientRect()` 1:1 with
+//      host-window logical coordinates.
 
 export const CCEM_ZOOM_STORAGE_KEY = 'ccem-zoom-level';
 export const CCEM_ZOOM_CHANGE_EVENT = 'ccem-zoom-change';
 export const CCEM_ZOOM_COMMAND_EVENT = 'ccem-zoom-command';
 export type AppZoomCommand = 'zoom_in' | 'zoom_out' | 'zoom_reset';
-const MIN_ZOOM = 0.5;
-const MAX_ZOOM = 1.3;
+
+export const MIN_APP_ZOOM = 0.5;
+export const MAX_APP_ZOOM = 2.0;
 const STEP = 0.1;
 const DEFAULT_ZOOM = 1.0;
-let appliedZoom = DEFAULT_ZOOM;
+const BASE_ROOT_FONT_SIZE_PX = 16;
 
-// Geometry must use the zoom acknowledged by the native WebView, even if
-// saving the preference fails or a later setZoom request is rejected.
+let appliedZoom = DEFAULT_ZOOM;
+let nativeWebviewZoom = DEFAULT_ZOOM;
+
 export function readAppZoom(): number {
   return appliedZoom;
+}
+
+// Native child surfaces (CEF BrowserPanel, AppKit/Win32 overlay regions, and
+// macOS file-drop points) convert against the native WebView zoom factor, which
+// stays pinned at 1.0 when UI scaling is driven through `:root` font-size.
+export function readNativeWebviewZoom(): number {
+  return nativeWebviewZoom;
 }
 
 function isMacPlatform(): boolean {
@@ -41,7 +56,7 @@ function isZoomModifier(e: KeyboardEvent, isMac: boolean): boolean {
 
 function clamp(value: number): number {
   if (Number.isNaN(value)) return DEFAULT_ZOOM;
-  return Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, value));
+  return Math.min(MAX_APP_ZOOM, Math.max(MIN_APP_ZOOM, value));
 }
 
 function roundZoom(value: number): number {
@@ -55,21 +70,40 @@ function readStoredZoom(): number {
     if (!raw) return DEFAULT_ZOOM;
     const parsed = parseFloat(raw);
     if (!Number.isFinite(parsed)) return DEFAULT_ZOOM;
-    return clamp(parsed);
+    return roundZoom(clamp(parsed));
   } catch {
     return DEFAULT_ZOOM;
   }
 }
 
-async function applyZoom(value: number): Promise<void> {
+function applyDomZoom(value: number): void {
+  if (typeof document !== 'undefined' && document.documentElement) {
+    const root = document.documentElement;
+    root.style.setProperty('--ccem-app-zoom', String(value));
+    if (value === DEFAULT_ZOOM) {
+      root.style.removeProperty('font-size');
+      if (root.dataset) {
+        delete root.dataset.appZoom;
+      }
+    } else {
+      root.style.fontSize = `${roundZoom(BASE_ROOT_FONT_SIZE_PX * value)}px`;
+      if (root.dataset) {
+        root.dataset.appZoom = String(value);
+      }
+    }
+  }
+  appliedZoom = value;
+  emitZoomChange(value);
+}
+
+async function resetNativeWebviewZoom(): Promise<void> {
   try {
-    await getCurrentWebview().setZoom(value);
-    appliedZoom = value;
-    emitZoomChange(value);
+    await getCurrentWebview().setZoom(DEFAULT_ZOOM);
+    nativeWebviewZoom = DEFAULT_ZOOM;
   } catch (err) {
     // The webview API can fail outside of a Tauri shell (e.g. browser preview)
     // or if the permission is missing. Don't crash the UI in that case.
-    console.warn('[useZoom] setZoom failed', err);
+    console.warn('[useZoom] setZoom reset failed', err);
   }
 }
 
@@ -101,9 +135,13 @@ export function dispatchAppZoomCommand(command: AppZoomCommand): void {
 
 export function useZoom(): void {
   useEffect(() => {
-    // Restore the persisted zoom on mount.
+    // Clear any residual native WebView pageZoom from older sessions so DOM
+    // geometry stays 1:1 with host logical points and Retina DPR stays exact.
+    void resetNativeWebviewZoom();
+
+    // Restore the persisted UI zoom on mount.
     const initial = readStoredZoom();
-    void applyZoom(initial);
+    applyDomZoom(initial);
     persistZoom(initial);
 
     let current = initial;
@@ -113,7 +151,7 @@ export function useZoom(): void {
       const clamped = roundZoom(clamp(next));
       if (clamped === current) return;
       current = clamped;
-      void applyZoom(clamped);
+      applyDomZoom(clamped);
       persistZoom(clamped);
     };
 
@@ -135,18 +173,19 @@ export function useZoom(): void {
       if (!isZoomModifier(e, isMac)) return;
 
       const key = e.key;
-      // Cmd+= and Cmd++ (Shift+=) both mean "zoom in" on macOS.
-      if (key === '=' || key === '+') {
+      const code = e.code || '';
+      // Cmd+= and Cmd++ (Shift+=) and numpad + all mean "zoom in".
+      if (key === '=' || key === '+' || code === 'Equal' || code === 'NumpadAdd') {
         e.preventDefault();
         applyZoomCommand('zoom_in');
         return;
       }
-      if (key === '-') {
+      if (key === '-' || key === '_' || code === 'Minus' || code === 'NumpadSubtract') {
         e.preventDefault();
         applyZoomCommand('zoom_out');
         return;
       }
-      if (key === '0') {
+      if (key === '0' || code === 'Digit0' || code === 'Numpad0') {
         e.preventDefault();
         applyZoomCommand('zoom_reset');
         return;

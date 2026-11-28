@@ -14,7 +14,7 @@ import {
 import { invoke } from '@tauri-apps/api/core';
 import { getCurrentWebview } from '@tauri-apps/api/webview';
 import { toast } from 'sonner';
-import { readAppZoom } from '@/hooks/useZoom';
+import { readNativeWebviewZoom } from '@/hooks/useZoom';
 import { isComposerFileDropInside } from './composerFileDrop';
 import { isRecoveringWebcontent } from '@/lib/webcontentRecovery';
 import { COMPOSER_DELIVERY_UNCERTAIN_TOAST_ID, type ComposerSubmitResult } from './composerSubmissionResult';
@@ -1418,7 +1418,7 @@ export function WorkspaceSessionComposer({
           return isComposerFileDropInside(shell.getBoundingClientRect(), payload.position, {
             platform: navigator.platform,
             devicePixelRatio: window.devicePixelRatio,
-            appZoom: readAppZoom(),
+            appZoom: readNativeWebviewZoom(),
           });
         })();
 

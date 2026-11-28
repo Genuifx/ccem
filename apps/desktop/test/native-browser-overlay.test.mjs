@@ -346,7 +346,7 @@ test('StrictMode ref registration survives effect replay and unmount retires it'
   const stubs = {
     react: React,
     '@tauri-apps/api/event': { listen: async () => () => {} },
-    '@/hooks/useZoom': { readAppZoom: () => 1 },
+    '@/hooks/useZoom': { readAppZoom: () => 1, readNativeWebviewZoom: () => 1 },
     './webcontentRecovery': { currentWebcontentDocumentIdentity: () => ({ documentId: 'test', generation: 1 }), invokeBrowserCommand: async (command, args) => {
       if (command === 'browser_overlay_initialize') return true;
       sent.push(args);

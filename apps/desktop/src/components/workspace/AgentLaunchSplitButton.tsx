@@ -53,7 +53,7 @@ export function AgentLaunchSplitButton({
         onClick={onLaunchClaude}
         aria-label={`${newSessionLabel}: ${claudeLabel}`}
       >
-        <Claude.Color size={14} />
+        <Claude.Color size="0.875rem" />
         <span className="text-xs font-semibold">{claudeLabel}</span>
       </Button>
 
@@ -73,7 +73,7 @@ export function AgentLaunchSplitButton({
               : `${codexLabel} ${codexUnavailableLabel}`
           }
         >
-          <Codex.Color size={14} />
+          <Codex.Color size="0.875rem" />
           <span className="text-xs font-semibold">{codexLabel}</span>
           {!codexInstalled && (
             <span className="text-2xs text-muted-foreground">({codexUnavailableLabel})</span>

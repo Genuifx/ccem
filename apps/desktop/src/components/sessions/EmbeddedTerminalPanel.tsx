@@ -79,10 +79,18 @@ export function EmbeddedTerminalPanel({
       return;
     }
 
+    const readTerminalFontSize = () => {
+      const zoom = Number.parseFloat(
+        getComputedStyle(document.documentElement).getPropertyValue('--ccem-app-zoom'),
+      );
+      const scale = Number.isFinite(zoom) && zoom > 0 ? zoom : 1;
+      return Math.round(13 * scale * 10) / 10;
+    };
+
     const terminal = new Terminal({
       cursorBlink: true,
       fontFamily: '"SF Mono", "Monaco", "Menlo", monospace',
-      fontSize: 13,
+      fontSize: readTerminalFontSize(),
       lineHeight: 1.3,
       convertEol: false,
       theme: {
@@ -121,20 +129,29 @@ export function EmbeddedTerminalPanel({
       void writeInteractiveInput(currentSessionId, data).catch(() => {});
     });
 
-    const observer = new ResizeObserver(() => {
+    const syncTerminalSize = () => {
       fitAddon.fit();
       const currentSessionId = activeSessionIdRef.current;
       if (!currentSessionId) {
         return;
       }
       void resizeInteractiveSession(currentSessionId, terminal.cols, terminal.rows).catch(() => {});
-    });
+    };
+
+    const handleZoomChange = () => {
+      terminal.options.fontSize = readTerminalFontSize();
+      syncTerminalSize();
+    };
+
+    const observer = new ResizeObserver(syncTerminalSize);
     observer.observe(containerRef.current);
+    window.addEventListener('ccem-zoom-change', handleZoomChange);
 
     terminalRef.current = terminal;
     fitAddonRef.current = fitAddon;
 
     return () => {
+      window.removeEventListener('ccem-zoom-change', handleZoomChange);
       observer.disconnect();
       disposable.dispose();
       terminal.dispose();

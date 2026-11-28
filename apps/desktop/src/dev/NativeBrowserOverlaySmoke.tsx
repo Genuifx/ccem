@@ -13,7 +13,7 @@ import { buildWorkspaceReviewModel } from '@/components/workspace/workspaceRevie
 import { initializeNativeBrowserOverlays, useNativeBrowserBackdropRef, useNativeBrowserViewport, waitForNativeBrowserModalSync } from '@/lib/nativeBrowserOverlay';
 import { useNativeSurfaceOcclusionParticipant } from '@/lib/nativeSurfaceOcclusion';
 import { initializeWebcontentRecovery, invokeBrowserCommand } from '@/lib/webcontentRecovery';
-import { readAppZoom, useZoom } from '@/hooks/useZoom';
+import { readAppZoom, readNativeWebviewZoom, useZoom } from '@/hooks/useZoom';
 import { LocaleProvider } from '@/locales';
 import type { NativeSessionSummary } from '@/lib/tauri-ipc';
 import '@/index.css';
@@ -40,7 +40,7 @@ function Smoke() {
   useNativeBrowserViewport(frame, started && visible);
   const bounds = useCallback(() => {
     const rect = frame.current!.getBoundingClientRect();
-    const zoom = readAppZoom();
+    const zoom = readNativeWebviewZoom();
     return { x: rect.x * zoom, y: rect.y * zoom, width: rect.width * zoom, height: rect.height * zoom };
   }, []);
   useNativeSurfaceOcclusionParticipant({
@@ -48,7 +48,7 @@ function Smoke() {
     restore: async () => { if (started) await call(visible ? 'show' : 'hide'); },
   });
   useEffect(() => {
-    Object.assign(window, { __overlaySmoke: { call, bounds, zoom: readAppZoom } });
+    Object.assign(window, { __overlaySmoke: { call, bounds, zoom: readAppZoom, hostScale: readNativeWebviewZoom } });
     if (!started) return;
     const sync = () => { void call('resize', { bounds: bounds() }).catch(console.error); };
     const observer = new ResizeObserver(sync);

@@ -69,7 +69,7 @@ const stubs = {
     export const useTauriCommands = () => commands;
   `,
   '@/hooks/useStartup': "export const useStartup = () => ({ ready: true, phase: 'ready' });",
-  '@/hooks/useZoom': 'export const useZoom = () => {}; export const readAppZoom = () => 1;',
+  '@/hooks/useZoom': 'export const useZoom = () => {}; export const readAppZoom = () => 1; export const readNativeWebviewZoom = () => 1;',
   '@/hooks/useWebcontentLifecycle': 'export const useWebcontentLifecycle = () => {};',
   '@/lib/webcontentRecovery': `
     export const hasRecoveredWebcontent = () => false;

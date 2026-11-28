@@ -190,15 +190,24 @@ function createIcon(icon: IconSvgElement, displayName: string): LucideIcon {
       typeof strokeWidth === 'number'
         ? strokeWidth
         : Number.parseFloat(String(strokeWidth));
+    const numericSize =
+      typeof size === 'number' ? size : Number.parseFloat(String(size));
+    const resolvedStrokeWidth = Number.isFinite(numericStroke)
+      ? (absoluteStrokeWidth && Number.isFinite(numericSize) && numericSize > 0
+          ? (numericStroke * 24) / numericSize
+          : numericStroke)
+      : 1.5;
+    const scaledSize =
+      typeof size === 'number' ? `${Number((size / 16).toFixed(4))}rem` : size;
 
     return (
       <HugeiconsIcon
         ref={ref}
         icon={icon}
         color={color}
-        size={size}
-        strokeWidth={Number.isFinite(numericStroke) ? numericStroke : 1.5}
-        absoluteStrokeWidth={absoluteStrokeWidth}
+        size={scaledSize}
+        strokeWidth={resolvedStrokeWidth}
+        absoluteStrokeWidth={false}
         className={className}
         {...rest}
       />

@@ -101,15 +101,15 @@ const SourceIdentityIcon = memo(function SourceIdentityIcon({
   className?: string;
 }) {
   if (client === 'codex') {
-    return <Codex.Color size={16} className={className} />;
+    return <Codex.Color size="1rem" className={className} />;
   }
   if (client === 'agy') {
-    return <Antigravity.Color size={16} className={className} />;
+    return <Antigravity.Color size="1rem" className={className} />;
   }
   if (client === 'opencode') {
-    return <OpenCode size={16} className={className} />;
+    return <OpenCode size="1rem" className={className} />;
   }
-  return <Claude.Color size={16} className={className} />;
+  return <Claude.Color size="1rem" className={className} />;
 });
 
 const TREE_ICON_FRAME_CLASS = 'inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-md';

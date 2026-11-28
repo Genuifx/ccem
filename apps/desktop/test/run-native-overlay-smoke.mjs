@@ -57,8 +57,8 @@ export async function run() {
   const popover = await wait(() => document.querySelector('#smoke-popover-content'), 'popover open');
   await wait(async () => (await probe()).policy.regions > 0, 'popover geometry');
   const rect = popover.getBoundingClientRect();
-  const zoom = api.zoom();
-  const inside = [(rect.left + rect.width * .75) * zoom, (rect.top + rect.height / 2) * zoom];
+  const hostScale = api.hostScale ? api.hostScale() : api.zoom();
+  const inside = [(rect.left + rect.width * .75) * hostScale, (rect.top + rect.height / 2) * hostScale];
   check((await probe(inside)).hitMain && !(await probe()).hitMain, 'partial overlay splits native input by bounds', { inside: await probe(inside), outside: await probe() });
   const outside = point();
   await window.__TAURI__.event.emit('browser_overlay_pointer_down', { x: outside[0], y: outside[1], button: 0 });

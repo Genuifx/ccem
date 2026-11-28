@@ -25,15 +25,15 @@ function getSessionKey(session: HistorySessionItem): string {
 function SourceIcon({ source }: { source: HistorySource }) {
   switch (source) {
     case 'codex':
-      return <Codex.Color size={12} />;
+      return <Codex.Color size="0.75rem" />;
     case 'agy':
-      return <Antigravity.Color size={12} />;
+      return <Antigravity.Color size="0.75rem" />;
     case 'opencode':
-      return <OpenCode size={12} className="h-3 w-3" />;
+      return <OpenCode size="0.75rem" className="h-3 w-3" />;
     case 'dsh':
       return <DeepSeek className="h-3 w-3" color="#4D6BFE" />;
     case 'claude':
-      return <Claude size={12} style={{ color: '#D97757' }} />;
+      return <Claude size="0.75rem" style={{ color: '#D97757' }} />;
   }
 }
 

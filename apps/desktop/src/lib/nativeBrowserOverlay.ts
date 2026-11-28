@@ -1,6 +1,6 @@
 import { useCallback, useLayoutEffect, useRef, type ForwardedRef, type RefObject } from 'react';
 import { listen } from '@tauri-apps/api/event';
-import { readAppZoom } from '@/hooks/useZoom';
+import { readNativeWebviewZoom } from '@/hooks/useZoom';
 import { currentWebcontentDocumentIdentity, invokeBrowserCommand } from './webcontentRecovery';
 import { nativeSurfaceOcclusionStore } from './nativeSurfaceOcclusionStore';
 import { createNativeBrowserOverlayManager } from './nativeBrowserOverlayManager';
@@ -33,7 +33,7 @@ export function initializeNativeBrowserOverlays(): Promise<boolean> {
       document.documentElement.dataset.nativeBrowserComposition = 'true';
       manager = createNativeBrowserOverlayManager({
         document,
-        readZoom: readAppZoom,
+        readZoom: readNativeWebviewZoom,
         isModal: nativeSurfaceOcclusionStore.isOccluded,
         isModalRequested: nativeSurfaceOcclusionStore.hasActiveOverlays,
         send: (snapshot) => invokeBrowserCommand('browser_overlay_sync', { ...snapshot }),

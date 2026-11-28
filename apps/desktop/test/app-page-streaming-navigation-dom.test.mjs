@@ -116,7 +116,7 @@ test('navigation commits while a native transcript streams, including a delayed 
       export const invoke = (...args) => globalThis.__navigationInvoke(...args);`,
     '@tauri-apps/api/event': 'export async function listen() { return () => {}; }',
     '@/hooks/useStartup': "export const useStartup = () => ({ ready: true, phase: 'ready' });",
-    '@/hooks/useZoom': 'export const useZoom = () => {}; export const readAppZoom = () => 1;',
+    '@/hooks/useZoom': 'export const useZoom = () => {}; export const readAppZoom = () => 1; export const readNativeWebviewZoom = () => 1;',
     '@/hooks/useWebcontentLifecycle': 'export const useWebcontentLifecycle = () => {};',
     '@/lib/idle': 'export const scheduleAfterFirstPaint = () => () => {};',
     '@/components/NativeBackgroundTaskAppGuard': `export const NativeBackgroundTaskAppGuardProvider = ({ children }) => children;

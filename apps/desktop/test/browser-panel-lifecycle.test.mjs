@@ -121,6 +121,7 @@ const browserPanelTestStubs = {
           zoom: `
             export const CCEM_ZOOM_STORAGE_KEY = 'ccem.test.zoom';
             export function readAppZoom() { return Number(window.localStorage.getItem(CCEM_ZOOM_STORAGE_KEY) || 1); }
+            export function readNativeWebviewZoom() { return Number(window.localStorage.getItem(CCEM_ZOOM_STORAGE_KEY) || 1); }
           `,
           icons: `
             const icon = (name) => function TestIcon(props) {

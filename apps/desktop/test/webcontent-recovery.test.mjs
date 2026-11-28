@@ -112,7 +112,7 @@ test('actual main mounts after the recovery deadline and a late identity cannot 
   const overlayImports = {
     react: {},
     '@tauri-apps/api/event': { listen: async () => () => {} },
-    '@/hooks/useZoom': { readAppZoom: () => 1 },
+    '@/hooks/useZoom': { readAppZoom: () => 1, readNativeWebviewZoom: () => 1 },
     './webcontentRecovery': harness.module,
     './nativeSurfaceOcclusionStore': { nativeSurfaceOcclusionStore: {
       subscribe: () => () => {}, isOccluded: () => false, hasActiveOverlays: () => false,

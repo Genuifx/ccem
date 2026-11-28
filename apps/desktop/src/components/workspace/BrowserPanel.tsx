@@ -36,7 +36,7 @@ import { useNativeSurfaceOcclusionParticipant } from '@/lib/nativeSurfaceOcclusi
 import { nativeSurfaceOcclusionStore } from '@/lib/nativeSurfaceOcclusionStore';
 import { isNativeBrowserCompositionEnabled, useNativeBrowserViewport, waitForNativeBrowserModalSync } from '@/lib/nativeBrowserOverlay';
 import { useNativeBrowserSurfaceGeometrySync } from '@/hooks/useNativeBrowserSurfaceGeometrySync';
-import { readAppZoom } from '@/hooks/useZoom';
+import { readNativeWebviewZoom } from '@/hooks/useZoom';
 import { buildNativeBrowserBounds } from './browserPanelGeometry';
 import { BrowserPanelNavigation } from './BrowserPanelChrome';
 import type { BrowserAgentStatus } from './browserActivation';
@@ -267,7 +267,7 @@ export function BrowserPanel({
   const readViewport = useCallback(() => {
     const frame = frameRef.current;
     if (!frame) return null;
-    const viewport = buildNativeBrowserBounds(frame.getBoundingClientRect(), readAppZoom());
+    const viewport = buildNativeBrowserBounds(frame.getBoundingClientRect(), readNativeWebviewZoom());
     return viewport.width > 0 && viewport.height > 0 ? viewport : null;
   }, []);
 

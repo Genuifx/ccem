@@ -552,7 +552,7 @@ function ComposerControlsView({
                     {isAgyProvider
                       ? (selectedAgyModelId
                         ? <EnvironmentLobeIcon hint={selectedAgyModelId} />
-                        : <Antigravity.Color size={14} className="shrink-0" />)
+                        : <Antigravity.Color size="0.875rem" className="shrink-0" />)
                       : <EnvironmentLobeIcon hint={currentEnvironmentIconHint} />}
                   </span>
                   <span

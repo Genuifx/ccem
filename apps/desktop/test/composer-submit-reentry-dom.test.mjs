@@ -37,7 +37,11 @@ const stubsPlugin = {
       path: 'zoom-stub', namespace: 'composer-submit-stubs',
     }));
     builder.onLoad({ filter: /^zoom-stub$/, namespace: 'composer-submit-stubs' }, () => ({
-      loader: 'js', contents: 'export function readAppZoom() { return window.__appliedZoomTest ?? 1; }',
+      loader: 'js',
+      contents: `
+        export function readAppZoom() { return window.__appliedZoomTest ?? 1; }
+        export function readNativeWebviewZoom() { return window.__nativeWebviewZoomTest ?? 1; }
+      `,
     }));
     builder.onResolve({ filter: /^@\/lib\/webcontentRecovery$/ }, () => ({
       path: 'recovery-stub', namespace: 'composer-submit-stubs',
@@ -712,20 +716,22 @@ test('disabled composer ignores native file drag and drop', async (t) => {
   assert.equal(mounted.getCallCount(), 0);
 });
 
-for (const zoom of [0.8, 1, 1.3]) {
-test(`macOS Retina native logical positions highlight and submit at ${zoom} page zoom`, async (t) => {
+for (const zoom of [0.8, 1, 1.3, 1.6]) {
+test(`macOS Retina native logical positions highlight and submit at ${zoom} UI zoom`, async (t) => {
   const { container, restore } = installDom();
   const harness = await (importedHarnessPromise ??= importHarness());
   const mounted = harness.mount(container, { workingDir: '/project' });
-  t.after(() => { mounted.unmount(); restore(); });
+  t.after(() => { delete window.__nativeWebviewZoomTest; mounted.unmount(); restore(); });
   Object.defineProperty(window.navigator, 'platform', { value: 'MacIntel', configurable: true });
   Object.defineProperty(window, 'devicePixelRatio', { value: 2, configurable: true });
   window.__appliedZoomTest = zoom;
+  window.__nativeWebviewZoomTest = 1;
   const card = container.querySelector('[data-composer-shell-card]');
   card.getBoundingClientRect = () => ({ left: 100, top: 500, right: 700, bottom: 700, width: 600, height: 200 });
   const paths = ['/project/拖放 smoke.txt'];
-  // Wry 0.55.1 forwards AppKit points without multiplying by the Retina scale.
-  const position = { x: 400 * zoom, y: 600 * zoom };
+  // With root `rem` scaling and native WebView zoom pinned at 1.0, AppKit
+  // logical drop points map 1:1 to `getBoundingClientRect()` at every UI zoom.
+  const position = { x: 400, y: 600 };
   mounted.drag({ type: 'enter', paths, position });
   assert.match(card.textContent, /workspace.composerAttachmentDropHint/);
   mounted.drag({ type: 'drop', paths, position });

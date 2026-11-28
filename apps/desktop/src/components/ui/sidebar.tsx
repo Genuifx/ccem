@@ -78,16 +78,19 @@ const SidebarProvider = React.forwardRef<HTMLDivElement, SidebarProviderProps>(
     const state: SidebarState = open ? 'expanded' : 'collapsed';
     const sidebarShellWidth = mode === 'inline' && open ? sidebarWidth + sidebarShellPadding : 0;
 
+    const sidebarWidthCss = sidebarWidth === 0 ? '0px' : `${sidebarWidth / 16}rem`;
+    const sidebarShellWidthCss = sidebarShellWidth === 0 ? '0px' : `${sidebarShellWidth / 16}rem`;
+
     React.useEffect(() => {
       const root = document.documentElement;
       root.style.setProperty('--ccem-window-controls-width', `${windowControlsWidth}px`);
-      root.style.setProperty('--ccem-sidebar-shell-width', `${sidebarShellWidth}px`);
+      root.style.setProperty('--ccem-sidebar-shell-width', sidebarShellWidthCss);
 
       return () => {
         root.style.removeProperty('--ccem-window-controls-width');
         root.style.removeProperty('--ccem-sidebar-shell-width');
       };
-    }, [sidebarShellWidth, windowControlsWidth]);
+    }, [sidebarShellWidthCss, windowControlsWidth]);
 
     const contextValue = React.useMemo<SidebarContextValue>(
       () => ({
@@ -109,8 +112,8 @@ const SidebarProvider = React.forwardRef<HTMLDivElement, SidebarProviderProps>(
           className={className}
           style={{
             ...style,
-            ['--ccem-sidebar-width' as string]: `${sidebarWidth}px`,
-            ['--ccem-sidebar-shell-width' as string]: `${sidebarShellWidth}px`,
+            ['--ccem-sidebar-width' as string]: sidebarWidthCss,
+            ['--ccem-sidebar-shell-width' as string]: sidebarShellWidthCss,
             ['--ccem-window-controls-width' as string]: `${windowControlsWidth}px`,
           }}
           {...props}

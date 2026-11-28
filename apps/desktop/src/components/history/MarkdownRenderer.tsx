@@ -73,8 +73,8 @@ interface CodeHighlighterProps {
  * the swap itself shifts block heights and jars the transcript scroll.
  */
 const CODE_BLOCK_METRICS = {
-  default: { padding: '0.75rem 1rem', fontSize: '12px', lineHeight: '1.6' },
-  reading: { padding: '0.875rem 1rem', fontSize: '12.5px', lineHeight: '1.65' },
+  default: { padding: '0.75rem 1rem', fontSize: '0.75rem', lineHeight: '1.6' },
+  reading: { padding: '0.875rem 1rem', fontSize: '0.78125rem', lineHeight: '1.65' },
 } as const;
 /** Matches the app's Tailwind `font-mono` stack (tailwind.config.js). */
 const CODE_FONT_FAMILY = "'JetBrains Mono', 'SF Mono', 'Cascadia Code', monospace";

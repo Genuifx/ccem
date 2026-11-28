@@ -52,13 +52,14 @@ export const ModelIcon = memo(function ModelIcon({
   disableContrastBg,
 }: ModelIconProps) {
   const entry = resolveIcon(model);
+  const remSize = `${Number((size / 16).toFixed(4))}rem`;
 
   if (!entry) {
-    return <Bot className={className} style={{ width: size, height: size }} />;
+    return <Bot className={className} style={{ width: remSize, height: remSize }} />;
   }
 
   if (entry.variant === 'color') {
-    return <entry.icon.Color className={className} size={size} />;
+    return <entry.icon.Color className={className} size={remSize} />;
   }
 
   if (entry.variant === 'avatar') {
@@ -72,8 +73,8 @@ export const ModelIcon = memo(function ModelIcon({
   // 为需要对比背景的图标添加自适应背景容器
   // 亮色模式：白色背景 + 黑色图标；暗色模式：透明背景 + 白色图标
   if (!disableContrastBg && (entry.needsContrastBg || withBg)) {
-    const padding = Math.max(2, Math.floor(size * 0.15));
-    const borderRadius = Math.max(4, Math.floor(size * 0.25));
+    const padding = `${Number((Math.max(2, Math.floor(size * 0.15)) / 16).toFixed(4))}rem`;
+    const borderRadius = `${Number((Math.max(4, Math.floor(size * 0.25)) / 16).toFixed(4))}rem`;
     return (
       <span
         className="inline-flex items-center justify-center bg-white dark:bg-transparent"
@@ -81,12 +82,12 @@ export const ModelIcon = memo(function ModelIcon({
       >
         <IconComponent
           className={entry.needsContrastBg ? 'text-black dark:text-white' : className}
-          size={size}
+          size={remSize}
           style={entry.needsContrastBg ? undefined : style}
         />
       </span>
     );
   }
 
-  return <IconComponent className={className} size={size} style={style} />;
+  return <IconComponent className={className} size={remSize} style={style} />;
 });

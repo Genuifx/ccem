@@ -399,6 +399,7 @@ function useAnnotationPlacements(
     // No scroll listener: highlights and markers live in content coordinates,
     // so scrolling is handled by the compositor and never runs JS.
     window.addEventListener('resize', scheduleRefresh);
+    window.addEventListener('ccem-zoom-change', scheduleRefresh);
     const mutationObserver = new MutationObserver((records) => {
       // Ignore the overlay's own DOM updates or placement state would feed
       // back into another refresh pass.
@@ -416,6 +417,7 @@ function useAnnotationPlacements(
       disposed = true;
       clearScheduled();
       window.removeEventListener('resize', scheduleRefresh);
+      window.removeEventListener('ccem-zoom-change', scheduleRefresh);
       mutationObserver.disconnect();
       resizeObserver?.disconnect();
     };

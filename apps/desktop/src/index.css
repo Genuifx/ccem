@@ -815,6 +815,7 @@
 }
 
 .app-titlebar-row {
+  min-height: 48px;
   padding-left: 1rem;
   padding-right: 1rem;
   padding-top: 0;
