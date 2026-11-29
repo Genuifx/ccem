@@ -1,5 +1,11 @@
 # ccem
 
+## 2.118.0
+
+### Minor Changes
+
+- Desktop zoom refinement: atomic transition freeze, perceptual steps, zoom HUD, and root rem scaling for crisp layout.
+
 ## 2.117.0
 
 ### Minor Changes
