@@ -4,6 +4,7 @@ import { Button } from '@/components/ui/button';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { SideRail } from './SideRail';
 import { MacFullscreenWindowControls } from './MacFullscreenWindowControls';
+import { AppZoomHud } from './AppZoomHud';
 import { GlobalUpdateIndicator } from '@/components/app-update/GlobalUpdateIndicator';
 import {
   SidebarInset,
@@ -86,6 +87,7 @@ function AppLayoutBody({
     <>
       <AppNavigation activeTab={activeTab} onTabChange={onTabChange} onTabPrefetch={onTabPrefetch} />
       <GlobalUpdateIndicator />
+      <AppZoomHud />
 
       {/* Main content area — semi-transparent so ambient orbs bleed through glass panels */}
       <SidebarInset ref={backdropRef} className="app-content-shell flex-1 flex flex-col min-w-0 relative z-10 overflow-hidden">

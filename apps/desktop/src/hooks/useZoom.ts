@@ -5,32 +5,57 @@ import { getCurrentWebview } from '@tauri-apps/api/webview';
 //   Cmd+= / Cmd++ / Cmd+- / Cmd+0 on macOS
 //   Ctrl+= / Ctrl++ / Ctrl+- / Ctrl+0 elsewhere
 //
-// Why root `rem` scaling instead of `webview.setZoom()` / CSS `zoom`:
+// Why root `rem` scaling + single-frame transition freeze + perceptual steps:
 //   1. `WKWebView.setPageZoom` and WebKit CSS `zoom` share WebKit's internal
 //      `effectiveZoom` path, which fails to scale `em` padding on inherited
 //      font sizes (clipping ordered list markers) and mutates
 //      `window.devicePixelRatio` to fractional values (`2.2`, `2.6`, `3.2`),
-//      blurring GPU-composited layers (`contain: layout paint`, glass cards,
-//      transforms, and canvases) on Retina displays.
+//      blurring GPU-composited layers on Retina displays.
 //   2. Scaling `:root` font-size (`16px * zoom`) paired with build-time
 //      `postcss-zoom-rem` keeps `devicePixelRatio` at exact native hardware
 //      scale for razor-sharp vector text/SVG rasterization up to 2.0x, keeps
 //      `100vh`/`100vw` exact, and keeps `getBoundingClientRect()` 1:1 with
 //      host-window logical coordinates.
+//   3. Freezing CSS transitions for one paint frame (`data-zoom-transitioning`)
+//      eliminates staggered `transition-all` layout wobble, while preserving
+//      scroll ratios and emitting HUD feedback makes stepping feel atomic and
+//      native like Chromium/Linear.
 
 export const CCEM_ZOOM_STORAGE_KEY = 'ccem-zoom-level';
 export const CCEM_ZOOM_CHANGE_EVENT = 'ccem-zoom-change';
 export const CCEM_ZOOM_COMMAND_EVENT = 'ccem-zoom-command';
+export const CCEM_ZOOM_FEEDBACK_EVENT = 'ccem-zoom-feedback';
 export type AppZoomCommand = 'zoom_in' | 'zoom_out' | 'zoom_reset';
 
-export const MIN_APP_ZOOM = 0.5;
-export const MAX_APP_ZOOM = 2.0;
-const STEP = 0.1;
+// Perceptual zoom ladder: 10% fine steps around 100% (80%–120%), geometric
+// steps toward 50% and 200% so every keypress has uniform visual weight.
+export const APP_ZOOM_STEPS = [
+  0.5,
+  0.6,
+  0.67,
+  0.75,
+  0.8,
+  0.9,
+  1.0,
+  1.1,
+  1.2,
+  1.35,
+  1.5,
+  1.75,
+  2.0,
+] as const;
+
+export const MIN_APP_ZOOM = APP_ZOOM_STEPS[0];
+export const MAX_APP_ZOOM = APP_ZOOM_STEPS[APP_ZOOM_STEPS.length - 1];
 const DEFAULT_ZOOM = 1.0;
 const BASE_ROOT_FONT_SIZE_PX = 16;
+const STEP_EPSILON = 0.001;
 
 let appliedZoom = DEFAULT_ZOOM;
 let nativeWebviewZoom = DEFAULT_ZOOM;
+let transitionFreezeRaf1: number | null = null;
+let transitionFreezeRaf2: number | null = null;
+let transitionFreezeTimeout: ReturnType<typeof setTimeout> | null = null;
 
 export function readAppZoom(): number {
   return appliedZoom;
@@ -60,8 +85,25 @@ function clamp(value: number): number {
 }
 
 function roundZoom(value: number): number {
-  // Avoid floating-point drift when stepping by 0.1.
   return Math.round(value * 100) / 100;
+}
+
+export function resolveNextZoomStep(current: number, direction: 'in' | 'out'): number {
+  if (direction === 'in') {
+    for (const step of APP_ZOOM_STEPS) {
+      if (step > current + STEP_EPSILON) {
+        return step;
+      }
+    }
+    return MAX_APP_ZOOM;
+  }
+  for (let index = APP_ZOOM_STEPS.length - 1; index >= 0; index -= 1) {
+    const step = APP_ZOOM_STEPS[index];
+    if (step < current - STEP_EPSILON) {
+      return step;
+    }
+  }
+  return MIN_APP_ZOOM;
 }
 
 function readStoredZoom(): number {
@@ -76,9 +118,98 @@ function readStoredZoom(): number {
   }
 }
 
-function applyDomZoom(value: number): void {
+interface ScrollSnapshot {
+  element: HTMLElement;
+  wasAtBottom: boolean;
+  scrollRatio: number;
+}
+
+function captureScrollSnapshots(): ScrollSnapshot[] {
+  if (typeof document === 'undefined' || typeof document.querySelectorAll !== 'function') {
+    return [];
+  }
+  const candidates = document.querySelectorAll<HTMLElement>(
+    '.ccem-scroll-area-viewport, [data-radix-scroll-area-viewport], main',
+  );
+  const snapshots: ScrollSnapshot[] = [];
+  for (const element of Array.from(candidates)) {
+    const maxScroll = element.scrollHeight - element.clientHeight;
+    if (maxScroll <= 1 || element.scrollTop <= 0) continue;
+    // Live transcripts have their own item-key ResizeObserver compensator;
+    // skip them so follow/reading mode invariants stay owned in one place.
+    if (typeof element.querySelector === 'function' && element.querySelector('[data-transcript-item-key]')) {
+      continue;
+    }
+    const wasAtBottom = maxScroll - element.scrollTop <= 8;
+    snapshots.push({
+      element,
+      wasAtBottom,
+      scrollRatio: element.scrollTop / maxScroll,
+    });
+  }
+  return snapshots;
+}
+
+function restoreScrollSnapshots(snapshots: ScrollSnapshot[]): void {
+  for (const { element, wasAtBottom, scrollRatio } of snapshots) {
+    if (wasAtBottom) {
+      element.scrollTop = element.scrollHeight;
+      continue;
+    }
+    const nextMaxScroll = Math.max(0, element.scrollHeight - element.clientHeight);
+    element.scrollTop = Math.round(scrollRatio * nextMaxScroll);
+  }
+}
+
+function clearTransitionFreezeTimers(): void {
+  if (transitionFreezeRaf1 !== null && typeof cancelAnimationFrame === 'function') {
+    cancelAnimationFrame(transitionFreezeRaf1);
+    transitionFreezeRaf1 = null;
+  }
+  if (transitionFreezeRaf2 !== null && typeof cancelAnimationFrame === 'function') {
+    cancelAnimationFrame(transitionFreezeRaf2);
+    transitionFreezeRaf2 = null;
+  }
+  if (transitionFreezeTimeout !== null) {
+    clearTimeout(transitionFreezeTimeout);
+    transitionFreezeTimeout = null;
+  }
+}
+
+function freezeTransitionsForSingleFrame(root: HTMLElement): void {
+  if (!root.dataset) return;
+  clearTransitionFreezeTimers();
+  root.dataset.zoomTransitioning = 'true';
+
+  const release = () => {
+    clearTransitionFreezeTimers();
+    if (root.dataset) {
+      delete root.dataset.zoomTransitioning;
+    }
+  };
+
+  if (typeof requestAnimationFrame === 'function') {
+    transitionFreezeRaf1 = requestAnimationFrame(() => {
+      transitionFreezeRaf1 = null;
+      transitionFreezeRaf2 = requestAnimationFrame(() => {
+        transitionFreezeRaf2 = null;
+        release();
+      });
+    });
+  }
+  // Fallback in case the window is occluded and WebKit pauses animation frames.
+  if (typeof setTimeout === 'function') {
+    transitionFreezeTimeout = setTimeout(release, 90);
+  }
+}
+
+function applyDomZoom(value: number, { interactive = false }: { interactive?: boolean } = {}): void {
+  const snapshots = interactive ? captureScrollSnapshots() : [];
   if (typeof document !== 'undefined' && document.documentElement) {
     const root = document.documentElement;
+    if (interactive) {
+      freezeTransitionsForSingleFrame(root);
+    }
     root.style.setProperty('--ccem-app-zoom', String(value));
     if (value === DEFAULT_ZOOM) {
       root.style.removeProperty('font-size');
@@ -91,6 +222,9 @@ function applyDomZoom(value: number): void {
         root.dataset.appZoom = String(value);
       }
     }
+  }
+  if (snapshots.length > 0) {
+    restoreScrollSnapshots(snapshots);
   }
   appliedZoom = value;
   emitZoomChange(value);
@@ -123,6 +257,10 @@ function emitZoomChange(value: number): void {
   window.dispatchEvent(new CustomEvent(CCEM_ZOOM_CHANGE_EVENT, { detail: { zoom: value } }));
 }
 
+function emitZoomFeedback(value: number): void {
+  window.dispatchEvent(new CustomEvent(CCEM_ZOOM_FEEDBACK_EVENT, { detail: { zoom: value } }));
+}
+
 function isAppZoomCommand(value: unknown): value is AppZoomCommand {
   return value === 'zoom_in' || value === 'zoom_out' || value === 'zoom_reset';
 }
@@ -139,9 +277,9 @@ export function useZoom(): void {
     // geometry stays 1:1 with host logical points and Retina DPR stays exact.
     void resetNativeWebviewZoom();
 
-    // Restore the persisted UI zoom on mount.
+    // Restore the persisted UI zoom on mount without showing the interactive HUD.
     const initial = readStoredZoom();
-    applyDomZoom(initial);
+    applyDomZoom(initial, { interactive: false });
     persistZoom(initial);
 
     let current = initial;
@@ -149,19 +287,21 @@ export function useZoom(): void {
 
     const setZoom = (next: number) => {
       const clamped = roundZoom(clamp(next));
-      if (clamped === current) return;
-      current = clamped;
-      applyDomZoom(clamped);
-      persistZoom(clamped);
+      if (clamped !== current) {
+        current = clamped;
+        applyDomZoom(clamped, { interactive: true });
+        persistZoom(clamped);
+      }
+      emitZoomFeedback(clamped);
     };
 
     const applyZoomCommand = (command: AppZoomCommand) => {
       switch (command) {
         case 'zoom_in':
-          setZoom(current + STEP);
+          setZoom(resolveNextZoomStep(current, 'in'));
           break;
         case 'zoom_out':
-          setZoom(current - STEP);
+          setZoom(resolveNextZoomStep(current, 'out'));
           break;
         case 'zoom_reset':
           setZoom(DEFAULT_ZOOM);
@@ -202,6 +342,10 @@ export function useZoom(): void {
     window.addEventListener('keydown', handler, { capture: true });
     window.addEventListener(CCEM_ZOOM_COMMAND_EVENT, handleZoomCommandEvent);
     return () => {
+      clearTransitionFreezeTimers();
+      if (typeof document !== 'undefined' && document.documentElement?.dataset) {
+        delete document.documentElement.dataset.zoomTransitioning;
+      }
       window.removeEventListener('keydown', handler, { capture: true });
       window.removeEventListener(CCEM_ZOOM_COMMAND_EVENT, handleZoomCommandEvent);
     };

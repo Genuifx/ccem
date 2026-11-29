@@ -93,7 +93,8 @@
     "default": "Default",
     "skip": "Skip",
     "submit": "Submit",
-    "browse": "Browse"
+    "browse": "Browse",
+    "zoomReset": "Reset"
   },
   "loginBrowserControl": {
     "title": "Login Browser Control",

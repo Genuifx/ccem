@@ -347,6 +347,16 @@
     -webkit-font-smoothing: antialiased;
   }
 
+  /* Freeze layout/color CSS transitions for the single paint frame of an
+     interactive zoom step so `transition-all` controls snap atomically with
+     text instead of wobbling over 150-250ms. */
+  html[data-zoom-transitioning='true'] *:not([data-zoom-hud]):not([data-zoom-hud] *),
+  html[data-zoom-transitioning='true'] *:not([data-zoom-hud]):not([data-zoom-hud] *)::before,
+  html[data-zoom-transitioning='true'] *:not([data-zoom-hud]):not([data-zoom-hud] *)::after {
+    transition-duration: 0s !important;
+    transition-delay: 0s !important;
+  }
+
   html[data-window='desktop-pet'],
   html[data-window='tray-cockpit'],
   html[data-window='desktop-pet'] body,

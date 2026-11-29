@@ -93,7 +93,8 @@
     "default": "默认",
     "skip": "跳过",
     "submit": "提交",
-    "browse": "浏览"
+    "browse": "浏览",
+    "zoomReset": "重置"
   },
   "loginBrowserControl": {
     "title": "登录浏览器控制台",
