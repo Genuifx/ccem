@@ -6345,6 +6345,7 @@ pub fn run_desktop_app() -> i32 {
             browser::login::surface_commands::ipc::browser_surface_close_popup,
             tray::open_tray_cockpit,
             tray::get_tray_runtime_snapshot,
+            tray::resize_tray_cockpit,
             app_updates::get_app_version,
             app_updates::check_app_update,
             app_updates::install_app_update,
@@ -6570,11 +6571,17 @@ pub fn run_desktop_app() -> i32 {
         ])
         .on_window_event(|window, event| {
             if window.label() == TRAY_COCKPIT_LABEL {
-                if let WindowEvent::CloseRequested { api, .. } = event {
-                    api.prevent_close();
-                    if let Err(error) = tray::hide_tray_cockpit(window.app_handle()) {
-                        eprintln!("Tray cockpit close warning: {}", error);
+                match event {
+                    WindowEvent::CloseRequested { api, .. } => {
+                        api.prevent_close();
+                        if let Err(error) = tray::hide_tray_cockpit(window.app_handle()) {
+                            eprintln!("Tray cockpit close warning: {}", error);
+                        }
                     }
+                    WindowEvent::Focused(false) => {
+                        tray::hide_tray_cockpit_on_blur(window.app_handle());
+                    }
+                    _ => {}
                 }
                 return;
             }

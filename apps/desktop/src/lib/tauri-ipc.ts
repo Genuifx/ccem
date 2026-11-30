@@ -102,6 +102,7 @@ export interface TauriCommands {
   open_tray_cockpit: [{ x?: number | null; y?: number | null }, void];
   get_tray_runtime_snapshot: [void, TrayRuntimeSnapshot];
   get_tray_usage_stats: [void, AnalyticsUsageStats | null];
+  resize_tray_cockpit: [{ panelHeight: number }, void];
   get_telegram_settings: [void, TelegramSettings];
   save_telegram_settings: [{ settings: TelegramSettings }, void];
   get_telegram_bridge_status: [void, TelegramBridgeStatus];
@@ -1808,9 +1809,21 @@ export interface CronWecomNotification {
   enabled?: boolean | null;
 }
 
+export interface TrayNativeSession {
+  runtimeId: string;
+  provider: string;
+  providerSessionId?: string | null;
+  title?: string | null;
+  projectDir: string;
+  status: string;
+  updatedAt: string;
+}
+
 export interface TrayRuntimeSnapshot {
   currentEnv: string;
   permissionMode: string;
+  nativeSessions: TrayNativeSession[];
+  cronNextRuns: Record<string, string>;
   theme: string;
   sessions: Array<{
     id: string;

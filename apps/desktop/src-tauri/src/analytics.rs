@@ -1929,10 +1929,78 @@ fn read_tray_usage_stats() -> Option<UsageStats> {
         .ok()
         .and_then(|memo| memo.by_source.get("all").map(|cached| cached.stats.clone()))
     {
-        return Some(stats);
+        return Some(compact_tray_usage_stats(stats));
     }
 
-    read_usage_summary_from(&usage_summary_path())
+    read_usage_summary_from(&usage_summary_path()).map(compact_tray_usage_stats)
+}
+
+/// The tray only renders today/month totals plus a 24h / 7d sparkline. The
+/// full summary carries every hour and day ever recorded (hundreds of KB),
+/// which would be serialized, shipped over IPC and parsed on every open.
+const TRAY_HOURLY_KEEP: usize = 48;
+const TRAY_DAILY_KEEP: usize = 14;
+
+fn keep_latest_keys(
+    history: HashMap<String, TokenUsageWithCost>,
+    keep: usize,
+) -> HashMap<String, TokenUsageWithCost> {
+    if history.len() <= keep {
+        return history;
+    }
+    let mut entries: Vec<_> = history.into_iter().collect();
+    // Keys are zero-padded dates (`YYYY-MM-DD` / `YYYY-MM-DDTHH`), so the
+    // lexicographic order is chronological.
+    entries.sort_unstable_by(|left, right| right.0.cmp(&left.0));
+    entries.truncate(keep);
+    entries.into_iter().collect()
+}
+
+fn compact_tray_usage_stats(mut stats: UsageStats) -> UsageStats {
+    stats.hourly_history = keep_latest_keys(stats.hourly_history, TRAY_HOURLY_KEEP);
+    stats.daily_history = keep_latest_keys(stats.daily_history, TRAY_DAILY_KEEP);
+    stats.by_model = HashMap::new();
+    stats.by_environment = HashMap::new();
+    stats
+}
+
+#[cfg(test)]
+mod tray_usage_compact_tests {
+    use super::*;
+
+    fn usage(tokens: u64) -> TokenUsageWithCost {
+        TokenUsageWithCost {
+            input_tokens: tokens,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn compact_keeps_only_recent_buckets_and_drops_breakdowns() {
+        let mut stats = UsageStats::default();
+        for day in 1..=30u64 {
+            stats.daily_history.insert(format!("2026-11-{day:02}"), usage(day));
+            for hour in 0..24u64 {
+                stats
+                    .hourly_history
+                    .insert(format!("2026-11-{day:02}T{hour:02}"), usage(hour));
+            }
+        }
+        stats.by_model.insert("claude-opus".into(), usage(1));
+        stats.by_environment.insert("official".into(), usage(1));
+
+        let compact = compact_tray_usage_stats(stats);
+
+        assert_eq!(compact.daily_history.len(), TRAY_DAILY_KEEP);
+        assert!(compact.daily_history.contains_key("2026-11-30"));
+        assert!(!compact.daily_history.contains_key("2026-11-16"));
+        assert_eq!(compact.hourly_history.len(), TRAY_HOURLY_KEEP);
+        assert!(compact.hourly_history.contains_key("2026-11-30T23"));
+        assert!(compact.hourly_history.contains_key("2026-11-29T00"));
+        assert!(!compact.hourly_history.contains_key("2026-11-28T23"));
+        assert!(compact.by_model.is_empty());
+        assert!(compact.by_environment.is_empty());
+    }
 }
 
 fn cache_files_have_same_meta(

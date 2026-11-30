@@ -1,15 +1,18 @@
 use serde::Serialize;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::collections::HashMap;
 use std::sync::Arc;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tauri::{
     menu::{Menu, MenuItem, PredefinedMenuItem, Submenu},
     tray::{MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent, TrayIconId},
-    AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, Rect, WebviewUrl, WebviewWindow,
+    AppHandle, Emitter, Listener, Manager, PhysicalPosition, PhysicalSize, Rect, WebviewUrl, WebviewWindow,
     WebviewWindowBuilder,
 };
 
 use crate::config;
 use crate::cron::{self, CronTask};
+use crate::native_runtime::{NativeRuntimeManager, NativeSessionSummary};
 use crate::session::{Session, SessionManager};
 use crate::terminal;
 
@@ -38,7 +41,91 @@ pub struct TrayRuntimeSnapshot {
     pub permission_mode: String,
     pub theme: String,
     pub sessions: Vec<Session>,
+    /// Live workspace (native runtime) sessions, most recently active first.
+    pub native_sessions: Vec<TrayNativeSession>,
     pub cron_tasks: Vec<CronTask>,
+    /// Next run (ISO-8601, local) per enabled cron task id.
+    pub cron_next_runs: HashMap<String, String>,
+}
+
+/// Just enough of a native session for a tray row and to reopen it.
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TrayNativeSession {
+    pub runtime_id: String,
+    pub provider: String,
+    pub provider_session_id: Option<String>,
+    pub title: Option<String>,
+    pub project_dir: String,
+    pub status: String,
+    pub updated_at: String,
+}
+
+const TRAY_NATIVE_SESSION_LIMIT: usize = 5;
+const TRAY_SESSION_TITLE_MAX_CHARS: usize = 80;
+/// Idle (waiting / interrupted) sessions drop out of the tray after this long;
+/// working or attention-needing ones always show.
+const TRAY_IDLE_SESSION_MAX_AGE_HOURS: i64 = 12;
+
+fn tray_session_title(summary: &NativeSessionSummary) -> Option<String> {
+    summary
+        .display_title
+        .as_deref()
+        .or(summary.initial_user_prompt.as_deref())
+        .and_then(clean_tray_session_title)
+}
+
+/// First meaningful line, without leading attachment placeholders such as
+/// "[Image #1]" that prompts often start with.
+fn clean_tray_session_title(text: &str) -> Option<String> {
+    let line = text
+        .lines()
+        .map(|line| {
+            let mut rest = line.trim();
+            while let Some(stripped) = rest.strip_prefix("[Image #") {
+                match stripped.find(']') {
+                    Some(end) => rest = stripped[end + 1..].trim_start(),
+                    None => break,
+                }
+            }
+            rest
+        })
+        .find(|line| !line.is_empty())?;
+    Some(line.chars().take(TRAY_SESSION_TITLE_MAX_CHARS).collect())
+}
+
+fn tray_session_is_relevant(summary: &NativeSessionSummary, now: chrono::DateTime<chrono::Utc>) -> bool {
+    if !summary.is_active || summary.status == "stopped" {
+        return false;
+    }
+    let busy = matches!(
+        summary.status.as_str(),
+        "processing" | "initializing" | "permission_quarantined"
+    );
+    busy || now - summary.updated_at < chrono::Duration::hours(TRAY_IDLE_SESSION_MAX_AGE_HOURS)
+}
+
+fn tray_native_sessions(manager: &NativeRuntimeManager) -> Vec<TrayNativeSession> {
+    let now = chrono::Utc::now();
+    let mut summaries = manager.list_sessions();
+    summaries.retain(|summary| tray_session_is_relevant(summary, now));
+    summaries.sort_by(|left, right| right.updated_at.cmp(&left.updated_at));
+    summaries.truncate(TRAY_NATIVE_SESSION_LIMIT);
+    // Titles for sessions without a live handle come from the event log; only
+    // the few rows the tray shows pay for that read.
+    manager.enrich_initial_user_prompts(&mut summaries);
+    summaries
+        .into_iter()
+        .map(|summary| TrayNativeSession {
+            title: tray_session_title(&summary),
+            runtime_id: summary.runtime_id,
+            provider: summary.provider.as_str().to_string(),
+            provider_session_id: summary.provider_session_id,
+            project_dir: summary.project_dir,
+            status: summary.status,
+            updated_at: summary.updated_at.to_rfc3339(),
+        })
+        .collect()
 }
 
 /// Read environments and current permission mode from config
@@ -264,13 +351,27 @@ impl Drop for TrayCockpitBuildGuard {
 }
 
 const TRAY_COCKPIT_PANEL_WIDTH: f64 = 390.0;
-const TRAY_COCKPIT_PANEL_HEIGHT: f64 = 700.0;
+/// Initial panel height before the frontend reports its measured content.
+const TRAY_COCKPIT_PANEL_HEIGHT: f64 = 560.0;
+const TRAY_COCKPIT_PANEL_MIN_HEIGHT: f64 = 320.0;
+const TRAY_COCKPIT_PANEL_MAX_HEIGHT: f64 = 720.0;
 const TRAY_COCKPIT_SHADOW_MARGIN_X: f64 = 32.0;
 const TRAY_COCKPIT_SHADOW_MARGIN_TOP: f64 = 8.0;
 const TRAY_COCKPIT_SHADOW_MARGIN_BOTTOM: f64 = 48.0;
 const TRAY_COCKPIT_WIDTH: f64 = TRAY_COCKPIT_PANEL_WIDTH + TRAY_COCKPIT_SHADOW_MARGIN_X * 2.0;
-const TRAY_COCKPIT_HEIGHT: f64 =
-    TRAY_COCKPIT_PANEL_HEIGHT + TRAY_COCKPIT_SHADOW_MARGIN_TOP + TRAY_COCKPIT_SHADOW_MARGIN_BOTTOM;
+/// Panel height (logical px) fitted to content by the frontend; the window
+/// hugs it so no transparent strip below the panel swallows clicks.
+static TRAY_COCKPIT_PANEL_HEIGHT_PX: AtomicU64 = AtomicU64::new(TRAY_COCKPIT_PANEL_HEIGHT as u64);
+static TRAY_COCKPIT_LAST_ANCHOR: std::sync::Mutex<Option<TrayCockpitAnchor>> =
+    std::sync::Mutex::new(None);
+
+fn tray_cockpit_panel_height() -> f64 {
+    TRAY_COCKPIT_PANEL_HEIGHT_PX.load(Ordering::SeqCst) as f64
+}
+
+fn tray_cockpit_window_height(panel_height: f64) -> f64 {
+    panel_height + TRAY_COCKPIT_SHADOW_MARGIN_TOP + TRAY_COCKPIT_SHADOW_MARGIN_BOTTOM
+}
 const TRAY_COCKPIT_MARGIN: f64 = 10.0;
 
 #[derive(Clone, Copy)]
@@ -384,8 +485,10 @@ pub fn hide_tray_cockpit(app: &AppHandle) -> Result<(), String> {
 #[tauri::command]
 pub async fn get_tray_runtime_snapshot(
     manager: tauri::State<'_, Arc<SessionManager>>,
+    native_manager: tauri::State<'_, Arc<NativeRuntimeManager>>,
 ) -> Result<TrayRuntimeSnapshot, String> {
     let manager = manager.inner().clone();
+    let native_manager = native_manager.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
         let cfg = config::read_config().unwrap_or_default();
         let settings = config::read_settings().unwrap_or_default();
@@ -394,17 +497,58 @@ pub async fn get_tray_runtime_snapshot(
             .default_mode
             .or(settings.default_mode)
             .unwrap_or_else(|| "dev".to_string());
+        let cron_tasks = cron::list_cron_tasks().unwrap_or_default();
+        let cron_next_runs = cron_tasks
+            .iter()
+            .filter(|task| task.enabled)
+            .filter_map(|task| {
+                cron::get_cron_next_runs(task.cron_expression.clone(), Some(1))
+                    .ok()
+                    .and_then(|runs| runs.into_iter().next())
+                    .map(|next| (task.id.clone(), next))
+            })
+            .collect();
 
         Ok(TrayRuntimeSnapshot {
             current_env,
             permission_mode,
             theme: settings.theme,
             sessions: manager.list_sessions(),
-            cron_tasks: cron::list_cron_tasks().unwrap_or_default(),
+            native_sessions: tray_native_sessions(&native_manager),
+            cron_tasks,
+            cron_next_runs,
         })
     })
     .await
     .map_err(|error| format!("Failed to join tray snapshot task: {error}"))?
+}
+
+/// Millis since epoch of the last blur-driven hide. A click on the tray icon
+/// may first blur the cockpit (hiding it) and then deliver the icon click; that
+/// click must read as "close", not "open again".
+static TRAY_COCKPIT_BLUR_HIDDEN_AT: AtomicU64 = AtomicU64::new(0);
+const TRAY_COCKPIT_REOPEN_GUARD_MS: u64 = 300;
+/// First open waits for the webview to paint real content before showing, so
+/// the user never sees an empty transparent window. Bounded so a broken
+/// frontend still shows something.
+const TRAY_COCKPIT_READY_TIMEOUT: Duration = Duration::from_millis(1_500);
+
+fn now_millis() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+/// Popover semantics: losing focus (click outside, app switch) hides the
+/// cockpit, like a native menu-bar extra.
+pub fn hide_tray_cockpit_on_blur(app: &AppHandle) {
+    if let Some(window) = app.get_webview_window(TRAY_COCKPIT_LABEL) {
+        if window.is_visible().unwrap_or(false) {
+            TRAY_COCKPIT_BLUR_HIDDEN_AT.store(now_millis(), Ordering::SeqCst);
+            let _ = window.hide();
+        }
+    }
 }
 
 fn toggle_tray_cockpit(app: &AppHandle, anchor: TrayCockpitAnchor) -> Result<(), String> {
@@ -421,6 +565,11 @@ fn toggle_tray_cockpit(app: &AppHandle, anchor: TrayCockpitAnchor) -> Result<(),
         window
             .hide()
             .map_err(|e| format!("hide tray cockpit: {e}"))?;
+        return Ok(());
+    }
+
+    let blur_hidden_at = TRAY_COCKPIT_BLUR_HIDDEN_AT.load(Ordering::SeqCst);
+    if now_millis().saturating_sub(blur_hidden_at) < TRAY_COCKPIT_REOPEN_GUARD_MS {
         return Ok(());
     }
 
@@ -451,6 +600,40 @@ pub fn open_tray_cockpit(app: AppHandle, x: Option<f64>, y: Option<f64>) -> Resu
     show_tray_cockpit_window(&window, anchor)
 }
 
+fn clamp_tray_cockpit_panel_height(height: f64) -> f64 {
+    if !height.is_finite() {
+        return TRAY_COCKPIT_PANEL_HEIGHT;
+    }
+    height
+        .ceil()
+        .clamp(TRAY_COCKPIT_PANEL_MIN_HEIGHT, TRAY_COCKPIT_PANEL_MAX_HEIGHT)
+}
+
+/// Fit the cockpit window to the panel's measured content height.
+#[tauri::command]
+pub fn resize_tray_cockpit(app: AppHandle, panel_height: f64) -> Result<(), String> {
+    let panel_height = clamp_tray_cockpit_panel_height(panel_height);
+    let previous = TRAY_COCKPIT_PANEL_HEIGHT_PX.swap(panel_height as u64, Ordering::SeqCst);
+    let Some(window) = app.get_webview_window(TRAY_COCKPIT_LABEL) else {
+        return Ok(());
+    };
+    if previous == panel_height as u64 {
+        return Ok(());
+    }
+    window
+        .set_size(tauri::Size::Logical(tauri::LogicalSize {
+            width: TRAY_COCKPIT_WIDTH,
+            height: tray_cockpit_window_height(panel_height),
+        }))
+        .map_err(|e| format!("resize tray cockpit: {e}"))?;
+    // A panel that opens upward (bottom taskbar) must move to stay attached.
+    let anchor = TRAY_COCKPIT_LAST_ANCHOR.lock().ok().and_then(|anchor| *anchor);
+    if let Some(anchor) = anchor {
+        position_tray_cockpit_window(&window, anchor)?;
+    }
+    Ok(())
+}
+
 fn schedule_tray_cockpit_build(app: &AppHandle, anchor: TrayCockpitAnchor) -> Result<(), String> {
     if TRAY_COCKPIT_BUILDING
         .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
@@ -462,8 +645,17 @@ fn schedule_tray_cockpit_build(app: &AppHandle, anchor: TrayCockpitAnchor) -> Re
     let app = app.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let _build_guard = TrayCockpitBuildGuard;
-        let result = build_tray_cockpit_window(&app)
-            .and_then(|window| show_tray_cockpit_window(&window, anchor));
+        let (ready_tx, ready_rx) = std::sync::mpsc::channel::<()>();
+        let ready_listener = app.once(TRAY_COCKPIT_READY_EVENT, move |_| {
+            let _ = ready_tx.send(());
+        });
+        let result = build_tray_cockpit_window(&app).and_then(|window| {
+            if ready_rx.recv_timeout(TRAY_COCKPIT_READY_TIMEOUT).is_err() {
+                eprintln!("Tray cockpit ready signal timed out; showing anyway");
+            }
+            show_tray_cockpit_window(&window, anchor)
+        });
+        app.unlisten(ready_listener);
         if let Err(error) = result {
             eprintln!("Failed to asynchronously build tray cockpit: {error}");
         }
@@ -471,17 +663,16 @@ fn schedule_tray_cockpit_build(app: &AppHandle, anchor: TrayCockpitAnchor) -> Re
     Ok(())
 }
 
+/// Emitted by the cockpit frontend once its first data-bearing frame painted.
+const TRAY_COCKPIT_READY_EVENT: &str = "tray-cockpit-ready";
+
 fn show_tray_cockpit_window(
     window: &WebviewWindow,
     anchor: TrayCockpitAnchor,
 ) -> Result<(), String> {
-    configure_tray_cockpit_window(window)?;
-    window
-        .set_size(tauri::Size::Logical(tauri::LogicalSize {
-            width: TRAY_COCKPIT_WIDTH,
-            height: TRAY_COCKPIT_HEIGHT,
-        }))
-        .map_err(|e| format!("resize tray cockpit: {e}"))?;
+    // Window chrome (decorations, always-on-top, all-workspaces) is applied
+    // once at build time; re-applying it on every open costs main-thread
+    // AppKit round trips right on the click path.
     position_tray_cockpit_window(window, anchor)?;
     window
         .show()
@@ -505,7 +696,10 @@ fn build_tray_cockpit_window(app: &AppHandle) -> Result<WebviewWindow, String> {
     .always_on_top(true)
     .visible_on_all_workspaces(true)
     .skip_taskbar(true)
-    .inner_size(TRAY_COCKPIT_WIDTH, TRAY_COCKPIT_HEIGHT)
+    .inner_size(
+        TRAY_COCKPIT_WIDTH,
+        tray_cockpit_window_height(tray_cockpit_panel_height()),
+    )
     .visible(false);
 
     #[cfg(not(target_os = "macos"))]
@@ -524,6 +718,7 @@ fn build_tray_cockpit_window(app: &AppHandle) -> Result<WebviewWindow, String> {
             .map_err(|e| format!("make tray cockpit transparent: {e}"))?;
     }
 
+    configure_tray_cockpit_window(&window)?;
     Ok(window)
 }
 
@@ -555,11 +750,15 @@ fn position_tray_cockpit_window(
         return Ok(());
     };
 
+    if let Ok(mut last_anchor) = TRAY_COCKPIT_LAST_ANCHOR.lock() {
+        *last_anchor = Some(anchor);
+    }
     let position = tray_cockpit_position(
         anchor,
         *monitor.position(),
         *monitor.size(),
         monitor.scale_factor(),
+        tray_cockpit_panel_height(),
     );
 
     window
@@ -573,6 +772,7 @@ fn tray_cockpit_position(
     monitor_position: PhysicalPosition<i32>,
     monitor_size: PhysicalSize<u32>,
     scale: f64,
+    panel_height: f64,
 ) -> tauri::LogicalPosition<f64> {
     let safe_scale = if scale.is_finite() && scale > 0.0 {
         scale
@@ -605,7 +805,7 @@ fn tray_cockpit_position(
     let panel_min_x = monitor_x + TRAY_COCKPIT_MARGIN;
     let panel_max_x = monitor_x + monitor_width - TRAY_COCKPIT_PANEL_WIDTH - TRAY_COCKPIT_MARGIN;
     let panel_min_y = monitor_y + TRAY_COCKPIT_MARGIN;
-    let panel_max_y = monitor_y + monitor_height - TRAY_COCKPIT_PANEL_HEIGHT - TRAY_COCKPIT_MARGIN;
+    let panel_max_y = monitor_y + monitor_height - panel_height - TRAY_COCKPIT_MARGIN;
 
     let panel_x = (anchor_center_x - TRAY_COCKPIT_PANEL_WIDTH / 2.0)
         .clamp(panel_min_x, panel_max_x.max(panel_min_x));
@@ -613,7 +813,7 @@ fn tray_cockpit_position(
     let desired_panel_y = if opens_down {
         anchor_bottom + TRAY_COCKPIT_MARGIN
     } else {
-        anchor_top - TRAY_COCKPIT_PANEL_HEIGHT - TRAY_COCKPIT_MARGIN
+        anchor_top - panel_height - TRAY_COCKPIT_MARGIN
     };
     let panel_y = desired_panel_y.clamp(panel_min_y, panel_max_y.max(panel_min_y));
 
@@ -658,6 +858,7 @@ mod tray_cockpit_tests {
                 height: 1964,
             },
             2.0,
+            700.0,
         );
 
         assert_eq!(
@@ -680,10 +881,57 @@ mod tray_cockpit_tests {
                 height: 1800,
             },
             1.0,
+            700.0,
         );
 
         assert_eq!(position.x + TRAY_COCKPIT_SHADOW_MARGIN_X, 705.0);
         assert_eq!(position.y + TRAY_COCKPIT_SHADOW_MARGIN_TOP, 1010.0);
+    }
+
+    #[test]
+    fn tray_cockpit_position_keeps_shorter_panel_attached_above_lower_anchor() {
+        let position = tray_cockpit_position(
+            TrayCockpitAnchor::point(PhysicalPosition {
+                x: 900.0,
+                y: 1720.0,
+            }),
+            PhysicalPosition { x: 0, y: 0 },
+            PhysicalSize {
+                width: 1800,
+                height: 1800,
+            },
+            1.0,
+            420.0,
+        );
+
+        // The panel bottom stays one margin above the anchor at any height.
+        assert_eq!(position.y + TRAY_COCKPIT_SHADOW_MARGIN_TOP + 420.0, 1710.0);
+    }
+
+    #[test]
+    fn tray_session_title_skips_image_placeholders_and_blank_lines() {
+        assert_eq!(
+            clean_tray_session_title("[Image #1] [Image #2] 序号问题没有解决").as_deref(),
+            Some("序号问题没有解决")
+        );
+        assert_eq!(
+            clean_tray_session_title("[Image #1]\n\n  fix tray  \nmore").as_deref(),
+            Some("fix tray")
+        );
+        assert_eq!(clean_tray_session_title("[Image #3"), Some("[Image #3".to_string()));
+        assert_eq!(clean_tray_session_title("  \n "), None);
+        assert_eq!(
+            clean_tray_session_title(&"x".repeat(200)).map(|title| title.chars().count()),
+            Some(TRAY_SESSION_TITLE_MAX_CHARS)
+        );
+    }
+
+    #[test]
+    fn tray_cockpit_panel_height_is_clamped() {
+        assert_eq!(clamp_tray_cockpit_panel_height(12.0), TRAY_COCKPIT_PANEL_MIN_HEIGHT);
+        assert_eq!(clamp_tray_cockpit_panel_height(9_000.0), TRAY_COCKPIT_PANEL_MAX_HEIGHT);
+        assert_eq!(clamp_tray_cockpit_panel_height(f64::NAN), TRAY_COCKPIT_PANEL_HEIGHT);
+        assert_eq!(clamp_tray_cockpit_panel_height(433.4), 434.0);
     }
 }
 
