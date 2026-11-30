@@ -1,5 +1,11 @@
 # ccem
 
+## 2.119.0
+
+### Minor Changes
+
+- feat(desktop): rework tray cockpit into a fast, focused glance panel
+
 ## 2.118.0
 
 ### Minor Changes
