@@ -50,12 +50,10 @@ test('tray cockpit owns left-click while preserving the native context menu', as
   );
   assert.match(traySource, /WebviewWindowBuilder::new[\s\S]*TRAY_COCKPIT_LABEL[\s\S]*index\.html\?window=tray-cockpit/);
   assert.match(traySource, /const TRAY_COCKPIT_PANEL_WIDTH: f64 = 390\.0/);
-  assert.match(traySource, /const TRAY_COCKPIT_PANEL_HEIGHT: f64 = 700\.0/);
   assert.match(traySource, /const TRAY_COCKPIT_SHADOW_MARGIN_X: f64 = 32\.0/);
   assert.match(traySource, /const TRAY_COCKPIT_SHADOW_MARGIN_TOP: f64 = 8\.0/);
   assert.match(traySource, /const TRAY_COCKPIT_SHADOW_MARGIN_BOTTOM: f64 = 48\.0/);
   assert.match(traySource, /const TRAY_COCKPIT_WIDTH: f64 = TRAY_COCKPIT_PANEL_WIDTH \+ TRAY_COCKPIT_SHADOW_MARGIN_X \* 2\.0/);
-  assert.match(traySource, /inner_size\(TRAY_COCKPIT_WIDTH, TRAY_COCKPIT_HEIGHT\)/);
   assert.match(traySource, /panel_x - TRAY_COCKPIT_SHADOW_MARGIN_X/);
   assert.match(traySource, /panel_y - TRAY_COCKPIT_SHADOW_MARGIN_TOP/);
   assert.match(traySource, /#\[tauri::command\][\s\S]*pub fn open_tray_cockpit/);
@@ -66,10 +64,38 @@ test('tray cockpit owns left-click while preserving the native context menu', as
   // on first open via schedule_tray_cockpit_build.
   assert.doesNotMatch(traySource, /pub fn prepare_tray_cockpit/);
 
+  // First open stays hidden until the frontend painted real content.
+  assert.match(traySource, /const TRAY_COCKPIT_READY_EVENT: &str = "tray-cockpit-ready"/);
+  assert.match(traySource, /app\.once\(TRAY_COCKPIT_READY_EVENT[\s\S]*recv_timeout\(TRAY_COCKPIT_READY_TIMEOUT\)[\s\S]*show_tray_cockpit_window/);
+  // Window chrome is configured once at build, never on the per-open click path.
+  const showFn = traySource.match(/fn show_tray_cockpit_window\([\s\S]*?\n\}/)?.[0];
+  assert.ok(showFn, 'show_tray_cockpit_window should exist');
+  assert.doesNotMatch(showFn, /configure_tray_cockpit_window|set_size|set_decorations/);
+  assert.match(traySource, /configure_tray_cockpit_window\(&window\)\?;\s*Ok\(window\)/);
+  // The window hugs the measured panel height.
+  assert.match(traySource, /pub fn resize_tray_cockpit\(app: AppHandle, panel_height: f64\)/);
+  assert.match(traySource, /inner_size\(\s*TRAY_COCKPIT_WIDTH,\s*tray_cockpit_window_height\(tray_cockpit_panel_height\(\)\)/);
+  // Popover semantics: blur hides, and the icon click that caused the blur
+  // must not immediately reopen it.
+  assert.match(traySource, /pub fn hide_tray_cockpit_on_blur/);
+  assert.match(traySource, /TRAY_COCKPIT_REOPEN_GUARD_MS/);
+  assert.match(mainSource, /WindowEvent::Focused\(false\) => \{\s*tray::hide_tray_cockpit_on_blur/);
+  // "In progress" lists live workspace sessions, and scheduled tasks carry
+  // their next run instead of a raw cron expression.
+  assert.match(traySource, /native_sessions: tray_native_sessions\(&native_manager\)/);
+  assert.match(traySource, /fn tray_session_is_relevant[\s\S]*TRAY_IDLE_SESSION_MAX_AGE_HOURS/);
+  assert.match(traySource, /truncate\(TRAY_NATIVE_SESSION_LIMIT\);[\s\S]*enrich_initial_user_prompts/);
+  assert.match(traySource, /cron::get_cron_next_runs\(task\.cron_expression\.clone\(\), Some\(1\)\)/);
+
   assert.match(mainSource, /use tray::\{create_tray, TRAY_COCKPIT_LABEL\}/);
-  assert.match(mainSource, /tray::open_tray_cockpit/);
-  assert.match(mainSource, /tray::get_tray_runtime_snapshot/);
-  assert.match(mainSource, /analytics::get_tray_usage_stats/);
+  for (const command of [
+    'tray::open_tray_cockpit',
+    'tray::get_tray_runtime_snapshot',
+    'tray::resize_tray_cockpit',
+    'analytics::get_tray_usage_stats',
+  ]) {
+    assert.ok(mainSource.includes(command), `${command} must be registered`);
+  }
   assert.doesNotMatch(mainSource, /tray::prepare_tray_cockpit/);
   const trayUsageCommand = analyticsSource.match(
     /pub async fn get_tray_usage_stats\(\)[\s\S]*?\n\}/,
@@ -77,9 +103,14 @@ test('tray cockpit owns left-click while preserving the native context menu', as
   assert.ok(trayUsageCommand, 'lightweight tray usage command should exist');
   assert.match(trayUsageCommand, /read_tray_usage_stats/);
   assert.doesNotMatch(trayUsageCommand, /refresh_usage_cache/);
+  assert.match(analyticsSource, /fn read_tray_usage_stats[\s\S]*?compact_tray_usage_stats/);
   assert.match(mainSource, /window\.label\(\) == TRAY_COCKPIT_LABEL[\s\S]*api\.prevent_close\(\)[\s\S]*hide_tray_cockpit/);
+
+  // Each webview loads only its own root; the tray never parses App.
   assert.match(entrySource, /resolveDesktopWindowRoot\(requestedWindow, nativeWindowLabel\)/);
-  assert.match(entrySource, /case 'tray-cockpit':[\s\S]*return TrayCockpit/);
+  assert.match(entrySource, /case 'tray-cockpit':\s*return import\('\.\/pages\/TrayCockpit'\)/);
+  assert.doesNotMatch(entrySource, /^import App from/m);
+  assert.doesNotMatch(entrySource, /^import \{ TrayCockpit \}/m);
   assert.match(appSource, /listen<TrayOpenTabRequest>\('tray-open-tab'[\s\S]*navigateToTab\(event\.payload\.tab\)/);
   assert.deepEqual(capabilities.webviews, ['main', 'desktop-pet', 'tray-cockpit']);
   for (const permission of [
@@ -92,86 +123,39 @@ test('tray cockpit owns left-click while preserving the native context menu', as
   }
 
   assert.match(cssSource, /html\[data-window='tray-cockpit'\]/);
-  assert.match(cssSource, /prefers-reduced-motion/);
-  assert.match(cssSource, /data-performance-mode='reduced'\] \.tray-cockpit-window/);
-  assert.match(cssSource, /tray-logo-image/);
-  assert.match(cssSource, /tray-chart-hitbox/);
-  assert.match(cssSource, /tray-chart-tooltip/);
-  assert.match(cssSource, /tray-chart-cursor/);
-  assert.match(cssSource, /tray-chart-range-button/);
-  assert.match(cssSource, /stroke-dashoffset: 1/);
   assert.match(cssSource, /--tray-bg: #141416/);
   assert.match(cssSource, /html\.light\[data-window='tray-cockpit'\][\s\S]*--tray-bg: #f6f8fb/);
   assert.match(trayPanelCss, /background-color: var\(--tray-bg\)/);
-  assert.doesNotMatch(trayPanelCss, /backdrop-filter/);
-  assert.doesNotMatch(cssSource, /--tray-bg: rgba/);
-  assert.match(cssSource, /--tray-divider: rgba\(255, 255, 255, 0\.06\)/);
-  assert.match(cssSource, /--tray-accent-soft: hsl\(var\(--primary\) \/ 0\.16\)/);
-  assert.match(cssSource, /--tray-accent-softer: hsl\(var\(--primary\) \/ 0\.08\)/);
-  assert.match(cssSource, /--tray-bg-solid: #141416/);
-  assert.match(cssSource, /\.tray-dock-button:hover/);
-  assert.match(cssSource, /\.tray-icon-button:hover/);
-  assert.match(cockpitSource, /px-\[32px\] pb-\[48px\] pt-2/);
-  assert.match(cockpitSource, /before:bg-\[var\(--tray-divider\)\]/);
-  assert.match(cockpitSource, /bg-\[var\(--tray-accent-softer\)\]/);
-  assert.match(cockpitSource, /bg-\[var\(--tray-bg-solid\)\]/);
-  assert.match(cockpitSource, /rounded-\[10px\]/);
+  assert.doesNotMatch(trayPanelCss, /backdrop-filter|will-change/);
+  assert.doesNotMatch(cssSource, /\.tray-cockpit-body > \*/);
+
+  assert.match(cockpitSource, /px-\[32px\] pt-2/);
   assert.match(cockpitSource, /rounded-\[14px\]/);
-  // HealthRow four-cell status grid is intentionally removed; ensure it does not creep back.
-  assert.doesNotMatch(cockpitSource, /function HealthRow/);
-  assert.doesNotMatch(cockpitSource, /<HealthRow/);
-  assert.doesNotMatch(cockpitSource, /healthItems/);
-  assert.equal(packageJson.dependencies.gsap, '^3.15.0');
-  assert.equal(packageJson.dependencies['@gsap/react'], '^2.1.2');
-  assert.match(cockpitSource, /import \{ gsap \} from 'gsap'/);
-  assert.match(cockpitSource, /import \{ useGSAP \} from '@gsap\/react'/);
-  assert.match(cockpitSource, /gsap\.registerPlugin\(useGSAP\)/);
-  assert.match(cockpitSource, /gsap\.timeline/);
-  assert.match(cockpitSource, /gsap\.quickTo/);
-  assert.match(cockpitSource, /chartPoints/);
-  assert.match(cockpitSource, /type TrayChartRange = 'hour' \| 'day'/);
-  assert.match(cockpitSource, /useState<TrayChartRange>\('hour'\)/);
-  assert.match(cockpitSource, /buildChartSeries\(snapshot\.usage, chartRange, lang\)/);
+  // No entrance timelines: popovers appear instantly, like native menu extras.
+  assert.doesNotMatch(cockpitSource, /from 'gsap'/);
+  assert.doesNotMatch(cockpitSource, /function HealthRow|function ModelTypeSplit|function StatStrip/);
+  assert.match(cockpitSource, /emit\('tray-cockpit-ready'\)/);
+  assert.match(cockpitSource, /invoke\('resize_tray_cockpit', \{ panelHeight: height \}\)/);
+  assert.match(cockpitSource, /new ResizeObserver/);
+  // Env / permission pickers were dropped from the tray on purpose.
+  assert.doesNotMatch(cockpitSource, /switch_tray_env|switch_tray_perm|DropdownMenu/);
+  assert.match(cockpitSource, /emit\('pet-open-session', request\)/);
+  assert.match(cockpitSource, /function formatNextRun/);
+  assert.doesNotMatch(cockpitSource, /requestAnimationFrame\(/);
+  assert.match(cockpitSource, /USAGE_STALE_MS/);
   assert.match(cockpitSource, /usage\.hourlyHistory/);
-  assert.match(cockpitSource, /usage\.dailyHistory/);
-  assert.match(cockpitSource, /snapshot\.usage\.byModel/);
-  assert.match(cockpitSource, /onPointerMove=\{moveHover\}/);
-  assert.match(cockpitSource, /tray-chart-hitbox/);
-  assert.match(cockpitSource, /tray-chart-tooltip/);
-  assert.match(cockpitSource, /tray-chart-cursor/);
-  assert.match(cockpitSource, /tray-chart-range-button/);
-  assert.match(cockpitSource, /function StatStrip/);
-  assert.match(cockpitSource, /function ActivityChart/);
-  assert.match(cockpitSource, /function ModelTypeSplit/);
-  assert.match(cockpitSource, /function modelTypeBreakdown/);
-  assert.match(cockpitSource, /modelTypeLabel/);
-  assert.match(cockpitSource, /function TrayLogo/);
   assert.match(cockpitSource, /previewTheme === 'dark' \|\| previewTheme === 'light'/);
   assert.match(cockpitSource, /src="\/logo_preview\.png"/);
-  assert.match(cockpitSource, /alt="CCEM"/);
-  assert.doesNotMatch(cockpitSource, /<svg className="tray-logo-mark/);
-  assert.match(cockpitSource, /tray-logo-ring/);
-  assert.match(cockpitSource, /tray-chart-line/);
-  assert.match(cockpitSource, /tray-model-bar/);
-  assert.match(cockpitSource, /tray-dock-button/);
-  assert.doesNotMatch(cockpitSource, /function ProviderSplit/);
-  assert.doesNotMatch(cockpitSource, /providerBreakdown/);
-  assert.doesNotMatch(cockpitSource, /tray-provider-bar/);
   assert.match(cockpitSource, /createTrayRefreshGate/);
   assert.match(cockpitSource, /invoke<UsageStats \| null>\('get_tray_usage_stats'\)/);
   assert.match(cockpitSource, /invoke<TrayRuntimeSnapshot>\('get_tray_runtime_snapshot'\)/);
   assert.match(cockpitSource, /invoke<UsageStats>\('get_usage_stats', \{ force: true \}\)/);
   assert.doesNotMatch(cockpitSource, /window\.setInterval/);
-  assert.doesNotMatch(cockpitSource, /REFRESH_INTERVAL_MS/);
   assert.doesNotMatch(cockpitSource, /invoke<CronTask\[]>\('list_cron_tasks'\)/);
-  assert.doesNotMatch(cockpitSource, /get_platform_capabilities/);
-  assert.doesNotMatch(cockpitSource, /get_telegram_bridge_status/);
-  assert.doesNotMatch(cockpitSource, /get_app_version/);
-  assert.doesNotMatch(cockpitSource, /trayCockpit\.(live|preview)/);
-  assert.doesNotMatch(cockpitSource, /snapshot\.source/);
+  assert.doesNotMatch(cockpitSource, /get_platform_capabilities|get_telegram_bridge_status|get_app_version/);
   assert.doesNotMatch(zhLocaleSource, /实时驾驶舱|预览数据/);
   assert.doesNotMatch(enLocaleSource, /Live cockpit|Preview data/);
-  assert.match(cockpitSource, /dataset\.performanceMode === 'reduced'/);
   assert.match(cockpitSource, /WebviewWindow\.getByLabel\('main'\)/);
   assert.match(cockpitSource, /emit\('tray-open-tab'/);
+  void packageSource;
 });

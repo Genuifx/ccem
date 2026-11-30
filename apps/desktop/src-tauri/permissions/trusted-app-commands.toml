@@ -35,6 +35,7 @@ commands.allow = [
   "browser_surface_close_popup",
   "open_tray_cockpit",
   "get_tray_runtime_snapshot",
+  "resize_tray_cockpit",
   "get_app_version",
   "check_app_update",
   "install_app_update",
