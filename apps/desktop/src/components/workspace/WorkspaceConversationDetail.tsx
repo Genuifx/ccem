@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useTransition } from 'react';
 import { Layers3 } from '@/lib/lucide-react';
+import { WorkspaceQuotaResumeCard } from './WorkspaceQuotaResumeCard';
 import { WorkspaceTranscriptList } from './WorkspaceTranscriptList';
 import { buildWorkspaceTodos } from './workspaceTodos';
 import { cn } from '@/lib/utils';
@@ -30,6 +31,7 @@ import type {
 
 interface WorkspaceConversationDetailProps {
   selectedSession: HistorySessionItem;
+  quotaRuntimeId?: string | null;
   messages: ConversationMessageData[];
   segments: HistorySegment[];
   activeSegment: number | null;
@@ -67,6 +69,7 @@ function scrollToLatest(container: HTMLDivElement) {
 
 export function WorkspaceConversationDetail({
   selectedSession,
+  quotaRuntimeId,
   messages,
   activeSegment,
   isLoadingMessages,
@@ -346,6 +349,9 @@ export function WorkspaceConversationDetail({
               {hasMoreMessages ? <div ref={loadMoreSentinelRef} className="h-px" /> : null}
               <WorkspaceTranscriptList messages={displayedMessages} onForkTurn={onForkTurn} todos={sessionTodos} />
             </div>
+          )}
+          {quotaRuntimeId && (
+            <WorkspaceQuotaResumeCard key={quotaRuntimeId} runtimeId={quotaRuntimeId} />
           )}
           </div>
         </div>

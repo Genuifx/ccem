@@ -101,6 +101,8 @@ commands.allow = [
   "get_native_browser_activation",
   "reject_native_browser_activation",
   "send_native_session_input",
+  "get_native_quota_resume",
+  "set_native_quota_resume",
   "flush_native_session_input_queue",
   "steer_native_session_input_queue",
   "get_native_session_input_queue",

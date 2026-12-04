@@ -211,6 +211,7 @@ import {
   mergeWorkspaceReplayEvents,
   selectCachedWorkspaceEvents,
 } from './workspaceTodos';
+import { WorkspaceQuotaResumeCard } from './WorkspaceQuotaResumeCard';
 import type { NextStepActions } from './WorkspaceNextStepsCard';
 import {
   buildNextStepsContext,
@@ -4838,6 +4839,9 @@ const WorkspaceNativeSessionViewContent = memo(function WorkspaceNativeSessionVi
               nextSteps={visibleNextSteps}
               nextStepActions={nextStepActions}
             />
+          )}
+          {isVisible && session.provider === 'agy' && session.is_active && (
+            <WorkspaceQuotaResumeCard key={session.runtime_id} runtimeId={session.runtime_id} />
           )}
           </div>
         </div>

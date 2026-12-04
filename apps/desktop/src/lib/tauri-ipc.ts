@@ -402,6 +402,8 @@ export interface TauriCommands {
     { runtimeId: string; expectedCommandId: string },
     'injected' | 'fallback' | 'unchanged'
   ];
+  get_native_quota_resume: [{ runtimeId: string }, NativeQuotaResume | null];
+  set_native_quota_resume: [{ runtimeId: string; incidentSeq: number; enabled: boolean }, NativeQuotaResume | null];
   get_native_session_input_queue: [{ runtimeId: string }, NativeQueuedInputSnapshotItem[]];
   cancel_native_session_queued_input: [
     { runtimeId: string; clientMessageId: string },
@@ -1062,6 +1064,12 @@ export interface RuntimeConfigOptionsState {
   supports_effort: boolean;
   models: RuntimeConfigOptionChoice[];
   efforts: RuntimeConfigOptionChoice[];
+}
+
+export interface NativeQuotaResume {
+  incident_seq: number;
+  reset_at: string;
+  enabled: boolean;
 }
 
 export interface NativeSessionSummary {

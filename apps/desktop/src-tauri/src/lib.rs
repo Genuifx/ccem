@@ -1739,6 +1739,28 @@ async fn flush_native_session_input_queue(
 }
 
 #[tauri::command]
+fn get_native_quota_resume(
+    native_state: State<'_, Arc<NativeRuntimeManager>>,
+    runtime_id: String,
+) -> Result<Option<native_runtime::QuotaResume>, String> {
+    native_state.get_quota_resume(&runtime_id)
+}
+
+#[tauri::command]
+fn set_native_quota_resume(
+    window: tauri::WebviewWindow,
+    native_state: State<'_, Arc<NativeRuntimeManager>>,
+    runtime_id: String,
+    incident_seq: u64,
+    enabled: bool,
+) -> Result<Option<native_runtime::QuotaResume>, String> {
+    if window.label() != "main" {
+        return Err("Quota continuation is available only to the main workspace".into());
+    }
+    native_state.set_quota_resume(&runtime_id, incident_seq, enabled)
+}
+
+#[tauri::command]
 fn get_native_session_input_queue(
     window: tauri::WebviewWindow,
     native_state: State<'_, Arc<NativeRuntimeManager>>,
@@ -6412,6 +6434,8 @@ pub fn run_desktop_app() -> i32 {
             get_native_browser_activation,
             reject_native_browser_activation,
             send_native_session_input,
+            get_native_quota_resume,
+            set_native_quota_resume,
             flush_native_session_input_queue,
             get_native_session_input_queue,
             cancel_native_session_queued_input,

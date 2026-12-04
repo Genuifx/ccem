@@ -2662,6 +2662,9 @@ export function Workspace({
       if (historyBrowserAgentSessionId && nativeHistorySession) {
         upsertLiveSessionEntry(nativeHistorySession);
         setSelectedHistoryNativeRuntimeId(historyBrowserAgentSessionId);
+      } else if (nativeHistorySession?.provider === 'agy' && nativeHistorySession.is_active
+        && matchesBrowserPanelHistorySession(session, nativeHistorySession)) {
+        setSelectedHistoryNativeRuntimeId(nativeHistorySession.runtime_id);
       }
 
       if (requiresRouteResolution && nativeHistoryLookupFailed) {
@@ -4457,6 +4460,7 @@ export function Workspace({
           >
             <LazyHistoryDetail
               selectedSession={selectedSession}
+              quotaRuntimeId={isActive && selectedSession.source === 'agy' ? selectedHistoryNativeRuntimeId : null}
               messages={messages}
               segments={segments}
               activeSegment={activeSegment}

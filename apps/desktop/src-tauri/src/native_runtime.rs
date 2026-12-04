@@ -69,6 +69,8 @@ use tauri_plugin_shell::{
 };
 
 mod browser_activation;
+mod quota_resume;
+pub use quota_resume::QuotaResume;
 mod terminal_handoff;
 mod steering;
 use terminal_handoff::TerminalHandoffPreparation;
@@ -2071,6 +2073,7 @@ fn native_process_exists(pid: u32) -> bool {
 }
 
 struct NativeSessionHandle {
+    quota_resume: Option<Mutex<quota_resume::QuotaMonitor>>,
     generation: u64,
     record: Mutex<NativeSessionRecord>,
     browser_permission: BrowserPermissionAuthority,
@@ -2623,6 +2626,7 @@ impl NativeRuntimeManager {
             }
         };
         let handle = Arc::new(NativeSessionHandle {
+            quota_resume: (record.provider == NativeProvider::Agy).then(Default::default),
             generation,
             record: Mutex::new(record.clone()),
             browser_permission: BrowserPermissionAuthority::new(effective_native_perm_mode(
@@ -2681,7 +2685,14 @@ impl NativeRuntimeManager {
             self.summary_for(&runtime_id)
         })();
         match launch_result {
-            Ok(summary) => Ok(summary),
+            Ok(summary) => {
+                if options.provider == NativeProvider::Agy {
+                    if let Some(id) = options.provider_session_id.as_deref() {
+                        self.supersede_agy_quota_resume(&runtime_id, id);
+                    }
+                }
+                Ok(summary)
+            }
             Err(error) => {
                 let _ = self.kill_child(&runtime_id);
                 let _ = self.remove_handle(&runtime_id);
@@ -7871,6 +7882,7 @@ impl NativeRuntimeManager {
             .unwrap_or(1);
 
         let handle = Arc::new(NativeSessionHandle {
+            quota_resume: (record.provider == NativeProvider::Agy).then(Default::default),
             generation: self.allocate_handle_generation(),
             record: Mutex::new(record.clone()),
             browser_permission: BrowserPermissionAuthority::new(effective_native_perm_mode(
@@ -8727,6 +8739,9 @@ impl NativeRuntimeManager {
             None
         };
         drop(_reconnect_guard);
+        if result.is_ok() && handle.quota_resume.is_some() {
+            self.schedule_agy_quota_resume(runtime_id, handle)?;
+        }
         if let Some(preparation) = pending_handoff {
             let manager = Arc::clone(self);
             let app = app.cloned();
@@ -10388,6 +10403,9 @@ impl NativeRuntimeManager {
                 .lock()
                 .map_err(|_| "Failed to lock native session store".to_string())?;
             let record = store.append(payload);
+            if let Some(monitor) = &handle.quota_resume {
+                monitor.lock().map_err(|_| "Failed to lock AGY quota state")?.observe(&record);
+            }
             if let Err(error) = self.event_log.append(&record) {
                 eprintln!(
                     "Failed to persist native event {}:{}: {}",
@@ -12140,6 +12158,7 @@ mod tests {
     ) -> Arc<NativeSessionHandle> {
         let runtime_id = record.runtime_id.clone();
         Arc::new(NativeSessionHandle {
+            quota_resume: (record.provider == super::NativeProvider::Agy).then(Default::default),
             generation,
             browser_permission: super::BrowserPermissionAuthority::new(
                 super::effective_native_perm_mode(
