@@ -27,7 +27,8 @@ test('macOS traffic light position includes the overlay titlebar visual offset',
   const webTitlebarControlTop = controlCenter - controlHalfSize;
   // Tauri applies the native control position in the macOS overlay titlebar
   // coordinate space, while the web titlebar row paints slightly lower.
-  const nativeOverlayOffsetY = 10;
+  // Measured on macOS: y=28 put the lights ~2pt below the 24px web center.
+  const nativeOverlayOffsetY = 8;
 
   assert.equal(mainWindow.decorations, true);
   assert.equal(mainWindow.titleBarStyle, 'Overlay');

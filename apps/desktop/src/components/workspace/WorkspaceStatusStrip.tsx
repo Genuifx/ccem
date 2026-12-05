@@ -207,7 +207,7 @@ export function WorkspaceStatusStrip({
       className={cn(
         'workspace-status-strip flex shrink-0 items-center min-w-0 overflow-x-auto scroll-glass-root [scrollbar-width:none] [&::-webkit-scrollbar]:hidden',
         // Fixed h-12 in every mode: the row's center must stay on the macOS
-        // traffic lights (trafficLightPosition y=28); only the gaps tighten.
+        // traffic lights (trafficLightPosition y=26); only the gaps tighten.
         'h-12',
         browserOpen ? 'gap-1 pr-1' : compact ? 'gap-1.5' : 'gap-2.5',
       )}
