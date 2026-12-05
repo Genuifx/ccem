@@ -1,0 +1,160 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { build, stop as stopEsbuild } from 'esbuild';
+import { JSDOM } from 'jsdom';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const desktopDir = path.resolve(__dirname, '..');
+
+async function importHarness() {
+  const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'ccem-split-skill-caches-'));
+  const outputPath = path.join(tempDir, 'harness.cjs');
+  await build({
+    stdin: {
+      contents: `
+        import React, { act } from 'react';
+        import { createRoot } from 'react-dom/client';
+        import { useSplitWorkspaceSkillCaches } from '@/components/workspace/useSplitWorkspaceSkillCaches';
+
+        export function mount(container, initialProps) {
+          const root = createRoot(container);
+          let props = initialProps;
+          let latest = null;
+          function Harness(currentProps) {
+            latest = useSplitWorkspaceSkillCaches(currentProps);
+            return null;
+          }
+          const render = async () => {
+            await act(async () => {
+              root.render(React.createElement(Harness, props));
+            });
+            await act(async () => {
+              await new Promise((resolve) => setTimeout(resolve, 0));
+            });
+          };
+          return {
+            async init() {
+              await render();
+            },
+            async setProps(nextProps) {
+              props = { ...props, ...nextProps };
+              await render();
+            },
+            result() {
+              return latest;
+            },
+            unmount() {
+              act(() => root.unmount());
+            },
+          };
+        }
+      `,
+      resolveDir: desktopDir,
+      sourcefile: 'split-skill-caches-harness.tsx',
+      loader: 'tsx',
+    },
+    outfile: outputPath,
+    bundle: true,
+    platform: 'node',
+    format: 'cjs',
+    target: 'node20',
+    jsx: 'automatic',
+    define: { 'process.env.NODE_ENV': '"test"' },
+    logLevel: 'silent',
+  });
+  return { harness: await import(pathToFileURL(outputPath).href), tempDir };
+}
+
+function installDom() {
+  const dom = new JSDOM('<!doctype html><html><body><div id="root"></div></body></html>', {
+    url: 'http://localhost/',
+  });
+  const expose = (name, value) => Object.defineProperty(globalThis, name, {
+    configurable: true,
+    writable: true,
+    value,
+  });
+  expose('window', dom.window);
+  expose('document', dom.window.document);
+  expose('navigator', dom.window.navigator);
+  expose('MessageChannel', class {
+    constructor() {
+      this.port1 = { onmessage: null };
+      this.port2 = { postMessage: (data) => queueMicrotask(() => this.port1.onmessage?.({ data })) };
+    }
+  });
+  expose('IS_REACT_ACT_ENVIRONMENT', true);
+  return dom;
+}
+
+test('split skill and command caches invalidate when global installedSkills changes outside split view', async () => {
+  const dom = installDom();
+  const { harness, tempDir } = await importHarness();
+  const container = document.getElementById('root');
+  let mounted;
+  try {
+    let version = 'v1';
+    const calls = { skills: [], commands: [] };
+    const fetchSkills = async (ctx) => {
+      calls.skills.push(`${ctx.workingDir}:${version}`);
+      return [{ name: `skill-${path.basename(ctx.workingDir)}-${version}`, description: version }];
+    };
+    const fetchCommands = async (ctx) => {
+      calls.commands.push(`${ctx.workingDir}:${version}`);
+      return [{ name: `cmd-${path.basename(ctx.workingDir)}-${version}`, description: version }];
+    };
+    const liveSessionsByRuntimeId = {
+      'rt-a': { session: { runtime_id: 'rt-a', project_dir: '/repo/a', provider: 'claude' } },
+      'rt-b': { session: { runtime_id: 'rt-b', project_dir: '/repo/b', provider: 'claude' } },
+    };
+    const ctxA = { workingDir: '/repo/a', provider: 'claude', codexIsolated: null };
+    const skillsV1 = [{ name: 'global-v1' }];
+    const skillsV2 = [{ name: 'global-v2' }];
+
+    mounted = harness.mount(container, {
+      isSplitView: true,
+      splitRuntimeIds: ['rt-a', 'rt-b'],
+      liveSessionsByRuntimeId,
+      activeContext: ctxA,
+      activeInstalledSkills: [{ name: 'skill-a-v1' }],
+      activeCommands: [{ name: 'cmd-a-v1' }],
+      installedSkills: skillsV1,
+      fetchSkills,
+      fetchCommands,
+    });
+    await mounted.init();
+    assert.deepEqual(mounted.result().skillsByContextKey['claude:0:/repo/b']?.map((s) => s.name), ['skill-b-v1']);
+    assert.deepEqual(mounted.result().commandsByContextKey['claude:0:/repo/b']?.map((c) => c.name), ['cmd-b-v1']);
+
+    // Exit split view, update global installedSkills while non-split, then re-enter split view.
+    await mounted.setProps({ isSplitView: false });
+    version = 'v2';
+    await mounted.setProps({
+      isSplitView: false,
+      installedSkills: skillsV2,
+      activeInstalledSkills: [{ name: 'skill-a-v2' }],
+      activeCommands: [{ name: 'cmd-a-v2' }],
+    });
+    await mounted.setProps({ isSplitView: true });
+
+    assert.deepEqual(
+      mounted.result().skillsByContextKey['claude:0:/repo/b']?.map((s) => s.name),
+      ['skill-b-v2'],
+      're-entering split view must return updated skills for pane B',
+    );
+    assert.deepEqual(
+      mounted.result().commandsByContextKey['claude:0:/repo/b']?.map((c) => c.name),
+      ['cmd-b-v2'],
+      're-entering split view must return updated commands for pane B',
+    );
+  } finally {
+    mounted?.unmount();
+    dom.window.close();
+    await fs.rm(tempDir, { recursive: true, force: true });
+    stopEsbuild();
+  }
+});

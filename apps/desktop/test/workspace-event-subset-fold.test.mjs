@@ -18,6 +18,7 @@ async function importModules() {
     'workspaceNativeAttention',
     'workspaceNativeCheckpoints',
     'workspaceBackgroundTasks',
+    'workspaceTodos',
   ];
   const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'ccem-event-subset-fold-'));
   for (const name of names) {
@@ -40,6 +41,7 @@ async function importModules() {
     attention: await load('workspaceNativeAttention'),
     checkpoints: await load('workspaceNativeCheckpoints'),
     background: await load('workspaceBackgroundTasks'),
+    todos: await load('workspaceTodos'),
   };
 }
 
@@ -179,4 +181,37 @@ test('background task derivation still orders unsorted input by seq', async () =
   assert.deepEqual(result.active, []);
   assert.deepEqual(result.recent.map((t) => t.status), ['completed']);
   assert.equal(unsorted[0].seq, 5, 'input array is not mutated');
+});
+
+test('subset fold rebuilds todos when mergeWorkspaceReplayEvents replaces same-count events from sqlite', async () => {
+  const { fold, todos } = await importModules();
+  const cached = [event(1, { type: 'assistant_delta', text: 'cached placeholder' })];
+  const fold1 = fold.foldEventSubset(null, cached, todos.isTodoRelevantEvent);
+  assert.equal(todos.buildWorkspaceTodos(fold1.relevant).source, 'unavailable');
+
+  const sqliteReplay = [
+    event(1, {
+      type: 'tool_use_completed',
+      tool_use_id: 'todo-1',
+      raw_name: 'TodoWrite',
+      result_summary: 'done',
+      success: true,
+      todo_snapshot: {
+        version: 1,
+        provider: 'claude',
+        source: 'TodoWrite',
+        revision: 1,
+        items: [{ id: 'done-1', text: 'Recovered from sqlite', status: 'completed' }],
+      },
+    }),
+  ];
+  const merged = todos.mergeWorkspaceReplayEvents(cached, sqliteReplay);
+  assert.equal(merged.length, cached.length);
+  assert.equal(merged[0].seq, cached[0].seq);
+
+  const fold2 = fold.foldEventSubset(fold1, merged, todos.isTodoRelevantEvent);
+  const resolved = todos.buildWorkspaceTodos(fold2.relevant);
+  assert.equal(resolved.source, 'structured');
+  assert.equal(resolved.completed, 1);
+  assert.deepEqual(resolved.items.map((item) => [item.id, item.status]), [['done-1', 'completed']]);
 });

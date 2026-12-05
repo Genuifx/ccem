@@ -134,6 +134,10 @@ export function useSplitWorkspaceSkillCaches({
     const installedChanged = prevInstalledForSkillsRef.current !== installedSkills;
     prevInstalledForSkillsRef.current = installedSkills;
     if (!isSplitView) {
+      if (installedChanged && Object.keys(skillsByContextKeyRef.current).length > 0) {
+        skillsByContextKeyRef.current = {};
+        setSkillsByContextKey({});
+      }
       return;
     }
     const missingOrStale = splitContextsRef.current.filter((ctx) => {
@@ -182,6 +186,10 @@ export function useSplitWorkspaceSkillCaches({
     const installedChanged = prevInstalledForCommandsRef.current !== installedSkills;
     prevInstalledForCommandsRef.current = installedSkills;
     if (!isSplitView) {
+      if (installedChanged && Object.keys(commandsByContextKeyRef.current).length > 0) {
+        commandsByContextKeyRef.current = {};
+        setCommandsByContextKey({});
+      }
       return;
     }
     const missingOrStale = splitContextsRef.current.filter((ctx) => {

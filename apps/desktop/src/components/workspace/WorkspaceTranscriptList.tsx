@@ -282,6 +282,11 @@ export function buildWorkspaceTranscriptItems(
 
 interface WorkspaceTranscriptListProps {
   messages: ConversationMessageData[];
+  /**
+   * Drives layout-effect visibility checks when the parent hides or reveals an
+   * idle pane whose `messages` prop identity did not change.
+   */
+  isVisible?: boolean;
   isAwaitingResponse?: boolean;
   /** Live counter of the running turn, shown beside the pending indicator. */
   liveProgress?: TurnLiveProgress;
@@ -314,6 +319,7 @@ interface WorkspaceTranscriptListProps {
 
 export const WorkspaceTranscriptList = memo(function WorkspaceTranscriptList({
   messages,
+  isVisible: _isVisible = true,
   isAwaitingResponse = false,
   liveProgress,
   enableTopWindowing = false,
@@ -578,6 +584,7 @@ export const WorkspaceTranscriptList = memo(function WorkspaceTranscriptList({
     itemResizeObserverRef.current?.disconnect();
     itemResizeObserverRef.current = null;
     observedItemElementsRef.current.clear();
+    lastMeasuredCommitRef.current = null;
   }, []);
 
   const recomputeTopWindow = useCallback(() => {
@@ -719,6 +726,7 @@ export const WorkspaceTranscriptList = memo(function WorkspaceTranscriptList({
       && lastMeasured.displayItems === displayItems
       && lastMeasured.topWindowCount === topWindowCount
       && lastMeasured.width === width
+      && (displayItems.length === 0 || itemResizeObserverRef.current !== null)
     ) {
       lastVisibleScrollTopRef.current = container.scrollTop;
       return;

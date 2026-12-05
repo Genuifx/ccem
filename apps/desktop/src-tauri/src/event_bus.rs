@@ -638,6 +638,12 @@ impl SessionStore {
         }
     }
 
+    pub fn ensure_min_next_seq(&mut self, min_seq: u64) {
+        if self.next_seq < min_seq {
+            self.next_seq = min_seq;
+        }
+    }
+
     pub fn append(&mut self, payload: SessionEventPayload) -> SessionEventRecord {
         let record = SessionEventRecord {
             runtime_id: self.runtime_id.clone(),

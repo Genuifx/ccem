@@ -7,7 +7,7 @@ use fs2::FileExt;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::fs::{self, OpenOptions};
-use std::io::ErrorKind;
+use std::io::{ErrorKind, Read};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -123,25 +123,50 @@ impl TitleOverrides {
                 }
             }
         }
-        let loaded = match fs::read_to_string(path) {
-            Ok(content) => serde_json::from_str(&content).unwrap_or_default(),
-            Err(e) if e.kind() == ErrorKind::NotFound => Self::default(),
-            Err(_) => return Self::default(),
-        };
-        let refreshed = match fs::metadata(path) {
-            Ok(meta) => (true, meta.modified().ok(), meta.len()),
-            Err(_) => (false, None, 0),
-        };
-        if let Ok(mut guard) = title_overrides_cache().lock() {
-            *guard = Some(CachedTitleOverrides {
-                path: path.to_path_buf(),
-                exists: refreshed.0,
-                modified: refreshed.1,
-                len: refreshed.2,
-                value: loaded.clone(),
-            });
+        match fs::File::open(path) {
+            Ok(mut file) => {
+                // Read metadata and content from the same open file descriptor
+                // so a concurrent atomic rename never pairs stale bytes with
+                // the newer file's timestamp and size.
+                let file_meta = file.metadata().ok();
+                let mut content = String::new();
+                if file.read_to_string(&mut content).is_err() {
+                    return Self::default();
+                }
+                let loaded: Self = serde_json::from_str(&content).unwrap_or_default();
+                if let Some(file_meta) = file_meta {
+                    if let Ok(mut guard) = title_overrides_cache().lock() {
+                        *guard = Some(CachedTitleOverrides {
+                            path: path.to_path_buf(),
+                            exists: true,
+                            modified: file_meta.modified().ok(),
+                            len: file_meta.len(),
+                            value: loaded.clone(),
+                        });
+                    }
+                }
+                loaded
+            }
+            Err(e) if e.kind() == ErrorKind::NotFound => {
+                if let Ok(mut guard) = title_overrides_cache().lock() {
+                    if meta.is_none()
+                        && fs::metadata(path).is_err_and(|err| err.kind() == ErrorKind::NotFound)
+                    {
+                        *guard = Some(CachedTitleOverrides {
+                            path: path.to_path_buf(),
+                            exists: false,
+                            modified: None,
+                            len: 0,
+                            value: Self::default(),
+                        });
+                    } else {
+                        *guard = None;
+                    }
+                }
+                Self::default()
+            }
+            Err(_) => Self::default(),
         }
-        loaded
     }
 
     /// Atomic write: write-to-tmp + rename. Caller must hold the lock.
@@ -809,6 +834,54 @@ mod tests {
 
         fs::remove_file(&path).unwrap();
         assert!(TitleOverrides::load_from_path(&path).entries.is_empty());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn load_from_path_reads_content_and_metadata_from_same_handle_across_concurrent_renames() {
+        let dir = std::env::temp_dir().join(format!(
+            "ccem-title-race-test-{}-{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos()
+        ));
+        fs::create_dir_all(&dir).unwrap();
+        let path = std::sync::Arc::new(dir.join("title_overrides.json"));
+        let mut initial = TitleOverrides::default();
+        initial.set("claude", "session-race", "Title-000".into());
+        initial.save_locked_to_path(&path).unwrap();
+
+        let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let writer_path = std::sync::Arc::clone(&path);
+        let writer_stop = std::sync::Arc::clone(&stop);
+        let writer = std::thread::spawn(move || {
+            for seq in 1..=60 {
+                let mut next = TitleOverrides::default();
+                // Alternate identical-length titles as well as varying lengths across atomic renames.
+                next.set("claude", "session-race", format!("Title-{seq:03}"));
+                next.save_locked_to_path(&writer_path).unwrap();
+                std::thread::yield_now();
+            }
+            writer_stop.store(true, std::sync::atomic::Ordering::Release);
+        });
+
+        while !stop.load(std::sync::atomic::Ordering::Acquire) {
+            let loaded = TitleOverrides::load_from_path(&path);
+            let title = loaded.title("claude", "session-race");
+            assert!(
+                title.as_deref().is_some_and(|t| t.starts_with("Title-")),
+                "atomic rename reader must always load a valid complete title, got {title:?}"
+            );
+        }
+        writer.join().unwrap();
+
+        assert_eq!(
+            TitleOverrides::load_from_path(&path).title("claude", "session-race"),
+            Some("Title-060".into()),
+            "cache must never keep stale Title paired with final Title-060 metadata"
+        );
         let _ = fs::remove_dir_all(&dir);
     }
 }

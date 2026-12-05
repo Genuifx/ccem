@@ -239,3 +239,62 @@ test('collapsed active digest exposes 1-line live preview and bounds initial exp
     stopEsbuild();
   }
 });
+
+test('expanded digest keeps earlier visible steps mounted when new tool calls arrive', async () => {
+  const dom = installDom();
+  const { harness, tempDir } = await importHarness();
+  const container = document.getElementById('root');
+  let mounted;
+  try {
+    const initialEntries = Array.from({ length: 24 }, (_, index) => ({
+      type: 'tool_use',
+      block: {
+        type: 'tool_use',
+        id: `toolu_stream_${index}`,
+        name: 'Read',
+        input: { file_path: `/tmp/dir/file-${index}.ts` },
+        _result: `result-${index}`,
+      },
+    }));
+    mounted = harness.mount(container, { entries: initialEntries, autoExpanded: false, isActive: true });
+    mounted.click(container.querySelector('button[aria-expanded]'));
+    assert.match(container.textContent, /file-0\.ts/, 'first row is rendered when expanded at 24 entries');
+
+    // Open row 0's tool result and verify it stays open and mounted after 4 new steps arrive.
+    const rowButtons = Array.from(container.querySelectorAll('.workspace-tool-row-virtualized button[aria-expanded]'));
+    mounted.click(rowButtons[0]);
+    assert.equal(rowButtons[0].getAttribute('aria-expanded'), 'true', 'row 0 tool result opens');
+
+    const appendedEntries = [
+      ...initialEntries,
+      ...Array.from({ length: 4 }, (_, offset) => ({
+        type: 'tool_use',
+        block: {
+          type: 'tool_use',
+          id: `toolu_stream_${24 + offset}`,
+          name: 'Read',
+          input: { file_path: `/tmp/dir/file-${24 + offset}.ts` },
+        },
+      })),
+    ];
+    mounted.setProps({ entries: appendedEntries, autoExpanded: false, isActive: true });
+
+    assert.equal(
+      container.querySelector('[data-workspace-digest-show-earlier="true"]'),
+      null,
+      'appending new steps while open must not slide the visible window past already-visible rows',
+    );
+    assert.match(container.textContent, /file-0\.ts/, 'row 0 remains mounted');
+    assert.match(container.textContent, /file-27\.ts/, 'new step 27 also renders');
+    assert.equal(
+      container.querySelectorAll('.workspace-tool-row-virtualized button[aria-expanded]')[0].getAttribute('aria-expanded'),
+      'true',
+      'row 0 keeps its expanded state across appended steps',
+    );
+  } finally {
+    mounted?.unmount();
+    dom.window.close();
+    await fs.rm(tempDir, { recursive: true, force: true });
+    stopEsbuild();
+  }
+});

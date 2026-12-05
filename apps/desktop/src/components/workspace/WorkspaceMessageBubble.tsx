@@ -1010,7 +1010,12 @@ function WorkspaceToolDigestComponent({
   const { t } = useLocale();
   const [open, setOpen] = useState(false);
   const [hasRenderedBody, setHasRenderedBody] = useState(false);
-  const [showAllEntries, setShowAllEntries] = useState(false);
+  // Pin the lower slice index when the digest opens so incoming tool steps
+  // never evict already-visible or focused rows while the user reads them.
+  const [visibleStartIndex, setVisibleStartIndex] = useState(0);
+  const entriesLengthRef = useRef(entries.length);
+  entriesLengthRef.current = entries.length;
+  const wasOpenRef = useRef(false);
   const previousAutoExpandedRef = useRef(autoExpanded);
   /**
    * Programmatic (auto) expand/collapse skips the grid size transition: an
@@ -1081,9 +1086,14 @@ function WorkspaceToolDigestComponent({
     if (autoExpanded && (thinkingCount > 0 || toolCount > 0)) {
       skipSizeTransitionRef.current = true;
       setHasRenderedBody(true);
+      if (!wasOpenRef.current) {
+        wasOpenRef.current = true;
+        setVisibleStartIndex(Math.max(0, entriesLengthRef.current - INITIAL_VISIBLE_DIGEST_ENTRIES));
+      }
       setOpen(true);
     } else if (previousAutoExpandedRef.current && !autoExpanded) {
       skipSizeTransitionRef.current = true;
+      wasOpenRef.current = false;
       setOpen(false);
     }
 
@@ -1092,17 +1102,23 @@ function WorkspaceToolDigestComponent({
 
   useEffect(() => {
     if (!open) {
-      setShowAllEntries(false);
+      wasOpenRef.current = false;
+      setVisibleStartIndex(0);
     }
   }, [open]);
 
   const handleToggle = useCallback(() => {
     skipSizeTransitionRef.current = false;
     setOpen((current) => {
-      if (!current && !hasRenderedBody) {
-        startTransition(() => setHasRenderedBody(true));
+      const nextOpen = !current;
+      wasOpenRef.current = nextOpen;
+      if (nextOpen) {
+        setVisibleStartIndex(Math.max(0, entriesLengthRef.current - INITIAL_VISIBLE_DIGEST_ENTRIES));
+        if (!hasRenderedBody) {
+          startTransition(() => setHasRenderedBody(true));
+        }
       }
-      return !current;
+      return nextOpen;
     });
   }, [hasRenderedBody]);
 
@@ -1130,9 +1146,9 @@ function WorkspaceToolDigestComponent({
     );
   }, { dependencies: [open, hasRenderedBody], scope: digestBodyRef, revertOnUpdate: true });
 
-  const hiddenEarlierCount = !showAllEntries && entries.length > INITIAL_VISIBLE_DIGEST_ENTRIES
-    ? entries.length - INITIAL_VISIBLE_DIGEST_ENTRIES
-    : 0;
+  const hiddenEarlierCount = open
+    ? Math.min(visibleStartIndex, entries.length)
+    : Math.max(0, entries.length - INITIAL_VISIBLE_DIGEST_ENTRIES);
   const visibleEntries = hiddenEarlierCount > 0
     ? entries.slice(hiddenEarlierCount)
     : entries;
@@ -1204,7 +1220,7 @@ function WorkspaceToolDigestComponent({
                 <button
                   type="button"
                   data-workspace-digest-show-earlier="true"
-                  onClick={() => setShowAllEntries(true)}
+                  onClick={() => setVisibleStartIndex(0)}
                   className="text-[11px] font-medium text-muted-foreground/65 transition-colors hover:text-foreground"
                 >
                   {t('workspace.showEarlierSteps', { count: hiddenEarlierCount })}

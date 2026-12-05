@@ -2301,6 +2301,8 @@ const WorkspaceNativeSessionViewContent = memo(function WorkspaceNativeSessionVi
     attentionEventsFoldRef.current = null;
     checkpointEventsFoldRef.current = null;
     backgroundTaskEventsFoldRef.current = null;
+    todoEventsFoldRef.current = null;
+    previousTodosRef.current = null;
     rawTailSeamsRef.current = cached.seams;
     initialReplayUnloadedGapStartsRef.current = [];
     rawTailSettledRef.current = false;
@@ -4873,6 +4875,7 @@ const WorkspaceNativeSessionViewContent = memo(function WorkspaceNativeSessionVi
           ) : (
             <WorkspaceTranscriptList
               messages={messages}
+              isVisible={isVisible}
               isAwaitingResponse={isAwaitingResponse}
               liveProgress={isAwaitingResponse ? transcriptDerivation.liveProgress : undefined}
               enableTopWindowing

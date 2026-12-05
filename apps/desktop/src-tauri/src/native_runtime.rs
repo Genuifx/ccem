@@ -1284,7 +1284,7 @@ fn apply_background_task_event(
                     }
                 }
             }
-            let current_tasks = handle
+            let mut current_tasks = handle
                 .background_tasks
                 .lock()
                 .map_err(|_| "Failed to lock native background tasks".to_string())?;
@@ -1316,7 +1316,6 @@ fn apply_background_task_event(
                     invalidated_stop_ids.push(task_id.clone());
                 }
             }
-            drop(current_tasks);
             if !invalidated_stop_ids.is_empty() {
                 let mut pending_stops = handle
                     .pending_background_task_stops
@@ -1326,10 +1325,7 @@ fn apply_background_task_event(
                     pending_stops.remove(&task_id);
                 }
             }
-            *handle
-                .background_tasks
-                .lock()
-                .map_err(|_| "Failed to lock native background tasks".to_string())? = next_tasks;
+            *current_tasks = next_tasks;
             Ok(true)
         }
         SessionEventPayload::BackgroundTaskUpdated { task } => {
@@ -2246,6 +2242,9 @@ struct NativeRuntimeState {
 pub struct NativeRuntimeManager {
     records: Mutex<HashMap<String, NativeSessionRecord>>,
     handles: Mutex<HashMap<String, Arc<NativeSessionHandle>>>,
+    /// Per-`runtime_id` lock serializing handle handoff and event persistence
+    /// so sequential `(runtime_id, seq)` assignment never collides on reconnect.
+    event_append_locks: Mutex<HashMap<String, Arc<Mutex<()>>>>,
     permission_quarantine_fences: Mutex<HashSet<String>>,
     permission_transactions: Mutex<HashMap<String, Arc<Mutex<()>>>>,
     lifecycle_transactions: Mutex<HashMap<String, Arc<Mutex<()>>>>,
@@ -2413,6 +2412,7 @@ impl NativeRuntimeManager {
         Ok(Self {
             records: Mutex::new(records),
             handles: Mutex::new(HashMap::new()),
+            event_append_locks: Mutex::new(HashMap::new()),
             permission_quarantine_fences: Mutex::new(permission_quarantine_fences),
             permission_transactions: Mutex::new(HashMap::new()),
             lifecycle_transactions: Mutex::new(HashMap::new()),
@@ -10287,36 +10287,38 @@ impl NativeRuntimeManager {
             });
         }
         let expired_count = expiry_payloads.len();
+        let event_lock = self.runtime_event_lock(runtime_id)?;
+        let runtime_event_guard = event_lock
+            .lock()
+            .map_err(|_| "Failed to lock native runtime event sequence".to_string())?;
         let has_handle = self
             .handles
             .lock()
             .map_err(|_| "Failed to lock native runtime handles".to_string())?
             .contains_key(runtime_id);
-        let mut offline_seq = if has_handle {
-            None
-        } else {
-            Some(
-                self.event_log
-                    .newest_seq(runtime_id)?
-                    .unwrap_or_default()
-                    .checked_add(1)
-                    .ok_or_else(|| "Native event sequence overflow".to_string())?,
-            )
-        };
-        for payload in expiry_payloads {
-            if let Some(seq) = offline_seq.as_mut() {
+        if !has_handle {
+            let mut next_seq = self
+                .event_log
+                .newest_seq(runtime_id)?
+                .unwrap_or_default()
+                .checked_add(1)
+                .ok_or_else(|| "Native event sequence overflow".to_string())?;
+            for payload in expiry_payloads {
                 self.event_log.append(&SessionEventRecord {
                     runtime_id: runtime_id.to_string(),
-                    seq: *seq,
+                    seq: next_seq,
                     occurred_at: Utc::now(),
                     payload,
                 })?;
-                *seq = seq
+                next_seq = next_seq
                     .checked_add(1)
                     .ok_or_else(|| "Native event sequence overflow".to_string())?;
-            } else {
-                self.append_event(runtime_id, payload)?;
             }
+            return Ok(expired_count);
+        }
+        drop(runtime_event_guard);
+        for payload in expiry_payloads {
+            self.append_event(runtime_id, payload)?;
         }
         Ok(expired_count)
     }
@@ -10387,6 +10389,10 @@ impl NativeRuntimeManager {
             }),
             _ => None,
         };
+        let event_lock = self.runtime_event_lock(runtime_id)?;
+        let runtime_event_guard = event_lock
+            .lock()
+            .map_err(|_| "Failed to lock native runtime event sequence".to_string())?;
         let handle = {
             let handles = self
                 .handles
@@ -10416,6 +10422,7 @@ impl NativeRuntimeManager {
                 );
             }
         }
+        drop(runtime_event_guard);
         if let Some((
             state,
             request_id,
@@ -10716,8 +10723,30 @@ impl NativeRuntimeManager {
                 .lock()
                 .unwrap_or_else(|p| p.into_inner())
                 .remove(runtime_id);
+            if !self
+                .handles
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .contains_key(runtime_id)
+            {
+                self.event_append_locks
+                    .lock()
+                    .unwrap_or_else(|p| p.into_inner())
+                    .remove(runtime_id);
+            }
         }
         result
+    }
+
+    fn runtime_event_lock(&self, runtime_id: &str) -> Result<Arc<Mutex<()>>, String> {
+        let mut locks = self
+            .event_append_locks
+            .lock()
+            .map_err(|_| "Failed to lock native runtime event lock map".to_string())?;
+        Ok(locks
+            .entry(runtime_id.to_string())
+            .or_insert_with(|| Arc::new(Mutex::new(())))
+            .clone())
     }
 
     fn insert_handle(
@@ -10731,6 +10760,20 @@ impl NativeRuntimeManager {
             ));
         }
         let generation = {
+            let event_lock = self.runtime_event_lock(&runtime_id)?;
+            let _runtime_event_guard = event_lock
+                .lock()
+                .map_err(|_| "Failed to lock native runtime event sequence".to_string())?;
+            if let Ok(Some(newest_seq)) = self.event_log.newest_seq(&runtime_id) {
+                let min_next_seq = newest_seq
+                    .checked_add(1)
+                    .ok_or_else(|| "Native event sequence overflow".to_string())?;
+                handle
+                    .events
+                    .lock()
+                    .map_err(|_| "Failed to lock native session store".to_string())?
+                    .ensure_min_next_seq(min_next_seq);
+            }
             let mut handles = self
                 .handles
                 .lock()
@@ -12240,6 +12283,7 @@ mod tests {
         let manager = NativeRuntimeManager {
             records: Mutex::new(HashMap::from([(runtime_id.to_string(), record)])),
             handles: Mutex::new(HashMap::from([(runtime_id.to_string(), handle)])),
+            event_append_locks: Mutex::new(HashMap::new()),
             permission_quarantine_fences: Mutex::new(HashSet::new()),
             permission_transactions: Mutex::new(HashMap::new()),
             lifecycle_transactions: Mutex::new(HashMap::new()),
@@ -12280,6 +12324,7 @@ mod tests {
                     .collect(),
             ),
             handles: Mutex::new(HashMap::new()),
+            event_append_locks: Mutex::new(HashMap::new()),
             permission_quarantine_fences: Mutex::new(HashSet::new()),
             permission_transactions: Mutex::new(HashMap::new()),
             lifecycle_transactions: Mutex::new(HashMap::new()),
@@ -15376,6 +15421,7 @@ mod tests {
         let manager = NativeRuntimeManager {
             records: Mutex::new(HashMap::from([(runtime_id.to_string(), record)])),
             handles: Mutex::new(HashMap::from([(runtime_id.to_string(), handle)])),
+            event_append_locks: Mutex::new(HashMap::new()),
             permission_quarantine_fences: Mutex::new(HashSet::new()),
             permission_transactions: Mutex::new(HashMap::new()),
             lifecycle_transactions: Mutex::new(HashMap::new()),
@@ -20655,6 +20701,167 @@ wait"#,
             projection.active_command_id.as_deref(),
             Some(command_id.as_str()),
             "reset alone must not release the command"
+        );
+    }
+
+    #[test]
+    fn reconnect_handle_handoff_and_append_event_serialize_per_runtime_seq() {
+        let runtime_id = format!(
+            "native-handoff-seq-{}",
+            Utc::now().timestamp_nanos_opt().unwrap_or_default()
+        );
+        let manager = Arc::new(manager_with_handle(&runtime_id));
+        manager
+            .append_event(
+                &runtime_id,
+                SessionEventPayload::AssistantChunk {
+                    text: "gen1-initial".to_string(),
+                },
+            )
+            .expect("gen1 initial event");
+
+        // Simulate concurrent gen-1 tail callbacks racing a reconnect handle swap
+        // whose replacement handle was constructed with a stale start_seq = 1.
+        let rounds = 12u64;
+        for round in 1..=rounds {
+            let append_manager = Arc::clone(&manager);
+            let append_runtime = runtime_id.clone();
+            let swap_manager = Arc::clone(&manager);
+            let swap_runtime = runtime_id.clone();
+            let barrier = Arc::new(std::sync::Barrier::new(2));
+            let b1 = Arc::clone(&barrier);
+            let b2 = Arc::clone(&barrier);
+
+            let t1 = std::thread::spawn(move || {
+                b1.wait();
+                append_manager
+                    .append_event(
+                        &append_runtime,
+                        SessionEventPayload::AssistantChunk {
+                            text: format!("concurrent-chunk-{round}"),
+                        },
+                    )
+                    .expect("append event during handoff");
+            });
+
+            let t2 = std::thread::spawn(move || {
+                b2.wait();
+                swap_manager
+                    .remove_handle(&swap_runtime)
+                    .expect("retire old handle");
+                let stale_gen_handle = native_session_handle_with_generation(
+                    native_record(&swap_runtime, "processing", true),
+                    round + 2,
+                );
+                // Force stale start_seq = 1 before insert_handle synchronizes it.
+                *stale_gen_handle.events.lock().unwrap() =
+                    crate::event_bus::SessionStore::with_start_seq(swap_runtime.clone(), 1);
+                swap_manager
+                    .insert_handle(swap_runtime.clone(), stale_gen_handle)
+                    .expect("insert replacement handle");
+                swap_manager
+                    .append_event(
+                        &swap_runtime,
+                        SessionEventPayload::AssistantChunk {
+                            text: format!("post-handoff-{round}"),
+                        },
+                    )
+                    .expect("append on replacement handle");
+            });
+
+            t1.join().unwrap();
+            t2.join().unwrap();
+        }
+
+        let batch = manager
+            .event_log
+            .replay(&runtime_id, None, Some(200))
+            .expect("replay sqlite events");
+        // Every event emitted (1 initial + 1 post-handoff per round + any gen-1 event that ran before remove_handle)
+        // must have strictly increasing, unique sequence numbers with zero silent drops.
+        for window in batch.events.windows(2) {
+            assert!(
+                window[0].seq < window[1].seq,
+                "duplicate or out-of-order seq in sqlite: {} vs {}",
+                window[0].seq,
+                window[1].seq
+            );
+        }
+        for round in 1..=rounds {
+            let expected = format!("post-handoff-{round}");
+            assert!(
+                batch.events.iter().any(|ev| matches!(
+                    &ev.payload,
+                    SessionEventPayload::AssistantChunk { text } if text == &expected
+                )),
+                "missing persisted post-handoff event for round {round}"
+            );
+        }
+    }
+
+    #[test]
+    fn background_snapshot_and_stopping_update_preserve_stopping_under_concurrency() {
+        let runtime_id = format!(
+            "native-snapshot-stop-concurrency-{}",
+            Utc::now().timestamp_nanos_opt().unwrap_or_default()
+        );
+        let manager = Arc::new(manager_with_handle(&runtime_id));
+        let running = background_task("task-concurrent", NativeBackgroundTaskStatus::Running);
+        manager
+            .append_event(
+                &runtime_id,
+                SessionEventPayload::BackgroundTasksChanged {
+                    tasks: vec![running.clone()],
+                },
+            )
+            .expect("initial running task");
+
+        let mut stopping = running.clone();
+        stopping.status = NativeBackgroundTaskStatus::Stopping;
+        stopping.stop_request_id = Some("stop-concurrent".to_string());
+        stopping.updated_at = Utc::now();
+
+        let snap_manager = Arc::clone(&manager);
+        let snap_runtime = runtime_id.clone();
+        let snap_task = running.clone();
+        let stop_manager = Arc::clone(&manager);
+        let stop_runtime = runtime_id.clone();
+        let stop_task = stopping.clone();
+
+        let t1 = std::thread::spawn(move || {
+            for _ in 0..40 {
+                snap_manager
+                    .append_event(
+                        &snap_runtime,
+                        SessionEventPayload::BackgroundTasksChanged {
+                            tasks: vec![snap_task.clone()],
+                        },
+                    )
+                    .expect("snapshot update");
+            }
+        });
+        let t2 = std::thread::spawn(move || {
+            stop_manager
+                .append_event(
+                    &stop_runtime,
+                    SessionEventPayload::BackgroundTaskUpdated {
+                        task: stop_task,
+                    },
+                )
+                .expect("stopping update");
+        });
+
+        t1.join().unwrap();
+        t2.join().unwrap();
+
+        let active = manager
+            .active_background_tasks(&runtime_id)
+            .expect("active background tasks");
+        assert_eq!(active.len(), 1);
+        assert_eq!(
+            active[0].status,
+            NativeBackgroundTaskStatus::Stopping,
+            "concurrent Running snapshots must never clobber Stopping"
         );
     }
 }
