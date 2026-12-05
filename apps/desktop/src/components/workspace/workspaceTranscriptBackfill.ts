@@ -496,6 +496,20 @@ export function replayBatchCoversSequenceAfter(
   ));
 }
 
+const REPLAY_REPLACEMENT_GEN_SYMBOL = Symbol.for('ccem.workspace.eventReplayReplacementGen');
+
+function tagReplayReplacedEvents(events: SessionEventRecord[]): SessionEventRecord[] {
+  const scope = globalThis as { __ccemEventReplayGen?: number };
+  const nextGen = (scope.__ccemEventReplayGen ?? 0) + 1;
+  scope.__ccemEventReplayGen = nextGen;
+  Object.defineProperty(events, REPLAY_REPLACEMENT_GEN_SYMBOL, {
+    value: nextGen,
+    enumerable: false,
+    configurable: true,
+  });
+  return events;
+}
+
 export function reconcileCompleteReplayEvents(
   completeReplay: SessionEventRecord[],
   currentEvents: SessionEventRecord[],
@@ -503,7 +517,7 @@ export function reconcileCompleteReplayEvents(
 ): SessionEventRecord[] {
   const lastReplayEvent = completeReplay[completeReplay.length - 1];
   if (!lastReplayEvent) {
-    return [];
+    return tagReplayReplacedEvents([]);
   }
 
   const seenSeqs = new Set(completeReplay.map((event) => event.seq));
@@ -516,7 +530,7 @@ export function reconcileCompleteReplayEvents(
     ))
     .sort((left, right) => left.seq - right.seq);
 
-  return [...completeReplay, ...newerLiveEvents];
+  return tagReplayReplacedEvents([...completeReplay, ...newerLiveEvents]);
 }
 
 function mergeReadableFallbackEvents(
@@ -530,12 +544,13 @@ function mergeReadableFallbackEvents(
   for (const event of fallbackEvents) {
     merged.set(`${event.runtime_id}:${event.seq}`, event);
   }
-  return Array.from(merged.values()).sort((left, right) => (
+  const ordered = Array.from(merged.values()).sort((left, right) => (
     left.runtime_id === right.runtime_id
       ? left.seq - right.seq
       // Ordinal: runtime ids are ASCII, and ICU collation is far slower.
       : left.runtime_id < right.runtime_id ? -1 : 1
   ));
+  return tagReplayReplacedEvents(ordered);
 }
 
 export function resolveTranscriptBackfillReplay(

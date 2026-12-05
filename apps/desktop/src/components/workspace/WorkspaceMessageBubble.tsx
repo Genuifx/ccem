@@ -1146,9 +1146,17 @@ function WorkspaceToolDigestComponent({
     );
   }, { dependencies: [open, hasRenderedBody], scope: digestBodyRef, revertOnUpdate: true });
 
+  const maxClampedStartIndex = Math.max(0, entries.length - INITIAL_VISIBLE_DIGEST_ENTRIES);
+
+  useEffect(() => {
+    if (open && visibleStartIndex > maxClampedStartIndex) {
+      setVisibleStartIndex(maxClampedStartIndex);
+    }
+  }, [maxClampedStartIndex, open, visibleStartIndex]);
+
   const hiddenEarlierCount = open
-    ? Math.min(visibleStartIndex, entries.length)
-    : Math.max(0, entries.length - INITIAL_VISIBLE_DIGEST_ENTRIES);
+    ? Math.min(visibleStartIndex, maxClampedStartIndex)
+    : maxClampedStartIndex;
   const visibleEntries = hiddenEarlierCount > 0
     ? entries.slice(hiddenEarlierCount)
     : entries;

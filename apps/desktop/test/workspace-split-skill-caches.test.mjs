@@ -158,3 +158,71 @@ test('split skill and command caches invalidate when global installedSkills chan
     stopEsbuild();
   }
 });
+
+test('unshown split pane invalidates cached skills and commands when global installedSkills changes while showing other panes', async () => {
+  const dom = installDom();
+  const { harness, tempDir } = await importHarness();
+  const container = document.getElementById('root');
+  let mounted;
+  try {
+    let version = 'v1';
+    const fetchSkills = async (ctx) => [
+      { name: `skill-${path.basename(ctx.workingDir)}-${version}`, description: version },
+    ];
+    const fetchCommands = async (ctx) => [
+      { name: `cmd-${path.basename(ctx.workingDir)}-${version}`, description: version },
+    ];
+    const liveSessionsByRuntimeId = {
+      'rt-a': { session: { runtime_id: 'rt-a', project_dir: '/repo/a', provider: 'claude' } },
+      'rt-b': { session: { runtime_id: 'rt-b', project_dir: '/repo/b', provider: 'claude' } },
+      'rt-c': { session: { runtime_id: 'rt-c', project_dir: '/repo/c', provider: 'claude' } },
+    };
+    const ctxA = { workingDir: '/repo/a', provider: 'claude', codexIsolated: null };
+
+    mounted = harness.mount(container, {
+      isSplitView: true,
+      splitRuntimeIds: ['rt-a', 'rt-b'],
+      liveSessionsByRuntimeId,
+      activeContext: ctxA,
+      activeInstalledSkills: [{ name: 'skill-a-v1' }],
+      activeCommands: [{ name: 'cmd-a-v1' }],
+      installedSkills: [{ name: 'global-v1' }],
+      fetchSkills,
+      fetchCommands,
+    });
+    await mounted.init();
+    assert.deepEqual(mounted.result().skillsByContextKey['claude:0:/repo/b']?.map((s) => s.name), ['skill-b-v1']);
+
+    // Switch split view to A + C (hiding B), then update global installedSkills while B is unshown.
+    await mounted.setProps({ splitRuntimeIds: ['rt-a', 'rt-c'] });
+    assert.deepEqual(mounted.result().skillsByContextKey['claude:0:/repo/c']?.map((s) => s.name), ['skill-c-v1']);
+
+    version = 'v2';
+    await mounted.setProps({
+      splitRuntimeIds: ['rt-a', 'rt-c'],
+      installedSkills: [{ name: 'global-v2' }],
+      activeInstalledSkills: [{ name: 'skill-a-v2' }],
+      activeCommands: [{ name: 'cmd-a-v2' }],
+    });
+    assert.deepEqual(mounted.result().skillsByContextKey['claude:0:/repo/c']?.map((s) => s.name), ['skill-c-v2']);
+    assert.equal(mounted.result().skillsByContextKey['claude:0:/repo/b'], undefined, 'hidden pane B stale cache pruned on update');
+
+    // Switch back to A + B and verify pane B refetches v2 skills and commands.
+    await mounted.setProps({ splitRuntimeIds: ['rt-a', 'rt-b'] });
+    assert.deepEqual(
+      mounted.result().skillsByContextKey['claude:0:/repo/b']?.map((s) => s.name),
+      ['skill-b-v2'],
+      'reopening previously hidden pane B must serve updated v2 skills',
+    );
+    assert.deepEqual(
+      mounted.result().commandsByContextKey['claude:0:/repo/b']?.map((c) => c.name),
+      ['cmd-b-v2'],
+      'reopening previously hidden pane B must serve updated v2 commands',
+    );
+  } finally {
+    mounted?.unmount();
+    dom.window.close();
+    await fs.rm(tempDir, { recursive: true, force: true });
+    stopEsbuild();
+  }
+});

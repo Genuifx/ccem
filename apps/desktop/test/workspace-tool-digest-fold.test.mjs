@@ -298,3 +298,45 @@ test('expanded digest keeps earlier visible steps mounted when new tool calls ar
     stopEsbuild();
   }
 });
+
+test('expanded digest repositions start index when entries shrink below previous pinned start', async () => {
+  const dom = installDom();
+  const { harness, tempDir } = await importHarness();
+  const container = document.getElementById('root');
+  let mounted;
+  try {
+    const fifty = Array.from({ length: 50 }, (_, index) => ({
+      type: 'tool_use',
+      block: {
+        type: 'tool_use',
+        id: `toolu_shrink_${index}`,
+        name: 'Read',
+        input: { file_path: `/tmp/dir/file-${index}.ts` },
+      },
+    }));
+    mounted = harness.mount(container, { entries: fifty, autoExpanded: false, isActive: true });
+    mounted.click(container.querySelector('button[aria-expanded]'));
+    assert.match(container.textContent, /file-26\.ts/, 'expanded at 50 entries starts at index 26');
+
+    // Replay replaces/shortens the tool digest to 20 entries: must show all 20 rows, never 0 rows.
+    const twenty = fifty.slice(0, 20);
+    mounted.setProps({ entries: twenty, autoExpanded: false, isActive: false });
+    assert.equal(
+      container.querySelector('[data-workspace-digest-show-earlier="true"]'),
+      null,
+      'show-earlier banner disappears when shortened <= 24',
+    );
+    assert.match(container.textContent, /file-0\.ts/, 'shortened digest renders from index 0');
+    assert.match(container.textContent, /file-19\.ts/, 'shortened digest renders tail row');
+
+    // Subsequent growth from 20 -> 30 preserves the repositioned start at 0 while open.
+    mounted.setProps({ entries: fifty.slice(0, 30), autoExpanded: false, isActive: true });
+    assert.match(container.textContent, /file-0\.ts/, 'row 0 stays mounted after subsequent growth');
+    assert.match(container.textContent, /file-29\.ts/, 'newly added row 29 also renders');
+  } finally {
+    mounted?.unmount();
+    dom.window.close();
+    await fs.rm(tempDir, { recursive: true, force: true });
+    stopEsbuild();
+  }
+});

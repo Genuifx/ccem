@@ -38,10 +38,12 @@ async function importModules() {
   const load = (name) => import(pathToFileURL(path.join(tempDir, `${name}.mjs`)).href);
   return {
     fold: await load('workspaceEventSubsetFold'),
+    transcript: await load('workspaceEventTranscript'),
     attention: await load('workspaceNativeAttention'),
     checkpoints: await load('workspaceNativeCheckpoints'),
     background: await load('workspaceBackgroundTasks'),
     todos: await load('workspaceTodos'),
+    tempDir,
   };
 }
 
@@ -214,4 +216,77 @@ test('subset fold rebuilds todos when mergeWorkspaceReplayEvents replaces same-c
   assert.equal(resolved.source, 'structured');
   assert.equal(resolved.completed, 1);
   assert.deepEqual(resolved.items.map((item) => [item.id, item.status]), [['done-1', 'completed']]);
+});
+
+test('subset fold appends in O(appended) without rescanning 5000 historical events', async () => {
+  const { fold, transcript, background, todos, tempDir } = await importModules();
+  try {
+    const history = Array.from({ length: 5000 }, (_, i) => delta(i + 1));
+    let checks = 0;
+    const countedFilter = (e) => {
+      checks += 1;
+      return todos.isTodoRelevantEvent(e);
+    };
+
+    const fold1 = fold.foldEventSubset(null, history, countedFilter);
+    assert.equal(checks, 5000);
+
+    checks = 0;
+    const appended = transcript.appendSessionEvents(history, [delta(5001)]);
+    const fold2 = fold.foldEventSubset(fold1, appended, countedFilter);
+    assert.equal(checks, 1, 'ordinary streaming append must only inspect newly appended event');
+    assert.equal(fold2.relevant, fold1.relevant);
+
+    // Even when a replay replacement updates an interior event with identical count & seq,
+    // foldEventSubset still detects it via the replay generation marker in O(1).
+    const replacementTodo = event(2500, {
+      type: 'tool_use_completed',
+      tool_use_id: 'todo-mid',
+      raw_name: 'TodoWrite',
+      result_summary: 'done',
+      success: true,
+      todo_snapshot: {
+        version: 1,
+        provider: 'claude',
+        source: 'TodoWrite',
+        revision: 2,
+        items: [{ id: 'mid-1', text: 'Replaced interior event', status: 'completed' }],
+      },
+    });
+    const replaced = todos.mergeWorkspaceReplayEvents(appended, [replacementTodo]);
+    assert.equal(replaced.length, appended.length);
+    const fold3 = fold.foldEventSubset(fold2, replaced, todos.isTodoRelevantEvent);
+    assert.equal(todos.buildWorkspaceTodos(fold3.relevant).completed, 1);
+
+    // Also verify deriveWorkspaceBackgroundTasks preserves Stopping if an earlier snapshot carries Running.
+    const stoppingSummary = {
+      background_tasks: [
+        {
+          task_id: 'bg-stop',
+          description: 'build',
+          status: 'stopping',
+          stop_request_id: 'req-1',
+          started_at: '2026-10-18T00:00:00.000Z',
+          updated_at: '2026-10-18T00:00:02.000Z',
+        },
+      ],
+      last_event_seq: 1,
+    };
+    const staleRunningEvent = event(2, {
+      type: 'background_tasks_changed',
+      tasks: [
+        {
+          task_id: 'bg-stop',
+          description: 'build',
+          status: 'running',
+          started_at: '2026-10-18T00:00:00.000Z',
+          updated_at: '2026-10-18T00:00:03.000Z',
+        },
+      ],
+    });
+    const derived = background.deriveWorkspaceBackgroundTasks(stoppingSummary, [staleRunningEvent]);
+    assert.equal(derived.active[0]?.status, 'stopping', 'replaying running snapshot must not overwrite stopping');
+  } finally {
+    await fs.rm(tempDir, { recursive: true, force: true });
+  }
 });

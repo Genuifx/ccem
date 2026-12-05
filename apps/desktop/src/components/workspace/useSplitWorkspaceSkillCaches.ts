@@ -129,10 +129,18 @@ export function useSplitWorkspaceSkillCaches({
   splitContextsRef.current = splitContexts;
   const prevInstalledForSkillsRef = useRef(installedSkills);
   const prevInstalledForCommandsRef = useRef(installedSkills);
+  const freshSkillKeysRef = useRef<Set<string>>(new Set());
+  const freshCommandKeysRef = useRef<Set<string>>(new Set());
+  const skillsRevisionRef = useRef(0);
+  const commandsRevisionRef = useRef(0);
 
   useEffect(() => {
     const installedChanged = prevInstalledForSkillsRef.current !== installedSkills;
     prevInstalledForSkillsRef.current = installedSkills;
+    if (installedChanged) {
+      skillsRevisionRef.current += 1;
+      freshSkillKeysRef.current.clear();
+    }
     if (!isSplitView) {
       if (installedChanged && Object.keys(skillsByContextKeyRef.current).length > 0) {
         skillsByContextKeyRef.current = {};
@@ -140,14 +148,36 @@ export function useSplitWorkspaceSkillCaches({
       }
       return;
     }
+    const visibleKeys = new Set(splitContextsRef.current.map(toSkillsContextKey));
+    if (installedChanged) {
+      setSkillsByContextKey((previous) => {
+        const next: Record<string, InstalledSkill[]> = {};
+        let pruned = false;
+        for (const [key, value] of Object.entries(previous)) {
+          if (visibleKeys.has(key)) {
+            next[key] = value;
+          } else {
+            pruned = true;
+          }
+        }
+        if (pruned) {
+          skillsByContextKeyRef.current = next;
+          return next;
+        }
+        return previous;
+      });
+    }
     const missingOrStale = splitContextsRef.current.filter((ctx) => {
       const key = toSkillsContextKey(ctx);
-      return installedChanged || !(key in skillsByContextKeyRef.current);
+      return installedChanged
+        || !freshSkillKeysRef.current.has(key)
+        || !(key in skillsByContextKeyRef.current);
     });
     if (missingOrStale.length === 0) {
       return;
     }
 
+    const requestRevision = skillsRevisionRef.current;
     let cancelled = false;
     void Promise.all(
       missingOrStale.map(async (ctx) => {
@@ -164,7 +194,10 @@ export function useSplitWorkspaceSkillCaches({
         }
       }),
     ).then((results) => {
-      if (cancelled) return;
+      if (cancelled || skillsRevisionRef.current !== requestRevision) return;
+      for (const [key] of results) {
+        freshSkillKeysRef.current.add(key);
+      }
       setSkillsByContextKey((previous) => {
         let next = previous;
         for (const [key, skills] of results) {
@@ -185,6 +218,10 @@ export function useSplitWorkspaceSkillCaches({
   useEffect(() => {
     const installedChanged = prevInstalledForCommandsRef.current !== installedSkills;
     prevInstalledForCommandsRef.current = installedSkills;
+    if (installedChanged) {
+      commandsRevisionRef.current += 1;
+      freshCommandKeysRef.current.clear();
+    }
     if (!isSplitView) {
       if (installedChanged && Object.keys(commandsByContextKeyRef.current).length > 0) {
         commandsByContextKeyRef.current = {};
@@ -192,14 +229,36 @@ export function useSplitWorkspaceSkillCaches({
       }
       return;
     }
+    const visibleKeys = new Set(splitContextsRef.current.map(toSkillsContextKey));
+    if (installedChanged) {
+      setCommandsByContextKey((previous) => {
+        const next: Record<string, WorkspaceCommand[]> = {};
+        let pruned = false;
+        for (const [key, value] of Object.entries(previous)) {
+          if (visibleKeys.has(key)) {
+            next[key] = value;
+          } else {
+            pruned = true;
+          }
+        }
+        if (pruned) {
+          commandsByContextKeyRef.current = next;
+          return next;
+        }
+        return previous;
+      });
+    }
     const missingOrStale = splitContextsRef.current.filter((ctx) => {
       const key = toSkillsContextKey(ctx);
-      return installedChanged || !(key in commandsByContextKeyRef.current);
+      return installedChanged
+        || !freshCommandKeysRef.current.has(key)
+        || !(key in commandsByContextKeyRef.current);
     });
     if (missingOrStale.length === 0) {
       return;
     }
 
+    const requestRevision = commandsRevisionRef.current;
     let cancelled = false;
     void Promise.all(
       missingOrStale.map(async (ctx) => {
@@ -216,7 +275,10 @@ export function useSplitWorkspaceSkillCaches({
         }
       }),
     ).then((results) => {
-      if (cancelled) return;
+      if (cancelled || commandsRevisionRef.current !== requestRevision) return;
+      for (const [key] of results) {
+        freshCommandKeysRef.current.add(key);
+      }
       setCommandsByContextKey((previous) => {
         let next = previous;
         for (const [key, commands] of results) {

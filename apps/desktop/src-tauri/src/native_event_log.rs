@@ -9,6 +9,8 @@ use rusqlite::{params, Connection, OptionalExtension};
 use std::collections::HashMap;
 use std::fs;
 use std::path::PathBuf;
+#[cfg(test)]
+use std::sync::Arc;
 use std::sync::Mutex;
 use std::time::Duration;
 
@@ -111,11 +113,21 @@ fn serialized_event_size(record: &SessionEventRecord) -> Result<usize, String> {
         .map_err(|error| format!("Failed to measure native event record: {}", error))
 }
 
+#[derive(Default)]
+struct PendingEventLogState {
+    records: Vec<SessionEventRecord>,
+    in_flight_newest_seq: HashMap<String, u64>,
+    accepted_newest_seq: HashMap<String, u64>,
+}
+
 pub struct NativeEventLog {
     db_path: PathBuf,
     conn: Mutex<Option<Connection>>,
-    pending: Mutex<Vec<SessionEventRecord>>,
+    pending: Mutex<PendingEventLogState>,
+    flush_lock: Mutex<()>,
     first_user_prompt_cache: Mutex<HashMap<String, String>>,
+    #[cfg(test)]
+    before_write_records_hook: Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
 }
 
 impl Default for NativeEventLog {
@@ -135,9 +147,23 @@ impl NativeEventLog {
         Self {
             db_path,
             conn: Mutex::new(None),
-            pending: Mutex::new(Vec::new()),
+            pending: Mutex::new(PendingEventLogState::default()),
+            flush_lock: Mutex::new(()),
             first_user_prompt_cache: Mutex::new(HashMap::new()),
+            #[cfg(test)]
+            before_write_records_hook: Mutex::new(None),
         }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_before_write_records_hook(
+        &self,
+        hook: Option<Arc<dyn Fn() + Send + Sync>>,
+    ) {
+        *self
+            .before_write_records_hook
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = hook;
     }
 
     pub fn append(&self, record: &SessionEventRecord) -> Result<(), String> {
@@ -146,8 +172,13 @@ impl NativeEventLog {
                 .pending
                 .lock()
                 .map_err(|_| "Failed to lock pending native event log records".to_string())?;
-            pending.push(record.clone());
-            pending.len() >= EVENT_LOG_FLUSH_BATCH_SIZE
+            pending
+                .accepted_newest_seq
+                .entry(record.runtime_id.clone())
+                .and_modify(|seq| *seq = (*seq).max(record.seq))
+                .or_insert(record.seq);
+            pending.records.push(record.clone());
+            pending.records.len() >= EVENT_LOG_FLUSH_BATCH_SIZE
                 || should_flush_after_append(&record.payload)
         };
 
@@ -159,27 +190,49 @@ impl NativeEventLog {
     }
 
     pub fn flush_pending(&self) -> Result<(), String> {
+        let _flush_guard = self
+            .flush_lock
+            .lock()
+            .map_err(|_| "Failed to lock native event log flush".to_string())?;
         let records = {
             let mut pending = self
                 .pending
                 .lock()
                 .map_err(|_| "Failed to lock pending native event log records".to_string())?;
-            if pending.is_empty() {
+            if pending.records.is_empty() {
                 return Ok(());
             }
-            std::mem::take(&mut *pending)
+            let records = std::mem::take(&mut pending.records);
+            for record in &records {
+                pending
+                    .in_flight_newest_seq
+                    .entry(record.runtime_id.clone())
+                    .and_modify(|seq| *seq = (*seq).max(record.seq))
+                    .or_insert(record.seq);
+            }
+            records
         };
 
-        if let Err(error) = self.write_records(&records) {
-            if let Ok(mut pending) = self.pending.lock() {
-                let mut restored = records;
-                restored.append(&mut *pending);
-                *pending = restored;
-            }
-            return Err(error);
+        #[cfg(test)]
+        if let Some(hook) = self
+            .before_write_records_hook
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone()
+        {
+            hook();
         }
 
-        Ok(())
+        let write_result = self.write_records(&records);
+        if let Ok(mut pending) = self.pending.lock() {
+            pending.in_flight_newest_seq.clear();
+            if write_result.is_err() {
+                let mut restored = records;
+                restored.append(&mut pending.records);
+                pending.records = restored;
+            }
+        }
+        write_result
     }
 
     pub fn replay(
@@ -408,8 +461,7 @@ impl NativeEventLog {
     }
 
     pub fn newest_seq(&self, runtime_id: &str) -> Result<Option<u64>, String> {
-        self.flush_pending()?;
-        self.with_conn(|conn| {
+        let persisted_seq = self.with_conn(|conn| {
             let seq = conn
                 .query_row(
                     "SELECT MAX(seq) FROM native_session_events WHERE runtime_id = ?1",
@@ -418,7 +470,23 @@ impl NativeEventLog {
                 )
                 .map_err(|error| format!("Failed to query newest native event seq: {}", error))?;
             Ok(seq.and_then(non_negative_i64_to_u64))
-        })
+        })?;
+        let pending = self
+            .pending
+            .lock()
+            .map_err(|_| "Failed to lock pending native event log records".to_string())?;
+        let accepted_seq = pending.accepted_newest_seq.get(runtime_id).copied();
+        let in_flight_seq = pending.in_flight_newest_seq.get(runtime_id).copied();
+        let queued_seq = pending
+            .records
+            .iter()
+            .filter(|record| record.runtime_id == runtime_id)
+            .map(|record| record.seq)
+            .max();
+        Ok([persisted_seq, accepted_seq, in_flight_seq, queued_seq]
+            .into_iter()
+            .flatten()
+            .max())
     }
 
     /// Cheapest possible check for incremental replay: how many events exist

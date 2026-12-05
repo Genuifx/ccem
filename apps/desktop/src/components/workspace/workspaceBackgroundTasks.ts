@@ -73,6 +73,45 @@ function enrichTerminalTask(
   return next;
 }
 
+function preserveLocalBackgroundTaskTransition(
+  current: NativeBackgroundTask,
+  incoming: NativeBackgroundTask,
+): boolean {
+  if (current.status !== 'stopping' || incoming.status === 'settling') {
+    return false;
+  }
+  return !(
+    incoming.stop_failed === true
+    && incoming.stop_request_id != null
+    && incoming.stop_request_id === current.stop_request_id
+  );
+}
+
+function mergeActiveBackgroundTask(
+  current: NativeBackgroundTask | undefined,
+  incoming: NativeBackgroundTask,
+): NativeBackgroundTask {
+  let next = incoming;
+  if (isTerminalBackgroundTaskStatus(next.status)) {
+    next = { ...next, status: 'settling' };
+  }
+  if (current) {
+    if (current.status === 'stopping' && next.status === 'settling') {
+      return { ...next, stop_request_id: null, stop_failed: null };
+    }
+    if (preserveLocalBackgroundTaskTransition(current, next)) {
+      return {
+        ...next,
+        status: current.status,
+        stop_request_id: current.stop_request_id,
+        stop_failed: current.stop_failed,
+        ...(current.status === 'stopping' ? { error: current.error } : {}),
+      };
+    }
+  }
+  return next;
+}
+
 /** Events that can change `deriveWorkspaceBackgroundTasks`. */
 export function isBackgroundTaskEvent(event: SessionEventRecord): boolean {
   const type = event.payload.type;
@@ -140,10 +179,14 @@ export function deriveWorkspaceBackgroundTasks(
 
     if (payload.type === 'background_tasks_changed') {
       hasAuthoritativeLiveSet = true;
+      const previousActive = new Map(active);
       active.clear();
       for (const task of payload.tasks) {
         if (!isTerminalBackgroundTaskStatus(task.status)) {
-          active.set(task.task_id, task);
+          active.set(
+            task.task_id,
+            mergeActiveBackgroundTask(previousActive.get(task.task_id), task),
+          );
         }
       }
       continue;
@@ -152,7 +195,10 @@ export function deriveWorkspaceBackgroundTasks(
     if (payload.type === 'background_task_updated'
       && (!hasAuthoritativeLiveSet || active.has(payload.task.task_id))
       && !terminalIds.has(payload.task.task_id)) {
-      active.set(payload.task.task_id, payload.task);
+      active.set(
+        payload.task.task_id,
+        mergeActiveBackgroundTask(active.get(payload.task.task_id), payload.task),
+      );
     }
   }
 

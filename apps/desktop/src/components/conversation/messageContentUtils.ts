@@ -229,6 +229,16 @@ function truncateSummary(text: string, maxLen: number): string {
   return text.length > maxLen ? `${text.slice(0, maxLen - 3)}...` : text;
 }
 
+function isRawSummaryObjectLiteral(value: string): boolean {
+  const trimmed = value.trimStart();
+  return trimmed.startsWith('{') || trimmed.startsWith('[');
+}
+
+function pickSummaryFallback(obj: Record<string, unknown>): string {
+  const raw = pickString(obj, 'summary');
+  return raw && !isRawSummaryObjectLiteral(raw) ? raw : '';
+}
+
 export function extractToolSummary(name: string | undefined, input: unknown): string {
   if (!input || typeof input !== 'object') return '';
   const rawObj = input as Record<string, unknown>;
@@ -245,27 +255,27 @@ export function extractToolSummary(name: string | undefined, input: unknown): st
     case 'read_file':
     case 'write_file':
     case 'edit_file': {
-      const fp = pickString(obj, 'file_path', 'Path', 'path', 'summary');
-      if (!fp || fp.trimStart().startsWith('{')) return '';
+      const fp = pickString(obj, 'file_path', 'Path', 'path') || pickSummaryFallback(obj);
+      if (!fp) return '';
       const parts = fp.split(/[/\\]/);
       return parts.length > 2 ? parts.slice(-2).join('/') : fp;
     }
     case 'Bash':
     case 'run_command': {
-      const cmd = pickString(obj, 'toolSummary', 'command', 'CommandLine', 'summary');
-      if (!cmd || cmd.trimStart().startsWith('{')) return '';
+      const cmd = pickString(obj, 'toolSummary', 'command', 'CommandLine') || pickSummaryFallback(obj);
+      if (!cmd) return '';
       return truncateSummary(cmd, 60);
     }
     case 'Glob':
     case 'Grep': {
-      const pattern = pickString(obj, 'pattern', 'summary');
-      return pattern.trimStart().startsWith('{') ? '' : pattern;
+      return pickString(obj, 'pattern') || pickSummaryFallback(obj);
     }
     case 'Agent':
     case 'Task':
     case 'invoke_subagent': {
-      const desc = pickString(obj, 'Role', 'description', 'subagent_type', 'prompt', 'Prompt', 'summary');
-      if (!desc || desc.trimStart().startsWith('{')) return '';
+      const desc = pickString(obj, 'Role', 'description', 'subagent_type', 'prompt', 'Prompt')
+        || pickSummaryFallback(obj);
+      if (!desc) return '';
       return truncateSummary(desc, 50);
     }
     case 'TaskOutput':
@@ -276,29 +286,28 @@ export function extractToolSummary(name: string | undefined, input: unknown): st
       if (action && taskId) {
         return truncateSummary(`${action}: ${taskId}`, 50);
       }
-      const target = taskId || action || pickString(obj, 'summary');
-      if (!target || target.trimStart().startsWith('{')) return '';
+      const target = taskId || action || pickSummaryFallback(obj);
+      if (!target) return '';
       return truncateSummary(target, 50);
     }
     case 'WebFetch':
     case 'WebSearch':
     case 'ToolSearch':
     case 'search_web': {
-      const target = pickString(obj, 'url', 'query', 'summary');
-      if (!target || target.trimStart().startsWith('{')) return '';
+      const target = pickString(obj, 'url', 'query') || pickSummaryFallback(obj);
+      if (!target) return '';
       return truncateSummary(target, 50);
     }
     case 'Skill': {
-      const skill = pickString(obj, 'skill', 'name', 'summary');
-      if (!skill || skill.trimStart().startsWith('{')) return '';
+      const skill = pickString(obj, 'skill', 'name') || pickSummaryFallback(obj);
+      if (!skill) return '';
       const args = pickString(obj, 'args');
       return truncateSummary(args ? `${skill} ${args}` : skill, 50);
     }
     default: {
-      for (const val of Object.values(obj)) {
+      for (const [key, val] of Object.entries(obj)) {
         if (typeof val === 'string' && val.length > 0) {
-          const trimmed = val.trim();
-          if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
+          if (key === 'summary' && isRawSummaryObjectLiteral(val)) {
             continue;
           }
           return truncateSummary(val, 50);

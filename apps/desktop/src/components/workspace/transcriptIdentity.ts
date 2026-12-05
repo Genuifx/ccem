@@ -173,3 +173,39 @@ export function promptTimestampsAreCompatible(
 
   return Math.abs(promptTimestamp - messageTimestamp) <= PROMPT_TIME_MATCH_WINDOW_MS;
 }
+
+const REPLAY_REPLACEMENT_GEN_SYMBOL = Symbol.for('ccem.workspace.eventReplayReplacementGen');
+
+/** Stamp an event array with a monotonic replay-replacement generation marker. */
+export function tagEventReplayReplacement<T>(
+  events: T[],
+  generation?: number,
+): T[] {
+  let gen = generation;
+  if (gen === undefined) {
+    const scope = globalThis as { __ccemEventReplayGen?: number };
+    gen = (scope.__ccemEventReplayGen ?? 0) + 1;
+    scope.__ccemEventReplayGen = gen;
+  }
+  if (gen > 0) {
+    Object.defineProperty(events, REPLAY_REPLACEMENT_GEN_SYMBOL, {
+      value: gen,
+      enumerable: false,
+      configurable: true,
+    });
+  }
+  return events;
+}
+
+/** Read the replay-replacement generation marker attached to an event array, or 0. */
+export function readReplayReplacementGeneration<T>(events: T[]): number {
+  return (events as unknown as Record<symbol, number | undefined>)[
+    REPLAY_REPLACEMENT_GEN_SYMBOL
+  ] ?? 0;
+}
+
+/** Propagate an existing replay-replacement generation marker onto an appended slice copy. */
+export function copyEventReplayReplacement<T>(previous: T[], next: T[]): T[] {
+  const previousGen = readReplayReplacementGeneration(previous);
+  return previousGen > 0 ? tagEventReplayReplacement(next, previousGen) : next;
+}

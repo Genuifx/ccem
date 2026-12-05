@@ -1040,6 +1040,20 @@ export function selectCachedWorkspaceEvents(
   return [snapshotEvent, ...tail];
 }
 
+const REPLAY_REPLACEMENT_GEN_SYMBOL = Symbol.for('ccem.workspace.eventReplayReplacementGen');
+
+function tagReplayReplacedEvents(events: SessionEventRecord[]): SessionEventRecord[] {
+  const scope = globalThis as { __ccemEventReplayGen?: number };
+  const nextGen = (scope.__ccemEventReplayGen ?? 0) + 1;
+  scope.__ccemEventReplayGen = nextGen;
+  Object.defineProperty(events, REPLAY_REPLACEMENT_GEN_SYMBOL, {
+    value: nextGen,
+    enumerable: false,
+    configurable: true,
+  });
+  return events;
+}
+
 export function mergeWorkspaceReplayEvents(
   cachedEvents: SessionEventRecord[],
   replayedEvents: SessionEventRecord[],
@@ -1051,11 +1065,12 @@ export function mergeWorkspaceReplayEvents(
   for (const event of replayedEvents) {
     eventsBySequence.set(`${event.runtime_id}:${event.seq}`, event);
   }
-  return Array.from(eventsBySequence.values()).sort((left, right) => {
+  const merged = Array.from(eventsBySequence.values()).sort((left, right) => {
     if (left.runtime_id !== right.runtime_id) {
       // Ordinal: runtime ids are ASCII, and ICU collation is far slower.
       return left.runtime_id < right.runtime_id ? -1 : 1;
     }
     return left.seq - right.seq;
   });
+  return tagReplayReplacedEvents(merged);
 }

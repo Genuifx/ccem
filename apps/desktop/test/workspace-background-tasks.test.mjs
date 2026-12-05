@@ -190,3 +190,49 @@ test('terminal-before-empty retains live settling and empty full snapshot releas
   const late = event(4, { type: 'background_task_updated', task: task('A', 'running', 4) });
   assert.deepEqual(deriveWorkspaceBackgroundTasks(summary, [terminal, empty, late]), { active: [], recent: [completed] });
 });
+
+test('stopping state is preserved when replayed before summary refresh against stale running snapshots', async () => {
+  const { canStopBackgroundTask, deriveWorkspaceBackgroundTasks } = await importModel();
+  const running = task('stop-me', 'running', 1);
+  const stopping = {
+    ...task('stop-me', 'stopping', 2),
+    stop_request_id: 'req-1',
+    error: undefined,
+  };
+  const staleRunning = task('stop-me', 'running', 3);
+
+  const replayed = deriveWorkspaceBackgroundTasks(
+    { background_tasks: undefined, last_event_seq: null },
+    [
+      event(1, { type: 'background_tasks_changed', tasks: [running] }),
+      event(2, { type: 'background_task_updated', task: stopping }),
+      event(3, { type: 'background_tasks_changed', tasks: [staleRunning] }),
+      event(4, { type: 'background_task_updated', task: staleRunning }),
+    ],
+  );
+
+  assert.equal(replayed.active.length, 1);
+  assert.equal(replayed.active[0].status, 'stopping');
+  assert.equal(replayed.active[0].stop_request_id, 'req-1');
+  assert.equal(canStopBackgroundTask(replayed.active[0]), false);
+
+  const stopFailed = {
+    ...task('stop-me', 'running', 5),
+    stop_request_id: 'req-1',
+    stop_failed: true,
+    error: 'stop failed',
+  };
+  const restored = deriveWorkspaceBackgroundTasks(
+    { background_tasks: undefined, last_event_seq: null },
+    [
+      event(1, { type: 'background_tasks_changed', tasks: [running] }),
+      event(2, { type: 'background_task_updated', task: stopping }),
+      event(3, { type: 'background_tasks_changed', tasks: [staleRunning] }),
+      event(5, { type: 'background_task_updated', task: stopFailed }),
+    ],
+  );
+
+  assert.equal(restored.active[0].status, 'running');
+  assert.equal(restored.active[0].stop_failed, true);
+  assert.equal(canStopBackgroundTask(restored.active[0]), true);
+});

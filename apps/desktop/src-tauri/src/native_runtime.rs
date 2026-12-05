@@ -1236,7 +1236,7 @@ fn validate_interactive_attention_occurrence(
 
 fn apply_background_task_event(
     handle: &NativeSessionHandle,
-    payload: &SessionEventPayload,
+    payload: &mut SessionEventPayload,
 ) -> Result<bool, String> {
     fn preserve_local_transition(
         current: &NativeBackgroundTask,
@@ -1278,7 +1278,7 @@ fn apply_background_task_event(
                     .background_tool_use_ids
                     .lock()
                     .map_err(|_| "Failed to lock background tool use ids".to_string())?;
-                for task in tasks {
+                for task in tasks.iter() {
                     if let Some(tool_use_id) = task.tool_use_id.as_ref() {
                         background_tool_ids.insert(tool_use_id.clone());
                     }
@@ -1290,22 +1290,23 @@ fn apply_background_task_event(
                 .map_err(|_| "Failed to lock native background tasks".to_string())?;
             let mut next_tasks = HashMap::new();
             let mut invalidated_stop_ids = Vec::new();
-            for task in tasks {
+            for task in tasks.iter_mut() {
                 let mut next = task.clone();
                 if next.status.is_terminal() {
                     next.status = NativeBackgroundTaskStatus::Settling;
                 }
                 if let Some(current) = current_tasks.get(&task.task_id) {
                     if current.status == NativeBackgroundTaskStatus::Stopping
-                        && task.status == NativeBackgroundTaskStatus::Settling
+                        && next.status == NativeBackgroundTaskStatus::Settling
                     {
                         next.stop_request_id = None;
                         next.stop_failed = None;
                         invalidated_stop_ids.push(task.task_id.clone());
-                    } else if preserve_local_transition(current, task) {
-                        next = preserve_transition_fields(current, task);
+                    } else if preserve_local_transition(current, &next) {
+                        next = preserve_transition_fields(current, &next);
                     }
                 }
+                *task = next.clone();
                 next_tasks.insert(next.task_id.clone(), next);
             }
             for (task_id, current) in current_tasks.iter() {
@@ -1373,13 +1374,16 @@ fn apply_background_task_event(
                 return Ok(true);
             }
             let mut next = task.clone();
+            let incoming_stop_failed = task.stop_failed == Some(true);
+            let incoming_stop_request_id = task.stop_request_id.clone();
             if let Some(current) = tasks.get(&task.task_id) {
                 if preserve_local_transition(current, task) {
                     next = preserve_transition_fields(current, task);
                 }
             }
+            *task = next.clone();
             tasks.insert(next.task_id.clone(), next);
-            if task.stop_failed == Some(true) {
+            if incoming_stop_failed {
                 let mut pending_stops = handle
                     .pending_background_task_stops
                     .lock()
@@ -1387,7 +1391,7 @@ fn apply_background_task_event(
                 if pending_stops
                     .get(&task.task_id)
                     .is_some_and(|(request_id, _)| {
-                        Some(request_id) == task.stop_request_id.as_ref()
+                        Some(request_id) == incoming_stop_request_id.as_ref()
                     })
                 {
                     pending_stops.remove(&task.task_id);
@@ -3098,11 +3102,13 @@ impl NativeRuntimeManager {
         };
         let persisted_source_available = sqlite_empty_batch.is_some();
 
-        let handles = self
+        let handle = self
             .handles
             .lock()
-            .map_err(|_| "Failed to lock native runtime handles".to_string())?;
-        let Some(handle) = handles.get(runtime_id) else {
+            .map_err(|_| "Failed to lock native runtime handles".to_string())?
+            .get(runtime_id)
+            .cloned();
+        let Some(handle) = handle else {
             if self.has_record(runtime_id)? {
                 return Ok(sqlite_empty_batch.unwrap_or_else(|| ReplayBatch {
                     source_available: false,
@@ -3170,11 +3176,13 @@ impl NativeRuntimeManager {
             };
         let persisted_source_available = sqlite_empty_page.is_some();
 
-        let handles = self
+        let handle = self
             .handles
             .lock()
-            .map_err(|_| "Failed to lock native runtime handles".to_string())?;
-        let Some(handle) = handles.get(runtime_id) else {
+            .map_err(|_| "Failed to lock native runtime handles".to_string())?
+            .get(runtime_id)
+            .cloned();
+        let Some(handle) = handle else {
             if self.has_record(runtime_id)? {
                 if let Some(page) = sqlite_empty_page {
                     return Ok(page);
@@ -7874,12 +7882,13 @@ impl NativeRuntimeManager {
         record.claude_path = options.claude_path.clone();
         record.router = options.router_record.clone();
 
-        let start_seq = self
-            .event_log
-            .newest_seq(runtime_id)
-            .unwrap_or(None)
-            .map(|seq| seq + 1)
-            .unwrap_or(1);
+        let newest_seq = match self.event_log.newest_seq(runtime_id) {
+            Ok(seq) => seq,
+            Err(error) => {
+                return Err(self.rollback_reconnect_failure(runtime_id, &rollback_record, error));
+            }
+        };
+        let start_seq = newest_seq.map(|seq| seq + 1).unwrap_or(1);
 
         let handle = Arc::new(NativeSessionHandle {
             quota_resume: (record.provider == NativeProvider::Agy).then(Default::default),
@@ -10347,7 +10356,7 @@ impl NativeRuntimeManager {
             })
     }
 
-    fn append_event(&self, runtime_id: &str, payload: SessionEventPayload) -> Result<(), String> {
+    fn append_event(&self, runtime_id: &str, mut payload: SessionEventPayload) -> Result<(), String> {
         let last_error = payload_last_error(&payload);
         let settings_change = match &payload {
             SessionEventPayload::RuntimeSettingsChanged {
@@ -10403,7 +10412,7 @@ impl NativeRuntimeManager {
             };
             Arc::clone(handle)
         };
-        if !apply_background_task_event(&handle, &payload)? {
+        if !apply_background_task_event(&handle, &mut payload)? {
             return Ok(());
         }
         {
@@ -10709,13 +10718,14 @@ impl NativeRuntimeManager {
     }
 
     fn remove_record(&self, runtime_id: &str) -> Result<(), String> {
-        let mut records = self
-            .records
-            .lock()
-            .map_err(|_| "Failed to lock native runtime records".to_string())?;
-        records.remove(runtime_id);
-        let result =
-            persist_native_runtime_state_to(&self.state_path, records.values().cloned().collect());
+        let result = {
+            let mut records = self
+                .records
+                .lock()
+                .map_err(|_| "Failed to lock native runtime records".to_string())?;
+            records.remove(runtime_id);
+            persist_native_runtime_state_to(&self.state_path, records.values().cloned().collect())
+        };
         if result.is_ok() {
             self.lifecycle.clear_session(runtime_id);
             self.input_queue.clear(runtime_id);
@@ -10723,16 +10733,22 @@ impl NativeRuntimeManager {
                 .lock()
                 .unwrap_or_else(|p| p.into_inner())
                 .remove(runtime_id);
-            if !self
+            let has_live_handle = self
                 .handles
                 .lock()
                 .unwrap_or_else(|p| p.into_inner())
-                .contains_key(runtime_id)
-            {
-                self.event_append_locks
+                .contains_key(runtime_id);
+            if !has_live_handle && !self.has_record(runtime_id).unwrap_or(true) {
+                let mut locks = self
+                    .event_append_locks
                     .lock()
-                    .unwrap_or_else(|p| p.into_inner())
-                    .remove(runtime_id);
+                    .unwrap_or_else(|p| p.into_inner());
+                if locks
+                    .get(runtime_id)
+                    .is_some_and(|lock| Arc::strong_count(lock) == 1)
+                {
+                    locks.remove(runtime_id);
+                }
             }
         }
         result
@@ -10764,7 +10780,7 @@ impl NativeRuntimeManager {
             let _runtime_event_guard = event_lock
                 .lock()
                 .map_err(|_| "Failed to lock native runtime event sequence".to_string())?;
-            if let Ok(Some(newest_seq)) = self.event_log.newest_seq(&runtime_id) {
+            if let Some(newest_seq) = self.event_log.newest_seq(&runtime_id)? {
                 let min_next_seq = newest_seq
                     .checked_add(1)
                     .ok_or_else(|| "Native event sequence overflow".to_string())?;
@@ -20863,5 +20879,226 @@ wait"#,
             NativeBackgroundTaskStatus::Stopping,
             "concurrent Running snapshots must never clobber Stopping"
         );
+
+        // Verify persisted/replayed event payloads after Stopping also retain Stopping status.
+        let batch = manager
+            .event_log
+            .replay(&runtime_id, None, Some(200))
+            .expect("replay background task events");
+        let stopping_seq = batch
+            .events
+            .iter()
+            .find_map(|event| match &event.payload {
+                SessionEventPayload::BackgroundTaskUpdated { task }
+                    if task.status == NativeBackgroundTaskStatus::Stopping =>
+                {
+                    Some(event.seq)
+                }
+                _ => None,
+            })
+            .expect("stopping event persisted in sqlite");
+        for event in batch.events.iter().filter(|event| event.seq >= stopping_seq) {
+            if let SessionEventPayload::BackgroundTasksChanged { tasks } = &event.payload {
+                assert_eq!(
+                    tasks[0].status,
+                    NativeBackgroundTaskStatus::Stopping,
+                    "replayed snapshot seq {} must preserve Stopping",
+                    event.seq
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn remove_record_and_replay_without_live_handle_do_not_deadlock() {
+        let count = 30usize;
+        let records = (0..count)
+            .map(|idx| native_record(&format!("fail-cleanup-{idx}"), "initializing", true))
+            .collect::<Vec<_>>();
+        let manager = Arc::new(manager_with_records("fail-cleanup-seed", records));
+
+        let barrier = Arc::new(std::sync::Barrier::new(3));
+        let (done_tx, done_rx) = std::sync::mpsc::channel();
+
+        for thread_kind in 0..3usize {
+            let manager = Arc::clone(&manager);
+            let barrier = Arc::clone(&barrier);
+            let done_tx = done_tx.clone();
+            std::thread::spawn(move || {
+                barrier.wait();
+                for idx in 0..count {
+                    let runtime_id = format!("fail-cleanup-{idx}");
+                    match thread_kind {
+                        0 => {
+                            let _ = manager.remove_record(&runtime_id);
+                        }
+                        1 => {
+                            let _ = manager.replay_events_limited(&runtime_id, None, Some(50));
+                        }
+                        _ => {
+                            let _ = manager.replay_event_page(&runtime_id, None, None, 50);
+                        }
+                    }
+                }
+                let _ = done_tx.send(thread_kind);
+            });
+        }
+        drop(done_tx);
+
+        for _ in 0..3 {
+            done_rx
+                .recv_timeout(Duration::from_secs(10))
+                .expect("remove_record and replay must finish without deadlock");
+        }
+        for idx in 0..count {
+            let runtime_id = format!("fail-cleanup-{idx}");
+            assert!(
+                !manager.has_record(&runtime_id).expect("has_record"),
+                "failed record {runtime_id} must be removed"
+            );
+        }
+    }
+
+    #[test]
+    fn reconnect_during_in_flight_event_log_flush_preserves_both_events_with_distinct_contents() {
+        let runtime_id = format!(
+            "native-inflight-flush-reconnect-{}",
+            Utc::now().timestamp_nanos_opt().unwrap_or_default()
+        );
+        let manager = Arc::new(manager_with_handle(&runtime_id));
+
+        // Append seq = 1 (AssistantChunk stays in pending until flush_pending runs).
+        manager
+            .append_event(
+                &runtime_id,
+                SessionEventPayload::AssistantChunk {
+                    text: "pre-reconnect-event-1".to_string(),
+                },
+            )
+            .expect("append seq 1 into pending buffer");
+
+        // Pause flush_pending right after taking seq = 1 from pending and before writing sqlite.
+        let (paused_tx, paused_rx) = std::sync::mpsc::channel();
+        let (resume_tx, resume_rx) = std::sync::mpsc::channel();
+        let hook_state = Arc::new(Mutex::new(Some((paused_tx, resume_rx))));
+        manager
+            .event_log
+            .set_before_write_records_hook(Some(Arc::new(move || {
+                if let Some((paused, resume)) = hook_state.lock().unwrap().take() {
+                    let _ = paused.send(());
+                    let _ = resume.recv();
+                }
+            })));
+
+        // Detach gen 1 handle slot before pausing flush so pending seq=1 stays unflushed until flush_thread takes it.
+        manager.handles.lock().unwrap().remove(&runtime_id);
+
+        let flush_manager = Arc::clone(&manager);
+        let flush_thread = std::thread::spawn(move || {
+            flush_manager
+                .event_log
+                .flush_pending()
+                .expect("flush pending batch");
+        });
+
+        paused_rx
+            .recv_timeout(Duration::from_secs(5))
+            .expect("flush_pending reached in-flight pause before sqlite write");
+
+        // Verify that newest_seq observes seq=1 while it is strictly in-flight
+        // (neither in sqlite nor in pending.records).
+        assert_eq!(
+            manager.event_log.newest_seq(&runtime_id).expect("in-flight newest_seq"),
+            Some(1),
+            "newest_seq must account for in-flight flush before sqlite commit"
+        );
+
+        // Run insert_handle + append_event on a separate thread so insert_handle
+        // queries newest_seq and publishes the handle BEFORE resume_tx lets flush_pending
+        // commit seq=1 (note insert_handle's trailing expire_interactive_attention
+        // subsequently waits for flush_lock to finish committing).
+        let stale_handle = native_session_handle_with_generation(
+            native_record(&runtime_id, "processing", true),
+            99,
+        );
+        *stale_handle.events.lock().unwrap() =
+            crate::event_bus::SessionStore::with_start_seq(runtime_id.clone(), 1);
+        let reconnect_manager = Arc::clone(&manager);
+        let reconnect_runtime = runtime_id.clone();
+        let reconnect_thread = std::thread::spawn(move || {
+            reconnect_manager
+                .insert_handle(reconnect_runtime.clone(), stale_handle)
+                .expect("insert replacement handle during in-flight flush");
+            reconnect_manager
+                .append_event(
+                    &reconnect_runtime,
+                    SessionEventPayload::AssistantChunk {
+                        text: "post-reconnect-event-2".to_string(),
+                    },
+                )
+                .expect("append seq 2 on replacement handle");
+        });
+
+        let wait_deadline = std::time::Instant::now() + Duration::from_secs(5);
+        while !manager.handles.lock().unwrap().contains_key(&runtime_id) {
+            assert!(
+                std::time::Instant::now() < wait_deadline,
+                "insert_handle must publish replacement handle while flush is paused"
+            );
+            std::thread::yield_now();
+        }
+
+        resume_tx.send(()).expect("resume in-flight sqlite write");
+        flush_thread.join().unwrap();
+        reconnect_thread.join().unwrap();
+        manager.event_log.set_before_write_records_hook(None);
+
+        let batch = manager
+            .event_log
+            .replay(&runtime_id, None, Some(50))
+            .expect("replay sqlite events");
+        let texts = batch
+            .events
+            .iter()
+            .filter_map(|event| match &event.payload {
+                SessionEventPayload::AssistantChunk { text } => Some((event.seq, text.as_str())),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(
+            texts,
+            vec![
+                (1, "pre-reconnect-event-1"),
+                (2, "post-reconnect-event-2"),
+            ],
+            "both pre-reconnect and post-reconnect events must replay with distinct contents"
+        );
+    }
+
+    #[test]
+    fn insert_handle_refuses_to_publish_when_newest_seq_is_unreadable() {
+        let storage_namespace = test_manager_namespace("unreadable-newest-seq");
+        let runtime_id = "unreadable-newest-seq";
+        let mut manager = manager_with_records(runtime_id, Vec::new());
+        let dir_as_db = std::env::temp_dir().join(format!(
+            "ccem-unreadable-event-log-{storage_namespace}.sqlite"
+        ));
+        std::fs::create_dir_all(&dir_as_db).expect("create directory blocking sqlite file");
+        manager.event_log = NativeEventLog::new(dir_as_db.clone());
+
+        let handle = native_session_handle_with_generation(
+            native_record(runtime_id, "processing", true),
+            7,
+        );
+        let result = manager.insert_handle(runtime_id.to_string(), handle);
+        assert!(
+            result.is_err(),
+            "insert_handle must fail closed when newest_seq cannot be read"
+        );
+        assert!(
+            manager.handles.lock().unwrap().get(runtime_id).is_none(),
+            "failed insert_handle must not publish replacement handle"
+        );
+        let _ = std::fs::remove_dir_all(dir_as_db);
     }
 }

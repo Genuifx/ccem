@@ -9,12 +9,14 @@ import type {
   SessionPromptImage,
 } from '@/lib/tauri-ipc';
 import {
+  copyEventReplayReplacement,
   normalizePromptConfirmationText,
   normalizePromptIdentityText,
   parsePromptTimestamp,
   promptIdentityMatches,
   promptTimestampsAreCompatible,
   stripRenderedImageMarkers,
+  tagEventReplayReplacement,
 } from './transcriptIdentity';
 import { extractAttentionState } from './workspaceNativeAttention';
 
@@ -635,11 +637,11 @@ export function appendSessionEvents(
   reset = false,
 ) {
   if (!incoming.length) {
-    return reset ? [] : previous;
+    return reset ? tagEventReplayReplacement([]) : previous;
   }
 
   if (reset || previous.length === 0) {
-    return dedupeEvents(incoming);
+    return reset ? tagEventReplayReplacement(dedupeEvents(incoming)) : dedupeEvents(incoming);
   }
 
   const lastPrevious = previous[previous.length - 1];
@@ -653,7 +655,7 @@ export function appendSessionEvents(
   });
 
   if (isMonotonicAppend) {
-    return [...previous, ...incoming];
+    return copyEventReplayReplacement(previous, [...previous, ...incoming]);
   }
 
   const seen = new Set(previous.map((event) => `${event.runtime_id}:${event.seq}`));
@@ -671,7 +673,7 @@ export function appendSessionEvents(
     return previous;
   }
 
-  return [...previous, ...nextEvents];
+  return copyEventReplayReplacement(previous, [...previous, ...nextEvents]);
 }
 
 export function sessionEventsNeedSummaryRefresh(events: SessionEventRecord[]) {
@@ -1967,7 +1969,7 @@ export function pruneRawEventTail(
 
   const pruned = events.length - retained.length - limit;
   return {
-    events: [...retained, ...events.slice(dropEnd)],
+    events: tagEventReplayReplacement([...retained, ...events.slice(dropEnd)]),
     seams,
     prunedCount: pruned,
   };

@@ -218,6 +218,31 @@ test('extractToolSummary formats Antigravity tool calls concisely', () => {
     }),
     'Audit split view',
   );
+  // P3: Explicit structured fields beginning with '{' must NOT be hidden as truncated JSON summaries.
+  assert.equal(
+    messageContentUtils.extractToolSummary('Glob', {
+      pattern: '{apps,packages}/**/*.ts',
+    }),
+    '{apps,packages}/**/*.ts',
+  );
+  assert.equal(
+    messageContentUtils.extractToolSummary('Bash', {
+      command: '{ printf ok; }',
+    }),
+    '{ printf ok; }',
+  );
+  assert.equal(
+    messageContentUtils.extractToolSummary('Read', {
+      file_path: '{draft}.md',
+    }),
+    '{draft}.md',
+  );
+  assert.equal(
+    messageContentUtils.extractToolSummary('Read', {
+      summary: '{"partial":true',
+    }),
+    '',
+  );
 });
 
 test('disk-discovered agy sessions resolve providerSessionId and history deep links', () => {

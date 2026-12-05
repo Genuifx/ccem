@@ -1,4 +1,5 @@
 import type { SessionEventRecord } from '@/lib/tauri-ipc';
+import { readReplayReplacementGeneration } from './transcriptIdentity';
 import { selectEventAppendRange } from './workspaceEventTranscript';
 
 /**
@@ -14,20 +15,9 @@ export interface EventSubsetFold {
   consumedCount: number;
   relevant: SessionEventRecord[];
   lastEvents: SessionEventRecord[] | null;
-  consumedObjects: WeakSet<SessionEventRecord>;
-}
-
-function prefixObjectsMatch(
-  events: SessionEventRecord[],
-  prefixLength: number,
-  consumedObjects: WeakSet<SessionEventRecord>,
-): boolean {
-  for (let index = 0; index < prefixLength; index += 1) {
-    if (!consumedObjects.has(events[index]!)) {
-      return false;
-    }
-  }
-  return true;
+  replacementGeneration: number;
+  firstEvent: SessionEventRecord | null;
+  lastConsumedEvent: SessionEventRecord | null;
 }
 
 export function foldEventSubset(
@@ -38,8 +28,12 @@ export function foldEventSubset(
   if (previous && previous.lastEvents === events) {
     return previous;
   }
+  const replacementGeneration = readReplayReplacementGeneration(events);
   const consumedSeq = events[events.length - 1]?.seq ?? null;
-  if (previous) {
+  const firstEvent = events[0] ?? null;
+  const lastEvent = events[events.length - 1] ?? null;
+
+  if (previous && previous.replacementGeneration === replacementGeneration) {
     const selection = selectEventAppendRange(
       events,
       previous.consumedSeq,
@@ -48,7 +42,8 @@ export function foldEventSubset(
     );
     if (
       selection.mode === 'idle'
-      && prefixObjectsMatch(events, events.length, previous.consumedObjects)
+      && (events.length === 0
+        || (firstEvent === previous.firstEvent && lastEvent === previous.lastConsumedEvent))
     ) {
       return {
         ...previous,
@@ -57,10 +52,10 @@ export function foldEventSubset(
     }
     if (selection.mode === 'append') {
       const prefixLength = events.length - selection.appended.length;
-      if (prefixObjectsMatch(events, prefixLength, previous.consumedObjects)) {
-        for (const appendedEvent of selection.appended) {
-          previous.consumedObjects.add(appendedEvent);
-        }
+      const prefixBoundaryValid = prefixLength === 0
+        || (firstEvent === previous.firstEvent
+          && events[prefixLength - 1] === previous.lastConsumedEvent);
+      if (prefixBoundaryValid) {
         const added = selection.appended.filter(isRelevant);
         return {
           runtimeId: previous.runtimeId ?? selection.appended[0]?.runtime_id ?? null,
@@ -68,21 +63,22 @@ export function foldEventSubset(
           consumedCount: previous.consumedCount + selection.appended.length,
           relevant: added.length ? [...previous.relevant, ...added] : previous.relevant,
           lastEvents: events,
-          consumedObjects: previous.consumedObjects,
+          replacementGeneration,
+          firstEvent,
+          lastConsumedEvent: lastEvent,
         };
       }
     }
   }
-  const consumedObjects = new WeakSet<SessionEventRecord>();
-  for (const event of events) {
-    consumedObjects.add(event);
-  }
+
   return {
     runtimeId: events[0]?.runtime_id ?? null,
     consumedSeq,
     consumedCount: events.length,
     relevant: events.filter(isRelevant),
     lastEvents: events,
-    consumedObjects,
+    replacementGeneration,
+    firstEvent,
+    lastConsumedEvent: lastEvent,
   };
 }
