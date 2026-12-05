@@ -1,5 +1,11 @@
 # ccem
 
+## 2.120.0
+
+### Minor Changes
+
+- feat(desktop): resume AGY sessions after quota reset
+
 ## 2.119.0
 
 ### Minor Changes
