@@ -170,6 +170,12 @@ function toNativeProvider(source: string | null | undefined): NativeProvider {
   if (source === 'agy') return 'agy';
   return 'claude';
 }
+
+import {
+  EMPTY_WORKSPACE_COMMANDS,
+  toSkillsContextKey,
+  useSplitWorkspaceSkillCaches,
+} from '@/components/workspace/useSplitWorkspaceSkillCaches';
 import {
   buildLiveSessionTreeState,
   buildWorkspaceSidebarSessions,
@@ -178,6 +184,7 @@ import {
   hasWorkspaceLiveActivityConflict,
   retainStableHistorySessions,
   retainStableLiveSessionTreeState,
+  retainStableWorkspaceProjectNodes,
   type LiveSessionTreeState,
   resolveWorkspaceReviewProviderSessionId,
   selectWorkspaceLiveSessionsForRestore,
@@ -540,6 +547,7 @@ export function Workspace({
   const [sessions, setSessions] = useState<HistorySessionItem[]>([]);
   const sessionsRef = useRef<HistorySessionItem[]>([]);
   const [snapshotProjectNodes, setPrecomputedProjectNodes] = useState<WorkspaceProjectNode[]>([]);
+  const snapshotProjectNodesRef = useRef<WorkspaceProjectNode[]>([]);
   // `source:id` -> archived_at (ms) for sessions archived in CCEM. History rows
   // are already filtered by the backend; this also hides live native rows and
   // makes archive/undo instant before the next snapshot.
@@ -596,6 +604,8 @@ export function Workspace({
   const [historyModel, setHistoryModel] = useState<string | null>(null);
   const [agyAuthRequired, setAgyAuthRequired] = useState(false);
   const [workspaceMode, setWorkspaceMode] = useState<WorkspaceViewMode>('compose');
+  const workspaceModeRef = useRef<WorkspaceViewMode>(workspaceMode);
+  workspaceModeRef.current = workspaceMode;
   const [composeProvider, setComposeProvider] = useState<NativeProvider>(
     launchClient === 'codex' ? 'codex' : launchClient === 'agy' ? 'agy' : 'claude'
   );
@@ -1131,6 +1141,20 @@ export function Workspace({
     return retainedSessions;
   }, []);
 
+  const replacePrecomputedProjectNodes = useCallback((
+    nextNodes: WorkspaceProjectNode[],
+    retainedSessions: HistorySessionItem[] = sessionsRef.current,
+  ) => {
+    const retainedNodes = retainStableWorkspaceProjectNodes(
+      snapshotProjectNodesRef.current,
+      nextNodes,
+      retainedSessions,
+    );
+    snapshotProjectNodesRef.current = retainedNodes;
+    setPrecomputedProjectNodes(retainedNodes);
+    return retainedNodes;
+  }, []);
+
   const syncSessionState = useCallback((nextSessions: HistorySessionItem[]) => {
     const retainedSessions = replaceSessions(nextSessions);
 
@@ -1446,7 +1470,9 @@ export function Workspace({
       } = options;
       const requestSeq = ++refreshRequestSeqRef.current;
 
-      setIsRefreshing(true);
+      if (!silent || !hasLoadedRef.current) {
+        setIsRefreshing(true);
+      }
       if (!hasLoadedRef.current) {
         setIsLoadingSessions(true);
       }
@@ -1462,10 +1488,10 @@ export function Workspace({
         }
 
         const retainedSessions = syncSessionState(snapshot.sessions);
-        setPrecomputedProjectNodes(snapshot.projectNodes);
+        replacePrecomputedProjectNodes(snapshot.projectNodes, retainedSessions);
         hasLoadedRef.current = true;
 
-        if (includeSelectedConversation) {
+        if (includeSelectedConversation && workspaceModeRef.current === 'history') {
           const currentSelectedKey = selectedKeyRef.current;
           if (currentSelectedKey) {
             const selectedSession = retainedSessions.find(
@@ -1503,13 +1529,13 @@ export function Workspace({
         return null;
       } finally {
         if (requestSeq === refreshRequestSeqRef.current) {
-          setIsRefreshing(false);
+          setIsRefreshing((current) => (current ? false : current));
           setIsLoadingSessions(false);
           pendingRefreshRef.current = false;
         }
       }
     },
-    [loadConversation, syncSessionState, t]
+    [loadConversation, replacePrecomputedProjectNodes, syncSessionState, t]
   );
 
   const scheduleWorkspaceRefresh = useCallback((delayMs = 700, force = true) => {
@@ -1891,7 +1917,13 @@ export function Workspace({
     if (saved?.model) {
       return;
     }
-    const lastModelMsg = [...messages].reverse().find((message) => message.model?.trim());
+    let lastModelMsg: ConversationMessageData | undefined;
+    for (let index = messages.length - 1; index >= 0; index -= 1) {
+      if (messages[index]?.model?.trim()) {
+        lastModelMsg = messages[index];
+        break;
+      }
+    }
     const parsed = parseAgyTranscriptModel(lastModelMsg?.model, agyModels);
     if (!parsed) {
       return;
@@ -2578,6 +2610,26 @@ export function Workspace({
     setWorkspaceInstalledSkills(skills);
     return skills;
   }, [loadWorkspaceSkills, skillsContext]);
+
+  const { skillsByContextKey, commandsByContextKey } = useSplitWorkspaceSkillCaches({
+    isSplitView,
+    splitRuntimeIds,
+    liveSessionsByRuntimeId,
+    activeContext: skillsContext,
+    activeInstalledSkills: workspaceInstalledSkills,
+    activeCommands: workspaceCommands,
+    installedSkills,
+    fetchSkills: loadWorkspaceSkills,
+    fetchCommands: loadWorkspaceCommands,
+  });
+
+  const refreshWorkspaceInstalledSkillsRef = useRef(refreshWorkspaceInstalledSkills);
+  refreshWorkspaceInstalledSkillsRef.current = refreshWorkspaceInstalledSkills;
+  const handleRefreshNativeSessionSkills = useCallback(
+    () => refreshWorkspaceInstalledSkillsRef.current(),
+    [],
+  );
+  const activeSkillsContextKey = toSkillsContextKey(skillsContext);
 
   const handleSelect = useCallback(
     async (
@@ -3926,7 +3978,10 @@ export function Workspace({
       .catch((error) => console.warn('Failed to bind session parent provider key:', error));
   }, [liveSessionEntries, parentKeyBySessionKey, recordSessionParent, refreshSessionParentLinks, sessionParentLinks]);
 
-  const handleStartNextStepSession = useCallback(async (
+  const handleStartNextStepSessionImplRef = useRef<
+    (parent: NativeSessionSummary, suggestionId: string, suggestion: NextStepSuggestion) => Promise<void>
+  >(async () => {});
+  handleStartNextStepSessionImplRef.current = async (
     parent: NativeSessionSummary,
     suggestionId: string,
     suggestion: NextStepSuggestion,
@@ -3954,9 +4009,15 @@ export function Workspace({
       console.error('Failed to start next-step session:', error);
       toast.error(t('workspace.nativeCreateFailed'));
     }
-  }, [createNativeSession, recordSessionParent, refreshSessionParentLinks, scheduleWorkspaceRefresh, t, upsertLiveSessionEntry]);
+  };
+  const handleStartNextStepSession = useCallback((
+    parent: NativeSessionSummary,
+    suggestionId: string,
+    suggestion: NextStepSuggestion,
+  ) => handleStartNextStepSessionImplRef.current(parent, suggestionId, suggestion), []);
 
-  const handleOpenSessionKey = useCallback((sessionKeys: string[]) => {
+  const handleOpenSessionKeyImplRef = useRef<(sessionKeys: string[]) => void>(() => {});
+  handleOpenSessionKeyImplRef.current = (sessionKeys: string[]) => {
     const keys = new Set(sessionKeys);
     const liveEntry = liveSessionEntries.find((entry) =>
       keys.has(liveSessionRuntimeSidebarKey(entry)) || keys.has(liveSessionSidebarKey(entry)));
@@ -3970,7 +4031,10 @@ export function Workspace({
     } else {
       toast.error(t('workspace.nextStepOpenMissing'));
     }
-  }, [handleSelect, liveSessionEntries, selectNativeSessionSummary, sidebarSessions, t]);
+  };
+  const handleOpenSessionKey = useCallback((sessionKeys: string[]) => {
+    handleOpenSessionKeyImplRef.current(sessionKeys);
+  }, []);
 
   const openForkTurn = useCallback((
     request: WorkspaceForkTurnRequest,
@@ -4686,12 +4750,14 @@ export function Workspace({
     replaceSessions(
       sessionsRef.current.map(updateSession)
     );
-    setPrecomputedProjectNodes((nodes) =>
-      nodes.map((node) => ({
+    setPrecomputedProjectNodes((nodes) => {
+      const next = nodes.map((node) => ({
         ...node,
         sessions: node.sessions.map(updateSession),
-      }))
-    );
+      }));
+      snapshotProjectNodesRef.current = next;
+      return next;
+    });
   }, [replaceSessions, setSessionAnnotation]);
 
   const handleProjectTreeSessionsChanged = useCallback(async () => {
@@ -4700,9 +4766,9 @@ export function Workspace({
       WORKSPACE_HISTORY_SESSION_LIMIT,
       true,
     );
-    syncSessionState(snapshot.sessions);
-    setPrecomputedProjectNodes(snapshot.projectNodes);
-  }, [syncSessionState]);
+    const retained = syncSessionState(snapshot.sessions);
+    replacePrecomputedProjectNodes(snapshot.projectNodes, retained);
+  }, [replacePrecomputedProjectNodes, syncSessionState]);
 
   const updateArchivedAt = useCallback((
     targets: HistorySessionItem[],
@@ -4767,6 +4833,15 @@ export function Workspace({
     void handleNewSession(launchClient);
   }, [handleNewSession, launchClient]);
 
+  const handleToggleSidebar = useCallback(() => {
+    setWorkspaceSidebarCollapsed((prev) => !prev);
+  }, []);
+
+  const handleGlobalSearchSelectSession = useCallback(
+    (...args: Parameters<typeof handleSelect>) => handleSelectRef.current(...args),
+    [],
+  );
+
   if (isLoadingEnvs || isLoadingStats) {
     return <WorkspaceSkeleton />;
   }
@@ -4792,7 +4867,7 @@ export function Workspace({
         >
           <WorkspaceStatusStrip
             onNavigate={onNavigate}
-            onOpenSearch={() => setIsGlobalSearchOpen(true)}
+            onOpenSearch={handleOpenSearchShortcut}
             browserOpen={sidePanelOpen}
             onToggleBrowser={browserWorkspaceReady && !isSplitView ? () => toggleSidePanel(skillsContext.workingDir, workspaceReviewModel?.changedFiles.length ?? 0) : undefined}
             hideReview={isSplitView}
@@ -4802,9 +4877,9 @@ export function Workspace({
                 ? activeLiveRuntimeId
                 : null
             }
-            onNavigateEnvironments={() => onNavigate('environments')}
+            onNavigateEnvironments={handleNavigateEnvironments}
             sidebarCollapsed={workspaceSidebarCollapsed}
-            onToggleSidebar={() => setWorkspaceSidebarCollapsed((prev) => !prev)}
+            onToggleSidebar={handleToggleSidebar}
             onNewSession={handleProjectTreeNewSession}
           />
 
@@ -4896,6 +4971,14 @@ export function Workspace({
                       && activeLiveEntry?.session.runtime_id === runtimeId;
                     const splitIndex = isSplitView ? splitRuntimeIds.indexOf(runtimeId) : -1;
                     const isSplitPane = splitIndex >= 0;
+                    const entrySkillsContextKey = toSkillsContextKey({
+                      workingDir: entry.session.project_dir || null,
+                      provider: entry.session.provider,
+                      codexIsolated: entry.session.provider === 'codex' ? entry.session.codex_isolated ?? false : null,
+                    });
+                    const entryInstalledSkills = (isSplitPane ? skillsByContextKey[entrySkillsContextKey] : undefined) ?? workspaceInstalledSkills;
+                    const entryWorkspaceCommands = (isSplitPane ? commandsByContextKey[entrySkillsContextKey] : undefined)
+                      ?? (entrySkillsContextKey === activeSkillsContextKey ? workspaceCommands : EMPTY_WORKSPACE_COMMANDS);
                     // Keep one stable element tree per entry so switching
                     // between single and split layouts never remounts a view.
                     return (
@@ -4934,9 +5017,9 @@ export function Workspace({
                           initialImages={entry.initialImages}
                           initialAnnotations={entry.initialAnnotations}
                           seedMessages={entry.seedMessages}
-                          installedSkills={workspaceInstalledSkills}
-                          onRefreshSkills={refreshWorkspaceInstalledSkills}
-                          workspaceCommands={workspaceCommands}
+                          installedSkills={entryInstalledSkills}
+                          onRefreshSkills={handleRefreshNativeSessionSkills}
+                          workspaceCommands={entryWorkspaceCommands}
                           isVisible={isActive && (isActiveLiveEntry || isSplitPane)}
                           isFocused={isActive && isActiveLiveEntry}
                           compact={isSplitPane}
@@ -5075,7 +5158,7 @@ export function Workspace({
         sessions={sessions}
         isOpen={isGlobalSearchOpen}
         onOpenChange={setIsGlobalSearchOpen}
-        onSelectSession={handleSelect}
+        onSelectSession={handleGlobalSearchSelectSession}
         onSelectProject={handleCreateForProject}
       />
 

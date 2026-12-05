@@ -407,6 +407,7 @@ const RECENT_SCAN_SKIP_DIRS: &[&str] = &[
     ".git",
     ".hg",
     ".svn",
+    ".worktrees",
     "node_modules",
     "target",
     "dist",
@@ -482,26 +483,30 @@ pub async fn get_workspace_recent_files(
     working_dir: String,
     since_ms: u64,
 ) -> Result<Vec<WorkspaceRecentFile>, String> {
-    let root = fs::canonicalize(PathBuf::from(&working_dir)).map_err(|error| {
-        format!(
-            "Failed to resolve workspace path {}: {}",
-            working_dir, error
-        )
-    })?;
-    if !root.is_dir() {
-        return Err(format!(
-            "Workspace path {} is not a directory",
-            root.display()
-        ));
-    }
+    tauri::async_runtime::spawn_blocking(move || {
+        let root = fs::canonicalize(PathBuf::from(&working_dir)).map_err(|error| {
+            format!(
+                "Failed to resolve workspace path {}: {}",
+                working_dir, error
+            )
+        })?;
+        if !root.is_dir() {
+            return Err(format!(
+                "Workspace path {} is not a directory",
+                root.display()
+            ));
+        }
 
-    let since = SystemTime::UNIX_EPOCH
-        .checked_add(Duration::from_millis(since_ms))
-        .ok_or_else(|| format!("Invalid since timestamp: {since_ms}"))?;
-    let mut walked = 0usize;
-    let mut files = Vec::new();
-    collect_recent_files(&root, &root, since, &mut walked, &mut files);
-    Ok(rank_recent_files(files))
+        let since = SystemTime::UNIX_EPOCH
+            .checked_add(Duration::from_millis(since_ms))
+            .ok_or_else(|| format!("Invalid since timestamp: {since_ms}"))?;
+        let mut walked = 0usize;
+        let mut files = Vec::new();
+        collect_recent_files(&root, &root, since, &mut walked, &mut files);
+        Ok(rank_recent_files(files))
+    })
+    .await
+    .map_err(|error| format!("Workspace recent files task failed: {}", error))?
 }
 
 /// Newest first (stable path tiebreak), bounded for UI consumption.

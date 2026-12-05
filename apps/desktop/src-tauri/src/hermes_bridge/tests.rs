@@ -739,3 +739,46 @@ fn routes_default_to_direct_execution_without_confirmation_and_deduplicate_repla
     assert!(toggled.require_confirmation);
     assert_eq!(toggled.generation, route.generation);
 }
+
+#[test]
+fn session_binding_badge_fast_path_short_circuits_unbound_sessions_only() {
+    let mut f = Fixture::new();
+    let route = f.route();
+    let unbound = super::HermesBridgeManager::session_binding_badge_fast_path(
+        f.store(),
+        "runtime-unbound",
+    )
+    .unwrap()
+    .expect("unbound session should short-circuit badge poll");
+    assert_eq!(unbound["binding"], serde_json::Value::Null);
+    assert_eq!(unbound["bindingValid"], json!(false));
+    assert_eq!(unbound["targets"], json!([]));
+    assert_eq!(unbound["models"], json!([]));
+
+    f.store()
+        .bind_session(
+            SessionBinding {
+                id: String::new(),
+                runtime_id: "runtime-bound".into(),
+                route_id: route.id.clone(),
+                generation: route.generation,
+                title: "Bound session".into(),
+                model_env: "sonnet".into(),
+                model: "claude-sonnet".into(),
+                cursor: 0,
+                input_context: None,
+                created_at: now(),
+                last_decision_at: None,
+                last_decision: None,
+                error: None,
+            },
+            &route,
+        )
+        .unwrap();
+    assert!(
+        super::HermesBridgeManager::session_binding_badge_fast_path(f.store(), "runtime-bound")
+            .unwrap()
+            .is_none(),
+        "bound session must fall through to full handoff snapshot"
+    );
+}

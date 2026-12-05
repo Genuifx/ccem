@@ -251,7 +251,7 @@ const LazyCodeHighlighter = lazy(async () => {
     },
   };
 
-  function CodeHighlighter({ code, language, codeTone }: CodeHighlighterProps) {
+  const CodeHighlighter = memo(function CodeHighlighter({ code, language, codeTone }: CodeHighlighterProps) {
     return (
       <SyntaxHighlighter
         style={codeTone === 'reading' ? readingCodeTheme : defaultCodeTheme}
@@ -261,7 +261,7 @@ const LazyCodeHighlighter = lazy(async () => {
         {code}
       </SyntaxHighlighter>
     );
-  }
+  });
 
   return { default: CodeHighlighter };
 });
@@ -329,7 +329,7 @@ function PlainCodeBlock({
   );
 }
 
-function CodeBlockFrame({
+const CodeBlockFrame = memo(function CodeBlockFrame({
   language,
   code,
   children,
@@ -377,7 +377,31 @@ function CodeBlockFrame({
       {children}
     </div>
   );
-}
+});
+
+const MemoizedCodeBlock = memo(function MemoizedCodeBlock({
+  language,
+  code,
+  codeTone,
+  shouldReduceCodeRendering,
+}: {
+  language: string;
+  code: string;
+  codeTone: NonNullable<MarkdownRendererProps['codeTone']>;
+  shouldReduceCodeRendering: boolean;
+}) {
+  return (
+    <CodeBlockFrame language={language} code={code} codeTone={codeTone}>
+      {shouldReduceCodeRendering || language === 'text' ? (
+        <PlainCodeBlock code={code} codeTone={codeTone} />
+      ) : (
+        <Suspense fallback={<PlainCodeBlock code={code} codeTone={codeTone} />}>
+          <LazyCodeHighlighter code={code} language={language} codeTone={codeTone} />
+        </Suspense>
+      )}
+    </CodeBlockFrame>
+  );
+});
 
 function MarkdownImage({
   src,
@@ -596,15 +620,12 @@ function getMarkdownComponents(
                 return <PeleMermaidBlock code={codeString} codeTone={codeTone} />;
               }
               return (
-                <CodeBlockFrame language={language} code={codeString} codeTone={codeTone}>
-                  {shouldReduceCodeRendering || language === 'text' ? (
-                    <PlainCodeBlock code={codeString} codeTone={codeTone} />
-                  ) : (
-                    <Suspense fallback={<PlainCodeBlock code={codeString} codeTone={codeTone} />}>
-                      <LazyCodeHighlighter code={codeString} language={language} codeTone={codeTone} />
-                    </Suspense>
-                  )}
-                </CodeBlockFrame>
+                <MemoizedCodeBlock
+                  language={language}
+                  code={codeString}
+                  codeTone={codeTone}
+                  shouldReduceCodeRendering={shouldReduceCodeRendering}
+                />
               );
             }
 

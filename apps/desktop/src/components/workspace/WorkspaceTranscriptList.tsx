@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react';
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import { mergeToolResults } from '@/features/conversations/messageState';
 import type {
   ConversationMessageData,
@@ -312,7 +312,7 @@ interface WorkspaceTranscriptListProps {
   nextStepActions?: NextStepActions;
 }
 
-export function WorkspaceTranscriptList({
+export const WorkspaceTranscriptList = memo(function WorkspaceTranscriptList({
   messages,
   isAwaitingResponse = false,
   liveProgress,
@@ -340,7 +340,12 @@ export function WorkspaceTranscriptList({
   const wasViewportMeasurableRef = useRef(false);
   const lastVisibleScrollTopRef = useRef(0);
   const itemResizeObserverRef = useRef<ResizeObserver | null>(null);
-  const observedItemKeysRef = useRef<Set<string>>(new Set());
+  const observedItemElementsRef = useRef<Map<string, HTMLElement>>(new Map());
+  const lastMeasuredCommitRef = useRef<{
+    displayItems: WorkspaceTranscriptItem[];
+    topWindowCount: number;
+    width: number | null;
+  } | null>(null);
   const [topWindowCount, setTopWindowCount] = useState(0);
   const mergedMessages = useMemo(() => mergeToolResults(messages), [messages]);
   const transcriptItems = useMemo(
@@ -528,20 +533,10 @@ export function WorkspaceTranscriptList({
     if (typeof ResizeObserver === 'undefined') {
       return;
     }
-    const observed = observedItemKeysRef.current;
-    const currentKeys = new Set(children.map((child) => child.key));
-    let staleObservations = observed.size !== currentKeys.size;
-    if (!staleObservations) {
-      for (const key of currentKeys) {
-        if (!observed.has(key)) {
-          staleObservations = true;
-          break;
-        }
-      }
-    }
-    if (staleObservations) {
-      itemResizeObserverRef.current?.disconnect();
-      observed.clear();
+    const observed = observedItemElementsRef.current;
+    const nextByKey = new Map<string, HTMLElement>();
+    for (const child of children) {
+      nextByKey.set(child.key, child.element);
     }
     if (!itemResizeObserverRef.current) {
       itemResizeObserverRef.current = new ResizeObserver((entries) => {
@@ -563,19 +558,26 @@ export function WorkspaceTranscriptList({
         }
       });
     }
+    const observer = itemResizeObserverRef.current;
+    for (const [key, prevElement] of observed) {
+      if (nextByKey.get(key) !== prevElement) {
+        observer.unobserve(prevElement);
+        observed.delete(key);
+      }
+    }
     for (const { key, element } of children) {
-      if (observed.has(key)) {
+      if (observed.get(key) === element) {
         continue;
       }
-      itemResizeObserverRef.current.observe(element);
-      observed.add(key);
+      observer.observe(element);
+      observed.set(key, element);
     }
   }, []);
 
   useEffect(() => () => {
     itemResizeObserverRef.current?.disconnect();
     itemResizeObserverRef.current = null;
-    observedItemKeysRef.current.clear();
+    observedItemElementsRef.current.clear();
   }, []);
 
   const recomputeTopWindow = useCallback(() => {
@@ -679,15 +681,17 @@ export function WorkspaceTranscriptList({
     }
     if (!isWindowingViewportMeasurable(container)) {
       wasViewportMeasurableRef.current = false;
+      lastMeasuredCommitRef.current = null;
       if (itemResizeObserverRef.current) {
         itemResizeObserverRef.current.disconnect();
-        observedItemKeysRef.current.clear();
+        observedItemElementsRef.current.clear();
       }
       return;
     }
 
     if (!wasViewportMeasurableRef.current) {
       wasViewportMeasurableRef.current = true;
+      lastMeasuredCommitRef.current = null;
       const savedScrollTop = lastVisibleScrollTopRef.current;
       if (savedScrollTop > 0 && container.scrollTop === 0) {
         container.scrollTop = savedScrollTop;
@@ -707,6 +711,17 @@ export function WorkspaceTranscriptList({
       // already laid out at the new width, so keep measuring this commit; the
       // un-window re-render then re-measures the full list before paint.
       resetHeightCacheForWidth(width);
+    }
+
+    const lastMeasured = lastMeasuredCommitRef.current;
+    if (
+      lastMeasured
+      && lastMeasured.displayItems === displayItems
+      && lastMeasured.topWindowCount === topWindowCount
+      && lastMeasured.width === width
+    ) {
+      lastVisibleScrollTopRef.current = container.scrollTop;
+      return;
     }
 
     const cache = heightCacheRef.current;
@@ -737,6 +752,7 @@ export function WorkspaceTranscriptList({
     }
 
     syncItemResizeObserver(measuredChildren);
+    lastMeasuredCommitRef.current = { displayItems, topWindowCount, width };
 
     lastVisibleScrollTopRef.current = container.scrollTop;
   });
@@ -821,7 +837,7 @@ export function WorkspaceTranscriptList({
             >
               <WorkspaceToolDigest
                 entries={item.entries}
-                autoExpanded={item.key === activeDigestKey}
+                autoExpanded={false}
                 isActive={item.key === activeDigestKey}
               />
             </div>
@@ -884,4 +900,4 @@ export function WorkspaceTranscriptList({
     ) : null}
     </>
   );
-}
+});

@@ -56,7 +56,7 @@ export interface HermesSessionHandoff {
 }
 
 export function sessionHermesAction(action: 'sessionBinding' | 'bindSession' | 'detachSession', payload: {
-  runtimeId: string; routeId?: string; generation?: number; modelEnv?: string; bindingId?: string;
+  runtimeId: string; routeId?: string; generation?: number; modelEnv?: string; bindingId?: string; badgeOnly?: boolean;
 }): Promise<HermesSessionHandoff> {
   return invoke('hermes_action', { action, payload });
 }

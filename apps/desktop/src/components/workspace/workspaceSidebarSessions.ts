@@ -1,4 +1,4 @@
-import type { HistorySessionItem, HistorySource } from '@/features/conversations/types';
+import type { HistorySessionItem, HistorySource, WorkspaceProjectNode } from '@/features/conversations/types';
 import type { NativeProvider, NativeSessionSummary } from '@/lib/tauri-ipc';
 
 export interface WorkspaceSidebarLiveSessionEntry {
@@ -110,6 +110,62 @@ export function retainStableHistorySessions(
   });
 
   return hasChanged ? retainedSessions : previousSessions;
+}
+
+export function retainStableWorkspaceProjectNodes(
+  previousNodes: WorkspaceProjectNode[],
+  nextNodes: WorkspaceProjectNode[],
+  retainedSessions: HistorySessionItem[],
+): WorkspaceProjectNode[] {
+  if (previousNodes.length === 0 && nextNodes.length === 0) {
+    return previousNodes;
+  }
+
+  const retainedByKey = new Map(
+    retainedSessions.map((session) => [historySessionKey(session), session]),
+  );
+  const previousByProject = new Map(
+    previousNodes.map((node) => [node.project, node]),
+  );
+  let hasChanged = previousNodes.length !== nextNodes.length;
+
+  const retainedNodes = nextNodes.map((node, index) => {
+    const mappedSessions = node.sessions.map(
+      (session) => retainedByKey.get(historySessionKey(session)) ?? session,
+    );
+    const previous = previousByProject.get(node.project);
+    const sessionsEqual = Boolean(
+      previous
+      && previous.sessions.length === mappedSessions.length
+      && previous.sessions.every((session, sessionIndex) => (
+        session === mappedSessions[sessionIndex]
+        || (
+          historySessionKey(session) === historySessionKey(mappedSessions[sessionIndex])
+          && areHistorySessionItemsEqual(session, mappedSessions[sessionIndex])
+        )
+      )),
+    );
+
+    if (
+      previous
+      && previous.projectName === node.projectName
+      && previous.latestTimestamp === node.latestTimestamp
+      && sessionsEqual
+    ) {
+      if (previousNodes[index] !== previous) {
+        hasChanged = true;
+      }
+      return previous;
+    }
+
+    hasChanged = true;
+    return {
+      ...node,
+      sessions: mappedSessions,
+    };
+  });
+
+  return hasChanged ? retainedNodes : previousNodes;
 }
 
 export interface LoadedHistorySessionVersion {

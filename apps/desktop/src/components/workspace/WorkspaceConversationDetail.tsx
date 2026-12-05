@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useTransition } from 'react';
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useTransition } from 'react';
 import { Layers3 } from '@/lib/lucide-react';
 import { WorkspaceQuotaResumeCard } from './WorkspaceQuotaResumeCard';
 import { WorkspaceTranscriptList } from './WorkspaceTranscriptList';
@@ -67,7 +67,7 @@ function scrollToLatest(container: HTMLDivElement) {
   container.scrollTo({ top: container.scrollHeight, left: 0 });
 }
 
-export function WorkspaceConversationDetail({
+function WorkspaceConversationDetail({
   selectedSession,
   quotaRuntimeId,
   messages,
@@ -359,3 +359,6 @@ export function WorkspaceConversationDetail({
     </>
   );
 }
+
+const MemoizedWorkspaceConversationDetail = memo(WorkspaceConversationDetail);
+export { MemoizedWorkspaceConversationDetail as WorkspaceConversationDetail };

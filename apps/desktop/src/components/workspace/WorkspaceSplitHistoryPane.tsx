@@ -68,7 +68,10 @@ export const WorkspaceSplitHistoryPane = memo(function WorkspaceSplitHistoryPane
   const [segments, setSegments] = useState<HistorySegment[]>([]);
   const [activeSegment, setActiveSegment] = useState<number | null>(null);
   const [isLoading, setIsLoading] = useState(true);
-  const [text, setText] = useState('');
+  const textRef = useRef('');
+  const hasDraftRef = useRef(false);
+  const [hasDraft, setHasDraft] = useState(false);
+  const [draftRevision, setDraftRevision] = useState(0);
   const [isResuming, setIsResuming] = useState(false);
   const [envName, setEnvName] = useState(initialControls.envName);
   const [permMode, setPermMode] = useState<PermissionModeName>(initialControls.permMode);
@@ -77,11 +80,27 @@ export const WorkspaceSplitHistoryPane = memo(function WorkspaceSplitHistoryPane
   const userEditedModelRef = useRef(Boolean(initialControls.model));
   const userEditedEffortRef = useRef(false);
   const provider = session.source === 'codex' ? 'codex' : session.source === 'agy' ? 'agy' : 'claude';
+  const sessionIdentity = `${session.source}:${session.codexIsolated ? '1' : '0'}:${session.id}`;
+  const sessionRef = useRef(session);
+  sessionRef.current = session;
+
+  const handleTextChange = useCallback((nextText: string) => {
+    textRef.current = nextText;
+    const nextHasDraft = nextText.trim().length > 0;
+    if (hasDraftRef.current !== nextHasDraft) {
+      hasDraftRef.current = nextHasDraft;
+      setHasDraft(nextHasDraft);
+    }
+  }, []);
 
   useEffect(() => {
+    textRef.current = '';
+    hasDraftRef.current = false;
+    setHasDraft(false);
+    setDraftRevision((revision) => revision + 1);
     let cancelled = false;
     setIsLoading(true);
-    fetchConversationDetail(session)
+    fetchConversationDetail(sessionRef.current)
       .then((detail) => {
         if (cancelled) return;
         setMessages(detail.messages);
@@ -94,13 +113,19 @@ export const WorkspaceSplitHistoryPane = memo(function WorkspaceSplitHistoryPane
     return () => {
       cancelled = true;
     };
-  }, [session]);
+  }, [sessionIdentity]);
 
   useEffect(() => {
     if (session.source !== 'agy' || messages.length === 0) {
       return;
     }
-    const lastModelMsg = [...messages].reverse().find((m) => m.model?.trim());
+    let lastModelMsg: ConversationMessageData | undefined;
+    for (let index = messages.length - 1; index >= 0; index -= 1) {
+      if (messages[index]?.model?.trim()) {
+        lastModelMsg = messages[index];
+        break;
+      }
+    }
     const parsed = parseAgyTranscriptModel(lastModelMsg?.model, agyModels);
     if (!parsed) {
       return;
@@ -165,12 +190,13 @@ export const WorkspaceSplitHistoryPane = memo(function WorkspaceSplitHistoryPane
       </Suspense>
       <WorkspaceSessionComposer
         compact
-        value={text}
-        onValueChange={setText}
+        value={textRef.current}
+        valueRevision={draftRevision}
+        onValueChange={handleTextChange}
         recoveryDraftKey={recoveryDraftKey('history', session.source, session.id)}
         onSubmit={handleSubmit}
         placeholder={t('workspace.splitResumePlaceholder')}
-        canSubmit={text.trim().length > 0 && !isResuming}
+        canSubmit={hasDraft && !isResuming}
         isSubmitting={isResuming}
         submitLabel={t('workspace.composeSend')}
         loadingLabel={t('common.loading')}

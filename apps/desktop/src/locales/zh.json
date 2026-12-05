@@ -475,6 +475,7 @@
     "manageEnvs": "管理环境...",
     "focusSession": "当前会话",
     "processedLabel": "已处理",
+    "showEarlierSteps": "展开更早的 {count} 个步骤",
     "toolTrace": "工具轨迹",
     "agentNotes": "Agent 动态",
     "toolCalls": "个调用",

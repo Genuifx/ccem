@@ -226,9 +226,31 @@ export function upsertWorkspaceLiveSessionEntry(
   } = {},
 ): WorkspaceLiveSessionsByRuntimeId {
   const existing = previous[session.runtime_id];
-  const nextSession = existing
+  const rawNextSession = existing
     ? preserveNewerDisplayTitle(existing.session, session)
     : session;
+  let nextSession = rawNextSession;
+  if (existing && rawNextSession !== existing.session) {
+    const keepConfigOptions = Boolean(
+      existing.session.config_options
+      && rawNextSession.config_options
+      && existing.session.config_options !== rawNextSession.config_options
+      && JSON.stringify(existing.session.config_options) === JSON.stringify(rawNextSession.config_options),
+    );
+    const keepLifecycle = Boolean(
+      existing.session.lifecycle
+      && rawNextSession.lifecycle
+      && existing.session.lifecycle !== rawNextSession.lifecycle
+      && JSON.stringify(existing.session.lifecycle) === JSON.stringify(rawNextSession.lifecycle),
+    );
+    if (keepConfigOptions || keepLifecycle) {
+      nextSession = {
+        ...rawNextSession,
+        ...(keepConfigOptions ? { config_options: existing.session.config_options } : {}),
+        ...(keepLifecycle ? { lifecycle: existing.session.lifecycle } : {}),
+      };
+    }
+  }
   const nextInitialPrompt = options.initialPrompt ?? existing?.initialPrompt ?? null;
   const nextInitialImages = options.initialImages ?? existing?.initialImages ?? null;
   const nextInitialAnnotations = options.initialAnnotations ?? existing?.initialAnnotations ?? null;

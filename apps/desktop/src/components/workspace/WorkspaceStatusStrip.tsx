@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useRef, useState } from 'react';
 import {
   Check,
   Settings2,
@@ -100,7 +100,7 @@ function useElementWidth<T extends HTMLElement>() {
 const SIDEBAR_ICON_BUTTON_CLASS =
   'inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-muted-foreground/75 transition-colors hover:bg-foreground/[0.06] hover:text-foreground active:scale-[0.96] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring';
 
-export function WorkspaceStatusStrip({
+function WorkspaceStatusStrip({
   onNavigate,
   onOpenSearch,
   browserOpen = false,
@@ -425,3 +425,6 @@ export function WorkspaceStatusStrip({
     </div>
   );
 }
+
+const MemoizedWorkspaceStatusStrip = memo(WorkspaceStatusStrip);
+export { MemoizedWorkspaceStatusStrip as WorkspaceStatusStrip };

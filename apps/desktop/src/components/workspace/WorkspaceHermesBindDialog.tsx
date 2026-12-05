@@ -165,23 +165,31 @@ export function WorkspaceHermesBindDialog({ open, onOpenChange, session, onLegac
   </Dialog>;
 }
 
-export function WorkspaceHermesSessionBadge({ runtimeId, dialogOpen, onClick }: {
+export function WorkspaceHermesSessionBadge({ runtimeId, dialogOpen, enabled = true, onClick }: {
   runtimeId: string;
   dialogOpen: boolean;
+  enabled?: boolean;
   onClick: () => void;
 }) {
   const { t } = useLocale();
   const [status, setStatus] = useState<HermesSessionHandoff | null>(null);
+  const lastRuntimeIdRef = useRef(runtimeId);
   useEffect(() => {
+    if (lastRuntimeIdRef.current !== runtimeId) {
+      lastRuntimeIdRef.current = runtimeId;
+      setStatus(null);
+    }
+    if (!enabled) return;
     let cancelled = false;
     let inFlight = false;
-    setStatus(null);
     const refresh = async () => {
       if (inFlight) return;
       inFlight = true;
       try {
-        const data = await sessionHermesAction('sessionBinding', { runtimeId });
-        if (!cancelled) setStatus(data);
+        const data = await sessionHermesAction('sessionBinding', { runtimeId, badgeOnly: !dialogOpen });
+        if (!cancelled) {
+          setStatus((previous) => (!previous?.binding && !data?.binding ? previous : data));
+        }
       } catch { /* A transient refresh failure keeps the last known binding. */ }
       finally { inFlight = false; }
     };
@@ -190,7 +198,7 @@ export function WorkspaceHermesSessionBadge({ runtimeId, dialogOpen, onClick }: 
     const onFocus = () => void refresh();
     window.addEventListener('focus', onFocus);
     return () => { cancelled = true; window.clearInterval(timer); window.removeEventListener('focus', onFocus); };
-  }, [runtimeId, dialogOpen]);
+  }, [runtimeId, dialogOpen, enabled]);
   if (!status?.binding) return null;
   const target = status.targets.find((r) => r.routeId === status.binding?.routeId && r.generation === status.binding?.generation);
   const issue = handoffIssue(status);

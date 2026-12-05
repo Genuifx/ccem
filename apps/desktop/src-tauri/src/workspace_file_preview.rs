@@ -143,7 +143,7 @@ mod tests {
             "outputs/new\nline.md"
         };
         fs::write(root.join(unusual_path), "unusual filename\n").unwrap();
-        let snapshot = crate::get_workspace_git_snapshot(root.to_string_lossy().into()).unwrap();
+        let snapshot = crate::build_workspace_git_snapshot(&root.to_string_lossy()).unwrap();
         let paths: Vec<_> = snapshot
             .files
             .iter()
@@ -160,7 +160,7 @@ mod tests {
         );
         assert_eq!(snapshot.dirty_count, 4);
         let nested = root.join("docs").to_string_lossy().to_string();
-        let nested_snapshot = crate::get_workspace_git_snapshot(nested.clone()).unwrap();
+        let nested_snapshot = crate::build_workspace_git_snapshot(&nested).unwrap();
         assert_eq!(nested_snapshot.files.len(), 1);
         assert_eq!(nested_snapshot.files[0].path, "报告.md");
         let diff = crate::get_workspace_file_diff(nested, "报告.md".into(), None).unwrap();

@@ -51,6 +51,67 @@ const TODO_SOURCES = new Set([
   'plan',
 ]);
 
+const TODO_SOURCE_HINT_RE = /TodoWrite|TaskCreate|TaskUpdate|TaskList|todo_list|plan/;
+const claudeRawToolUsesCache = new WeakMap<SessionEventRecord, ClaudeRawToolUse[]>();
+const startedInputCache = new WeakMap<SessionEventRecord, Record<string, unknown> | null>();
+const historyMessageTodoMetaCache = new WeakMap<ConversationMessageData, {
+  content: ConversationMessageData['content'];
+  msgType: string;
+  isCompactBoundary: boolean;
+  planContent?: string;
+  isUserPrompt: boolean;
+  hasTodoTool: boolean;
+}>();
+
+export function isTodoRelevantEvent(event: SessionEventRecord): boolean {
+  const payload = event.payload;
+  switch (payload.type) {
+    case 'user_prompt':
+      return true;
+    case 'tool_use_started':
+    case 'tool_use_completed':
+      return Boolean(payload.todo_snapshot) || TODO_SOURCES.has(payload.raw_name);
+    case 'claude_json':
+      return payload.raw_json.includes('tool_use') && TODO_SOURCE_HINT_RE.test(payload.raw_json);
+    default:
+      return false;
+  }
+}
+
+export function areWorkspaceTodosEqual(
+  left: WorkspaceTodos | null | undefined,
+  right: WorkspaceTodos,
+): boolean {
+  if (!left) {
+    return false;
+  }
+  if (
+    left.source !== right.source
+    || left.revision !== right.revision
+    || left.completed !== right.completed
+    || left.total !== right.total
+    || left.items.length !== right.items.length
+  ) {
+    return false;
+  }
+  for (let index = 0; index < left.items.length; index += 1) {
+    const prev = left.items[index]!;
+    const next = right.items[index]!;
+    if (
+      prev.id !== next.id
+      || prev.text !== next.text
+      || prev.status !== next.status
+      || prev.activeText !== next.activeText
+      || prev.sourceLabel !== next.sourceLabel
+      || prev.sourceSeq !== next.sourceSeq
+      || prev.toolUseId !== next.toolUseId
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
 function compactText(value: string) {
   return value.replace(/\s+/g, ' ').trim();
 }
@@ -325,33 +386,50 @@ function workspaceItemFromSnapshot(
   };
 }
 
+function getClaudeRawToolUsesForEvent(event: SessionEventRecord): ClaudeRawToolUse[] {
+  const cached = claudeRawToolUsesCache.get(event);
+  if (cached) {
+    return cached;
+  }
+  if (event.payload.type !== 'claude_json') {
+    return [];
+  }
+  const parsed = safeJson(event.payload.raw_json);
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    claudeRawToolUsesCache.set(event, []);
+    return [];
+  }
+  const message = (parsed as { message?: { content?: unknown } }).message;
+  const blocks = Array.isArray(message?.content) ? message.content : [];
+  const extracted: ClaudeRawToolUse[] = [];
+  for (const block of blocks) {
+    if (!block || typeof block !== 'object' || Array.isArray(block)) {
+      continue;
+    }
+    const record = block as Record<string, unknown>;
+    if (record.type !== 'tool_use' || typeof record.id !== 'string' || typeof record.name !== 'string') {
+      continue;
+    }
+    extracted.push({
+      id: record.id,
+      name: record.name,
+      input: record.input && typeof record.input === 'object' && !Array.isArray(record.input)
+        ? record.input as Record<string, unknown>
+        : {},
+    });
+  }
+  claudeRawToolUsesCache.set(event, extracted);
+  return extracted;
+}
+
 function extractClaudeRawToolUses(events: SessionEventRecord[]): Map<string, ClaudeRawToolUse> {
   const tools = new Map<string, ClaudeRawToolUse>();
   for (const event of events) {
     if (event.payload.type !== 'claude_json') {
       continue;
     }
-    const parsed = safeJson(event.payload.raw_json);
-    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-      continue;
-    }
-    const message = (parsed as { message?: { content?: unknown } }).message;
-    const blocks = Array.isArray(message?.content) ? message.content : [];
-    for (const block of blocks) {
-      if (!block || typeof block !== 'object' || Array.isArray(block)) {
-        continue;
-      }
-      const record = block as Record<string, unknown>;
-      if (record.type !== 'tool_use' || typeof record.id !== 'string' || typeof record.name !== 'string') {
-        continue;
-      }
-      tools.set(record.id, {
-        id: record.id,
-        name: record.name,
-        input: record.input && typeof record.input === 'object' && !Array.isArray(record.input)
-          ? record.input as Record<string, unknown>
-          : {},
-      });
+    for (const tool of getClaudeRawToolUsesForEvent(event)) {
+      tools.set(tool.id, tool);
     }
   }
   return tools;
@@ -534,13 +612,25 @@ function completedLegacyToolUseIds(events: SessionEventRecord[]): Set<string> {
   return completed;
 }
 
+function getStartedInputForEvent(event: SessionEventRecord): Record<string, unknown> | null {
+  if (startedInputCache.has(event)) {
+    return startedInputCache.get(event) ?? null;
+  }
+  if (event.payload.type !== 'tool_use_started') {
+    return null;
+  }
+  const input = readRecord(safeJson(event.payload.input_summary));
+  startedInputCache.set(event, input);
+  return input;
+}
+
 function legacyStartedInputs(events: SessionEventRecord[]): Map<string, Record<string, unknown>> {
   const inputs = new Map<string, Record<string, unknown>>();
   for (const event of events) {
     if (event.payload.type !== 'tool_use_started') {
       continue;
     }
-    const input = readRecord(safeJson(event.payload.input_summary));
+    const input = getStartedInputForEvent(event);
     if (input) {
       inputs.set(event.payload.tool_use_id, input);
     }
@@ -558,8 +648,11 @@ function buildLegacyTodos(
   const completedToolUseIds = completedLegacyToolUseIds(events);
   const startedInputs = legacyStartedInputs(events);
   let turnListStarted = true;
+  const orderedEvents = tailWindowIsSeqOrdered(events, events.length)
+    ? events
+    : [...events].sort((left, right) => left.seq - right.seq);
 
-  for (const event of [...events].sort((left, right) => left.seq - right.seq)) {
+  for (const event of orderedEvents) {
     if (event.payload.type === 'user_prompt') {
       turnListStarted = false;
       continue;
@@ -584,9 +677,7 @@ function buildLegacyTodos(
     const rawTool = rawClaudeTools.get(event.payload.tool_use_id);
     const input = rawTool?.input
       ?? startedInputs.get(event.payload.tool_use_id)
-      ?? (event.payload.type === 'tool_use_started'
-        ? readRecord(safeJson(event.payload.input_summary))
-        : null);
+      ?? getStartedInputForEvent(event);
     const resultValue = event.payload.type === 'tool_use_completed'
       ? event.payload.result_content?.trim() || event.payload.result_summary
       : null;
@@ -714,6 +805,47 @@ function historyTodoItem(
   };
 }
 
+function getHistoryMessageTodoMeta(message: ConversationMessageData) {
+  const cached = historyMessageTodoMetaCache.get(message);
+  if (
+    cached
+    && cached.content === message.content
+    && cached.msgType === message.msgType
+    && cached.isCompactBoundary === message.isCompactBoundary
+    && cached.planContent === message.planContent
+  ) {
+    return cached;
+  }
+
+  const isUserPrompt = isUserPromptMessage(message);
+  let hasTodoTool = false;
+  if (
+    !isUserPrompt
+    && (message.msgType === 'assistant' || message.msgType === 'ai')
+    && !message.isCompactBoundary
+    && !message.planContent
+  ) {
+    const blocks = messageContentBlocks(message);
+    for (const block of blocks) {
+      if (block.type === 'tool_use' && typeof block.name === 'string' && TODO_SOURCES.has(block.name)) {
+        hasTodoTool = true;
+        break;
+      }
+    }
+  }
+
+  const meta = {
+    content: message.content,
+    msgType: message.msgType,
+    isCompactBoundary: message.isCompactBoundary,
+    planContent: message.planContent,
+    isUserPrompt,
+    hasTodoTool,
+  };
+  historyMessageTodoMetaCache.set(message, meta);
+  return meta;
+}
+
 function buildHistoryTodos(messages: ConversationMessageData[]): {
   items: WorkspaceTodoItem[];
   observed: boolean;
@@ -724,16 +856,15 @@ function buildHistoryTodos(messages: ConversationMessageData[]): {
 
   for (let messageIndex = 0; messageIndex < messages.length; messageIndex += 1) {
     const message = messages[messageIndex];
-    if (message && isUserPromptMessage(message)) {
+    if (!message) {
+      continue;
+    }
+    const meta = getHistoryMessageTodoMeta(message);
+    if (meta.isUserPrompt) {
       turnListStarted = false;
       continue;
     }
-    if (
-      !message
-      || (message.msgType !== 'assistant' && message.msgType !== 'ai')
-      || message.isCompactBoundary
-      || message.planContent
-    ) {
+    if (!meta.hasTodoTool) {
       continue;
     }
 

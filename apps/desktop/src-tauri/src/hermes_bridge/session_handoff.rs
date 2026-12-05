@@ -162,12 +162,39 @@ impl HermesBridgeManager {
         } else if action != "sessionBinding" {
             return Err("unknown_hermes_action".into());
         }
+        if action == "sessionBinding"
+            && payload.get("badgeOnly").and_then(Value::as_bool) == Some(true)
+        {
+            if let Some(empty_snapshot) =
+                self.with_store(|s| Self::session_binding_badge_fast_path(s, runtime))?
+            {
+                return Ok(empty_snapshot);
+            }
+        }
         let default_env = self
             .native
             .get_session_summary(runtime)?
             .map(|s| s.env_name)
             .unwrap_or_default();
         self.session_handoff_snapshot(runtime, &default_env)
+    }
+
+    pub(super) fn session_binding_badge_fast_path(
+        store: &mut Store,
+        runtime: &str,
+    ) -> Result<Option<Value>, String> {
+        if store.session_binding(runtime)?.is_some() {
+            Ok(None)
+        } else {
+            Ok(Some(json!({
+                "binding": Value::Null,
+                "bindingValid": false,
+                "deliveryStatus": Value::Null,
+                "targets": [],
+                "models": [],
+                "defaultModelEnv": "",
+            })))
+        }
     }
 
     fn session_handoff_snapshot(&self, runtime: &str, default_env: &str) -> Result<Value, String> {

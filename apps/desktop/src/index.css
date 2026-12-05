@@ -1426,29 +1426,19 @@
 
 /* === Workspace Thinking Shimmer === */
 .workspace-thinking-shimmer {
-  color: transparent;
-  background-image: linear-gradient(
-    90deg,
-    hsl(var(--muted-foreground) / 0.5) 0%,
-    hsl(var(--muted-foreground) / 0.5) 35%,
-    hsl(var(--foreground) / 0.85) 50%,
-    hsl(var(--muted-foreground) / 0.5) 65%,
-    hsl(var(--muted-foreground) / 0.5) 100%
-  );
-  background-size: 250% 100%;
-  -webkit-background-clip: text;
-  background-clip: text;
-  animation: workspace-thinking-shimmer 2.2s linear infinite;
+  color: hsl(var(--muted-foreground) / 0.85);
+  animation: workspace-thinking-shimmer 1.8s ease-in-out infinite;
+  will-change: opacity;
 }
 @keyframes workspace-thinking-shimmer {
-  from { background-position: 100% 0; }
-  to { background-position: -150% 0; }
+  0%, 100% { opacity: 0.45; }
+  50% { opacity: 0.95; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .workspace-thinking-shimmer { animation: none; color: hsl(var(--muted-foreground) / 0.6); background: none; }
+  .workspace-thinking-shimmer { animation: none; will-change: auto; color: hsl(var(--muted-foreground) / 0.6); }
 }
 :root[data-performance-mode='reduced'] .workspace-thinking-shimmer {
-  animation: none; color: hsl(var(--muted-foreground) / 0.6); background: none;
+  animation: none; will-change: auto; color: hsl(var(--muted-foreground) / 0.6);
 }
 
 /* === Skeleton Shimmer === */
@@ -1821,6 +1811,7 @@
 
 .workspace-split-pane {
   background: hsl(var(--reading-surface));
+  contain: layout paint;
 }
 
 .workspace-split-pane-header {

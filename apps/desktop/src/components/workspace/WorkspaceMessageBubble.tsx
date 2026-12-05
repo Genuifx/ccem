@@ -949,6 +949,53 @@ const ToolCallRow = memo(function ToolCallRow({
   );
 }, (prevProps, nextProps) => prevProps.block === nextProps.block);
 
+const INITIAL_VISIBLE_DIGEST_ENTRIES = 24;
+
+function latestThinkingPreviewLine(content: string): string {
+  const tail = content.slice(-240).trimEnd();
+  if (!tail) return '';
+  const lastNewline = tail.lastIndexOf('\n');
+  const line = (lastNewline >= 0 ? tail.slice(lastNewline + 1) : tail).replace(/\s+/g, ' ').trim();
+  if (!line) {
+    const compacted = tail.replace(/\s+/g, ' ').trim();
+    return compacted.length > 140 ? `…${compacted.slice(-139)}` : compacted;
+  }
+  return line.length > 140 ? `${line.slice(0, 139)}…` : line;
+}
+
+const DigestDurationLabel = memo(function DigestDurationLabel({
+  startedAt,
+  completedAt,
+  isActive,
+}: {
+  startedAt: number;
+  completedAt?: number;
+  isActive: boolean;
+}) {
+  const [now, setNow] = useState(() => Date.now());
+
+  useEffect(() => {
+    if (!isActive || completedAt != null) {
+      return undefined;
+    }
+
+    setNow(Date.now());
+    const intervalId = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(intervalId);
+  }, [completedAt, isActive]);
+
+  const end = completedAt ?? (isActive ? now : undefined);
+  if (end == null) {
+    return null;
+  }
+
+  return (
+    <span className="shrink-0 whitespace-nowrap text-[12px] font-normal text-muted-foreground/55">
+      {formatProcessDuration(end - startedAt)}
+    </span>
+  );
+});
+
 function WorkspaceToolDigestComponent({
   entries,
   className,
@@ -963,7 +1010,7 @@ function WorkspaceToolDigestComponent({
   const { t } = useLocale();
   const [open, setOpen] = useState(false);
   const [hasRenderedBody, setHasRenderedBody] = useState(false);
-  const [now, setNow] = useState(() => Date.now());
+  const [showAllEntries, setShowAllEntries] = useState(false);
   const previousAutoExpandedRef = useRef(autoExpanded);
   /**
    * Programmatic (auto) expand/collapse skips the grid size transition: an
@@ -1002,18 +1049,33 @@ function WorkspaceToolDigestComponent({
     };
   }, [entries, t]);
   const timeRange = useMemo(() => getDigestTimeRange(entries), [entries]);
-  const durationLabel = useMemo(() => {
-    if (!timeRange) {
+  const activeStepPreview = useMemo(() => {
+    if (!isActive || open || entries.length === 0) {
       return null;
     }
-
-    const end = timeRange.completedAt ?? (isActive ? now : undefined);
-    if (end == null) {
-      return null;
+    const latest = entries[entries.length - 1];
+    if (latest?.type === 'tool_use' && latest.block) {
+      const detail = extractToolSummary(latest.block.name, latest.block.input);
+      const label = detail
+        ? `${latest.block.name || 'Tool'}(${detail})`
+        : (latest.block.name || 'Tool');
+      const hasResult = '_result' in latest.block;
+      const isError = latest.block._resultError === true;
+      return {
+        label,
+        tone: isError ? 'error' : hasResult ? 'done' : ('running' as const),
+      };
     }
-
-    return formatProcessDuration(end - timeRange.startedAt);
-  }, [isActive, now, timeRange]);
+    if (latest?.type === 'thinking' && latest.thinking) {
+      const snippet = latestThinkingPreviewLine(latest.thinking.content);
+      const label = snippet ? `${t('history.thinking')}: ${snippet}` : t('history.thinking');
+      return {
+        label,
+        tone: 'running' as const,
+      };
+    }
+    return null;
+  }, [entries, isActive, open, t]);
 
   useEffect(() => {
     if (autoExpanded && (thinkingCount > 0 || toolCount > 0)) {
@@ -1029,14 +1091,20 @@ function WorkspaceToolDigestComponent({
   }, [autoExpanded, toolCount, thinkingCount]);
 
   useEffect(() => {
-    if (!isActive || !timeRange) {
-      return undefined;
+    if (!open) {
+      setShowAllEntries(false);
     }
+  }, [open]);
 
-    setNow(Date.now());
-    const intervalId = window.setInterval(() => setNow(Date.now()), 1000);
-    return () => window.clearInterval(intervalId);
-  }, [isActive, timeRange]);
+  const handleToggle = useCallback(() => {
+    skipSizeTransitionRef.current = false;
+    setOpen((current) => {
+      if (!current && !hasRenderedBody) {
+        startTransition(() => setHasRenderedBody(true));
+      }
+      return !current;
+    });
+  }, [hasRenderedBody]);
 
   useGSAP(() => {
     const body = digestBodyRef.current;
@@ -1062,20 +1130,19 @@ function WorkspaceToolDigestComponent({
     );
   }, { dependencies: [open, hasRenderedBody], scope: digestBodyRef, revertOnUpdate: true });
 
+  const hiddenEarlierCount = !showAllEntries && entries.length > INITIAL_VISIBLE_DIGEST_ENTRIES
+    ? entries.length - INITIAL_VISIBLE_DIGEST_ENTRIES
+    : 0;
+  const visibleEntries = hiddenEarlierCount > 0
+    ? entries.slice(hiddenEarlierCount)
+    : entries;
+
   return (
     <div className={cn('w-full', className)}>
       <button
         type="button"
         aria-expanded={open}
-        onClick={() => {
-          skipSizeTransitionRef.current = false;
-          setOpen((current) => {
-            if (!current && !hasRenderedBody) {
-              startTransition(() => setHasRenderedBody(true));
-            }
-            return !current;
-          });
-        }}
+        onClick={handleToggle}
         className="group flex w-full items-center gap-3 py-2 text-left"
       >
         <div className="flex min-w-0 items-center gap-2">
@@ -1083,8 +1150,12 @@ function WorkspaceToolDigestComponent({
           <span className="shrink-0 text-[12px] font-medium text-foreground/75">
             {t('workspace.processedLabel')}
           </span>
-          {durationLabel ? (
-            <span className="shrink-0 whitespace-nowrap text-[12px] font-normal text-muted-foreground/55">{durationLabel}</span>
+          {timeRange ? (
+            <DigestDurationLabel
+              startedAt={timeRange.startedAt}
+              completedAt={timeRange.completedAt}
+              isActive={isActive}
+            />
           ) : null}
           <span className="min-w-0 truncate text-[12px] text-muted-foreground/55">{summary}</span>
         </div>
@@ -1095,6 +1166,29 @@ function WorkspaceToolDigestComponent({
           )}
         />
       </button>
+      {activeStepPreview ? (
+        <button
+          type="button"
+          data-workspace-digest-live-preview="true"
+          onClick={handleToggle}
+          className="flex w-full items-center gap-2 pb-2 pl-5 text-left"
+        >
+          <span
+            aria-hidden="true"
+            className={cn(
+              'h-1.5 w-1.5 shrink-0 rounded-full',
+              activeStepPreview.tone === 'error'
+                ? 'bg-destructive/65'
+                : activeStepPreview.tone === 'done'
+                  ? 'bg-success/60'
+                  : 'bg-primary/70',
+            )}
+          />
+          <span className="min-w-0 truncate font-mono text-[11px] leading-4 text-muted-foreground/65">
+            {activeStepPreview.label}
+          </span>
+        </button>
+      ) : null}
       <div className="h-px bg-border/45" />
       {hasRenderedBody ? (
         <div
@@ -1106,13 +1200,24 @@ function WorkspaceToolDigestComponent({
         >
           <div className="overflow-hidden">
             <div ref={digestBodyRef} className="pt-3 space-y-2.5">
-              {entries.map((entry, entryIndex) => {
+              {hiddenEarlierCount > 0 ? (
+                <button
+                  type="button"
+                  data-workspace-digest-show-earlier="true"
+                  onClick={() => setShowAllEntries(true)}
+                  className="text-[11px] font-medium text-muted-foreground/65 transition-colors hover:text-foreground"
+                >
+                  {t('workspace.showEarlierSteps', { count: hiddenEarlierCount })}
+                </button>
+              ) : null}
+              {visibleEntries.map((entry, entryIndex) => {
+                const actualIndex = hiddenEarlierCount + entryIndex;
                 if (entry.type === 'thinking' && entry.thinking) {
                   return (
                     <ThinkingEntryPanel
                       key={entry.thinking.key}
                       entry={entry.thinking}
-                      index={entryIndex}
+                      index={actualIndex}
                       label={t('history.thinking')}
                     />
                   );
@@ -1120,7 +1225,7 @@ function WorkspaceToolDigestComponent({
                 if (entry.type === 'tool_use' && entry.block) {
                   return (
                     <ToolCallRow
-                      key={entry.block.id || `${entry.block.name || 'tool'}-${entryIndex}`}
+                      key={entry.block.id || `${entry.block.name || 'tool'}-${actualIndex}`}
                       block={entry.block}
                     />
                   );

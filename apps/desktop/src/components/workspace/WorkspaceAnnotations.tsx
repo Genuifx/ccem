@@ -612,6 +612,9 @@ export function WorkspaceTranscriptSelection({
   ]);
 
   useEffect(() => {
+    if (!isActive) {
+      return;
+    }
     const handleMouseDown = (event: MouseEvent) => {
       const target = event.target;
       if (
@@ -668,7 +671,7 @@ export function WorkspaceTranscriptSelection({
       document.removeEventListener('keyup', handleKeyUp, true);
       window.removeEventListener('resize', handleResize);
     };
-  }, [candidate?.editing, captureSelection, dismiss, dismissSavedEditor]);
+  }, [candidate?.editing, captureSelection, dismiss, dismissSavedEditor, isActive]);
 
   useEffect(() => {
     dismiss();

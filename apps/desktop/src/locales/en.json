@@ -475,6 +475,7 @@
     "manageEnvs": "Manage environments...",
     "focusSession": "Focused session",
     "processedLabel": "Processed",
+    "showEarlierSteps": "Show {count} earlier steps",
     "toolTrace": "Tool activity",
     "agentNotes": "Agent notes",
     "toolCalls": "calls",

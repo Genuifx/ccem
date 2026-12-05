@@ -10387,14 +10387,17 @@ impl NativeRuntimeManager {
             }),
             _ => None,
         };
-        let handles = self
-            .handles
-            .lock()
-            .map_err(|_| "Failed to lock native runtime handles".to_string())?;
-        let Some(handle) = handles.get(runtime_id) else {
-            return Ok(());
+        let handle = {
+            let handles = self
+                .handles
+                .lock()
+                .map_err(|_| "Failed to lock native runtime handles".to_string())?;
+            let Some(handle) = handles.get(runtime_id) else {
+                return Ok(());
+            };
+            Arc::clone(handle)
         };
-        if !apply_background_task_event(handle, &payload)? {
+        if !apply_background_task_event(&handle, &payload)? {
             return Ok(());
         }
         {
@@ -10413,7 +10416,6 @@ impl NativeRuntimeManager {
                 );
             }
         }
-        drop(handles);
         if let Some((
             state,
             request_id,

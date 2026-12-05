@@ -1,4 +1,5 @@
 import {
+  memo,
   type CSSProperties,
   type KeyboardEvent as ReactKeyboardEvent,
   type ReactNode,
@@ -191,6 +192,8 @@ interface WorkspaceSessionComposerProps {
   placeholder: string;
   /** Dense layout for split-view panes: short prompt area, tight chrome. */
   compact?: boolean;
+  /** Whether the owning pane is currently visible; disables native drag-drop listeners while hidden. */
+  isVisible?: boolean;
   /** Spacious centerpiece proportions for the empty-workspace landing view. */
   hero?: boolean;
   disabled?: boolean;
@@ -788,7 +791,7 @@ function ComposerTriggerSuggestionPanel({
 const COMPOSER_FOOTER_NARROW_WIDTH = 440;
 const COMPOSER_FOOTER_COMPACT_WIDTH = 340;
 
-export function WorkspaceSessionComposer({
+function WorkspaceSessionComposer({
   value,
   valueRevision = 0,
   recoveryDraftKey,
@@ -796,6 +799,7 @@ export function WorkspaceSessionComposer({
   onSubmit,
   placeholder,
   compact = false,
+  isVisible = true,
   hero = false,
   disabled = false,
   canSubmit,
@@ -1238,7 +1242,7 @@ export function WorkspaceSessionComposer({
     } catch (error) {
       console.error('Failed to attach files from dialog:', error);
     }
-  }, [addAttachments, disabled, workingDir]);
+  }, [addAttachments, disabled, isVisible, workingDir]);
 
   const handleSelectSessionReference = useCallback((session: ComposerSessionReference) => {
     if (disabled) {
@@ -1399,7 +1403,7 @@ export function WorkspaceSessionComposer({
     let cancelled = false;
     setIsDragTarget(false);
     setDraggedFileCount(0);
-    if (disabled) return;
+    if (disabled || !isVisible) return;
 
     // Tauri's `unstable` feature hosts the main page as a child webview, so
     // drag-drop events target the webview; window listeners never see them.
@@ -1465,7 +1469,7 @@ export function WorkspaceSessionComposer({
       cancelled = true;
       unlisten?.();
     };
-  }, [addAttachments, disabled, workingDir]);
+  }, [addAttachments, disabled, isVisible, workingDir]);
 
   const runComposerSubmit = useCallback(async () => {
     setSkillReadError(null);
@@ -2310,3 +2314,6 @@ export function WorkspaceSessionComposer({
     </div>
   );
 }
+
+const MemoizedWorkspaceSessionComposer = memo(WorkspaceSessionComposer);
+export { MemoizedWorkspaceSessionComposer as WorkspaceSessionComposer };

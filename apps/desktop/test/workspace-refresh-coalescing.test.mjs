@@ -73,6 +73,8 @@ async function harness({ loadedVersion = null } = {}) {
     setIsRefreshing: noop,
     setIsLoadingSessions: noop,
     setPrecomputedProjectNodes: noop,
+    replacePrecomputedProjectNodes: noop,
+    workspaceModeRef: { current: 'history' },
     updateIsLoadingMessages: noop,
     loadNativeHistoryConversation: noop,
     hasNativeHistoryTranscriptMessages: (msgs) => msgs.length > 0,
@@ -170,4 +172,11 @@ test('focus-only refresh stays non-forced and the force flag resets after firing
   h.api.scheduleWorkspaceRefresh(220, false);
   await h.flushTimers();
   assert.deepEqual(h.state.overviewForces, [true, false]);
+});
+
+test('live or compose workspace mode skips background history transcript reload', async () => {
+  const h = await harness({ loadedVersion: { key: 'claude:fixture', timestamp: 1 } });
+  h.context.workspaceModeRef.current = 'live';
+  await h.api.refreshWorkspaceData({ force: true });
+  assert.equal(h.state.detailCalls, 0);
 });

@@ -207,9 +207,12 @@ import {
   type WorkspaceReviewEventFold,
 } from './workspaceReview';
 import {
+  areWorkspaceTodosEqual,
   buildWorkspaceTodos,
+  isTodoRelevantEvent,
   mergeWorkspaceReplayEvents,
   selectCachedWorkspaceEvents,
+  type WorkspaceTodos,
 } from './workspaceTodos';
 import { WorkspaceQuotaResumeCard } from './WorkspaceQuotaResumeCard';
 import type { NextStepActions } from './WorkspaceNextStepsCard';
@@ -372,7 +375,7 @@ const TERMINAL_POLL_INTERVAL_MS = 1100;
 const FAILED_POLL_INTERVAL_MS = 5000;
 // Visible but unfocused split-view panes: still live, at a fraction of the cost.
 const BACKGROUND_PANE_POLL_INTERVAL_MS = { active: 700, idle: 2000, terminal: 3000 } as const;
-const SUMMARY_REFRESH_COOLDOWN_MS = 2000;
+const SUMMARY_REFRESH_COOLDOWN_MS = 5000;
 // Streaming flushes of the sessionStorage mirror are trailing-edge and at
 // most one per interval; idle/terminal/switch/unmount flush immediately. The
 // mirror only survives remounts within a session — backend replay refills it.
@@ -380,7 +383,7 @@ const CACHE_FLUSH_MAX_INTERVAL_MS = 10_000;
 const FILE_REWIND_TIMEOUT_MS = 30_000;
 const INITIAL_EVENT_REPLAY_LIMIT = 1200;
 const NATIVE_EVENT_CACHE_KEY_PREFIX = 'ccem-workspace-native-events:';
-const NATIVE_EVENT_CACHE_LIMIT = 8000;
+const NATIVE_EVENT_CACHE_LIMIT = 1500;
 // Prune hysteresis: only prune once the raw tail exceeds the limit by this
 // margin, so a session hovering at the boundary does not thrash setEvents.
 const RAW_TAIL_PRUNE_MARGIN = 512;
@@ -572,7 +575,14 @@ function observedUserPromptClientMessageIds(events: SessionEventRecord[]): Set<s
   return observed;
 }
 
-function hasImmediateAttentionEvent(events: SessionEventRecord[]) {
+function hasImmediateAttentionEvent(events: SessionEventRecord[], hasActiveAttention = false) {
+  let batchHasInteractiveToolStart = false;
+  for (const event of events) {
+    if (event.payload.type === 'tool_use_started' && event.payload.needs_response === true) {
+      batchHasInteractiveToolStart = true;
+      break;
+    }
+  }
   return events.some((event) => {
     switch (event.payload.type) {
       case 'permission_required':
@@ -583,7 +593,7 @@ function hasImmediateAttentionEvent(events: SessionEventRecord[]) {
       case 'tool_use_started':
         return event.payload.needs_response === true;
       case 'tool_use_completed':
-        return true;
+        return hasActiveAttention || batchHasInteractiveToolStart;
       default:
         return false;
     }
@@ -1728,6 +1738,9 @@ const WorkspaceNativeSessionViewContent = memo(function WorkspaceNativeSessionVi
   const attentionEventsFoldRef = useRef<EventSubsetFold | null>(null);
   const checkpointEventsFoldRef = useRef<EventSubsetFold | null>(null);
   const backgroundTaskEventsFoldRef = useRef<EventSubsetFold | null>(null);
+  const todoEventsFoldRef = useRef<EventSubsetFold | null>(null);
+  const previousTodosRef = useRef<WorkspaceTodos | null>(null);
+  const hasActiveAttentionRef = useRef(false);
   // Seqs where a jump in the CURRENT events array is a prune/anchor seam, not
   // a real gap. Set by cache reads and pruning; consumed by reset derivations.
   const rawTailSeamsRef = useRef<number[]>([]);
@@ -2350,32 +2363,40 @@ const WorkspaceNativeSessionViewContent = memo(function WorkspaceNativeSessionVi
   }, [session.project_dir]);
 
   const latestConfigOptions = session.config_options ?? null;
+  const latestConfigOptionsKey = useMemo(
+    () => (latestConfigOptions ? JSON.stringify(latestConfigOptions) : ''),
+    [latestConfigOptions],
+  );
+  const latestConfigOptionsRef = useRef(latestConfigOptions);
+  latestConfigOptionsRef.current = latestConfigOptions;
 
   useEffect(() => {
-    setSessionEnv(session.env_name);
-    setSessionRuntimePermMode(nativeSessionRuntimePermMode(session));
-    setSessionDisplayPermMode(normalizePermissionModeName(session.perm_mode, defaultPermissionMode));
-    const authoritativeModel = session.model ?? latestConfigOptions?.current_model ?? null;
-    setSessionModel(authoritativeModel);
-    const authoritativeEffort = session.effort ?? (latestConfigOptions?.supports_effort
-      ? latestConfigOptions.current_effort
+    const configOptions = latestConfigOptionsRef.current;
+    const nextRuntimePermMode = nativeSessionRuntimePermMode(session);
+    const nextDisplayPermMode = normalizePermissionModeName(session.perm_mode, defaultPermissionMode);
+    setSessionEnv((prev) => (prev === session.env_name ? prev : session.env_name));
+    setSessionRuntimePermMode((prev) => (prev === nextRuntimePermMode ? prev : nextRuntimePermMode));
+    setSessionDisplayPermMode((prev) => (prev === nextDisplayPermMode ? prev : nextDisplayPermMode));
+    const authoritativeModel = session.model ?? configOptions?.current_model ?? null;
+    setSessionModel((prev) => (prev === authoritativeModel ? prev : authoritativeModel));
+    const authoritativeEffort = session.effort ?? (configOptions?.supports_effort
+      ? configOptions.current_effort
       : null);
     const supportedLevels = session.provider === 'agy'
       ? (resolveAgyEffortLevels(
           authoritativeModel,
-          resolveAgyModelsForControl({ catalog: agyModels ?? [], liveConfigOptions: latestConfigOptions }),
-          latestConfigOptions,
+          resolveAgyModelsForControl({ catalog: agyModels ?? [], liveConfigOptions: configOptions }),
+          configOptions,
         ) as EffortLevel[])
       : null;
-    setSessionEffort(
-      supportedLevels && supportedLevels.length > 0
-        ? clampEffortToSupportedLevels(authoritativeEffort, supportedLevels)
-        : normalizeEffortForProvider(authoritativeEffort, session.provider),
-    );
+    const nextEffort = supportedLevels && supportedLevels.length > 0
+      ? clampEffortToSupportedLevels(authoritativeEffort, supportedLevels)
+      : normalizeEffortForProvider(authoritativeEffort, session.provider);
+    setSessionEffort((prev) => (prev === nextEffort ? prev : nextEffort));
   }, [
     agyModels,
     defaultPermissionMode,
-    latestConfigOptions,
+    latestConfigOptionsKey,
     session.effort,
     session.env_name,
     session.model,
@@ -2556,7 +2577,19 @@ const WorkspaceNativeSessionViewContent = memo(function WorkspaceNativeSessionVi
     forkTurnImplRef.current(message);
   }, []);
 
-  const sessionTodos = useMemo(() => buildWorkspaceTodos(events, messages), [events, messages]);
+  const todoEvents = useMemo(() => {
+    const fold = foldEventSubset(todoEventsFoldRef.current, events, isTodoRelevantEvent);
+    todoEventsFoldRef.current = fold;
+    return fold.relevant;
+  }, [events]);
+  const sessionTodos = useMemo(() => {
+    const next = buildWorkspaceTodos(todoEvents, messages);
+    if (areWorkspaceTodosEqual(previousTodosRef.current, next)) {
+      return previousTodosRef.current!;
+    }
+    previousTodosRef.current = next;
+    return next;
+  }, [messages, todoEvents]);
   const reviewSummary = useMemo(() => {
     const previous = reviewFoldRef.current;
     if (!previous) {
@@ -2618,7 +2651,7 @@ const WorkspaceNativeSessionViewContent = memo(function WorkspaceNativeSessionVi
 
   // Publish review summary to the status-strip entry pill while this live session owns the view.
   useEffect(() => {
-    if (!isFocused) {
+    if (!isFocused || compact) {
       return;
     }
     setReviewEntry({
@@ -2628,6 +2661,7 @@ const WorkspaceNativeSessionViewContent = memo(function WorkspaceNativeSessionVi
       artifacts: reviewSummary.artifacts,
     });
   }, [
+    compact,
     isFocused,
     session.env_name,
     reviewSummary.failedTools,
@@ -2721,7 +2755,7 @@ const WorkspaceNativeSessionViewContent = memo(function WorkspaceNativeSessionVi
     }
   }, [flushCachedEvents]);
 
-  // Idle/terminal sessions flush the mirror immediately; only while streaming
+  // Idle/terminal sessions flush the mirror on idle; only while streaming
   // (processing/initializing) does the 10s trailing timer govern.
   useEffect(() => {
     if (
@@ -2729,12 +2763,12 @@ const WorkspaceNativeSessionViewContent = memo(function WorkspaceNativeSessionVi
       && session.status !== 'initializing'
       && latestEventsRef.current.length > 0
     ) {
-      flushCachedEvents({ immediate: true });
+      flushCachedEvents();
     }
   }, [flushCachedEvents, session.status]);
 
   useEffect(() => {
-    if (!isVisible) {
+    if (!isVisible || compact) {
       return;
     }
 
@@ -2748,6 +2782,7 @@ const WorkspaceNativeSessionViewContent = memo(function WorkspaceNativeSessionVi
       window.clearTimeout(timeoutId);
     };
   }, [
+    compact,
     events.length,
     isReviewPopoverOpen,
     isReviewDetailOpen,
@@ -3069,7 +3104,12 @@ const WorkspaceNativeSessionViewContent = memo(function WorkspaceNativeSessionVi
         ));
       };
 
-      transcriptCommitRecovery.enqueue('poll', commitMarker, commitPollReplay, hasImmediateAttentionEvent(batch.events));
+      transcriptCommitRecovery.enqueue(
+        'poll',
+        commitMarker,
+        commitPollReplay,
+        hasImmediateAttentionEvent(batch.events, hasActiveAttentionRef.current),
+      );
     } else if (!transcriptBackfillCommitPendingRef.current) {
       // A successful empty page also confirms the live cursor is caught up.
       setTranscriptPollFailure((current) => (
@@ -3123,6 +3163,11 @@ const WorkspaceNativeSessionViewContent = memo(function WorkspaceNativeSessionVi
   const attentionState = useMemo(
     () => extractAttentionState(attentionEvents),
     [attentionEvents],
+  );
+  hasActiveAttentionRef.current = Boolean(
+    attentionState.permissions.length
+    || attentionState.prompts.length
+    || attentionState.terminalPrompt,
   );
 
   const pollActivity = isSending
@@ -4857,6 +4902,7 @@ const WorkspaceNativeSessionViewContent = memo(function WorkspaceNativeSessionVi
           ? t('workspace.splitResumePlaceholder')
           : compact ? t('workspace.splitComposerPlaceholder') : t('workspace.composePlaceholder')}
         compact={compact}
+        isVisible={isVisible}
         disabled={isTerminalLocked && session.lifecycle?.active_command_id == null}
         canSubmit={canSend}
         isSubmitting={false}
@@ -5033,7 +5079,7 @@ const WorkspaceNativeSessionViewContent = memo(function WorkspaceNativeSessionVi
               usage={sessionUsage}
               onRefreshUsage={refreshSessionUsage}
             />
-            <WorkspaceHermesSessionBadge runtimeId={session.runtime_id} dialogOpen={isHermesBindDialogOpen} onClick={() => setIsHermesBindDialogOpen(true)} />
+            <WorkspaceHermesSessionBadge runtimeId={session.runtime_id} dialogOpen={isHermesBindDialogOpen} enabled={isVisible} onClick={() => setIsHermesBindDialogOpen(true)} />
             <DropdownMenu modal={false} open={isExternalActionsOpen} onOpenChange={handleExternalActionsOpenChange}>
               <span
                 className="inline-flex"

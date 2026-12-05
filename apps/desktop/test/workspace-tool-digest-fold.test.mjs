@@ -189,3 +189,52 @@ test('appending transcript text skips unchanged tool digests but still renders c
     stopEsbuild();
   }
 });
+
+test('collapsed active digest exposes 1-line live preview and bounds initial expanded steps to 24', async () => {
+  const dom = installDom();
+  const { harness, tempDir } = await importHarness();
+  const container = document.getElementById('root');
+  let mounted;
+  try {
+    const entries = Array.from({ length: 30 }, (_, index) => ({
+      type: 'tool_use',
+      block: {
+        type: 'tool_use',
+        id: `toolu_bulk_${index}`,
+        name: 'Read',
+        input: { file_path: `/tmp/dir/file-${index}.ts` },
+      },
+    }));
+    mounted = harness.mount(container, { entries, autoExpanded: false, isActive: true });
+    assert.equal(gridWrapper(container), null, 'collapsed active digest should not mount heavy body eagerly');
+
+    const livePreview = container.querySelector('[data-workspace-digest-live-preview="true"]');
+    assert.ok(livePreview, 'collapsed active digest should expose 1-line live step preview');
+    assert.match(livePreview.textContent, /file-29\.ts/, 'live preview should reflect latest active step');
+
+    mounted.click(livePreview);
+    assert.match(gridWrapper(container).className, /grid-rows-\[1fr\]/, 'clicking live preview expands digest');
+    assert.equal(
+      container.querySelector('[data-workspace-digest-live-preview="true"]'),
+      null,
+      'expanded digest should hide the collapsed live preview strip',
+    );
+    assert.doesNotMatch(container.textContent, /file-0\.ts/, 'initial expanded view should defer older entries beyond 24');
+    assert.match(container.textContent, /file-29\.ts/, 'initial expanded view keeps latest entries visible');
+
+    const showEarlierButton = container.querySelector('[data-workspace-digest-show-earlier="true"]');
+    assert.ok(showEarlierButton, 'digest with >24 steps should render show-earlier toggle');
+    mounted.click(showEarlierButton);
+    assert.equal(
+      container.querySelector('[data-workspace-digest-show-earlier="true"]'),
+      null,
+      'clicking show-earlier reveals all remaining steps and removes the button',
+    );
+    assert.match(container.textContent, /file-0\.ts/, 'all earlier entries are rendered after expanding history');
+  } finally {
+    mounted?.unmount();
+    dom.window.close();
+    await fs.rm(tempDir, { recursive: true, force: true });
+    stopEsbuild();
+  }
+});

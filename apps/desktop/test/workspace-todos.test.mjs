@@ -897,3 +897,61 @@ test('accepts structured ACP plan todo snapshots for agy provider', async () => 
     ],
   );
 });
+
+test('isTodoRelevantEvent filters non-todo streaming noise and preserves task transitions', async () => {
+  const { isTodoRelevantEvent } = await importWorkspaceTodos();
+
+  assert.equal(isTodoRelevantEvent(event(1, { type: 'assistant_text', text: 'hello' })), false);
+  assert.equal(isTodoRelevantEvent(event(2, { type: 'assistant_thinking', thinking: 'hmm' })), false);
+  assert.equal(
+    isTodoRelevantEvent(event(3, {
+      type: 'tool_use_completed',
+      tool_use_id: 'read-1',
+      raw_name: 'Read',
+      result_summary: 'ok',
+      success: true,
+    })),
+    false,
+  );
+
+  assert.equal(isTodoRelevantEvent(snapshotEvent(4, 1, [])), true);
+  assert.equal(
+    isTodoRelevantEvent(event(5, {
+      type: 'tool_use_started',
+      tool_use_id: 'task-1',
+      raw_name: 'TaskCreate',
+      input_summary: '{}',
+      needs_response: false,
+      category: { category: 'task_mgmt', raw_name: 'TaskCreate' },
+    })),
+    true,
+  );
+  assert.equal(
+    isTodoRelevantEvent(event(6, {
+      type: 'user_prompt',
+      prompt: 'next task please',
+    })),
+    true,
+  );
+});
+
+test('areWorkspaceTodosEqual matches equivalent snapshots and detects status/item diffs', async () => {
+  const { buildWorkspaceTodos, areWorkspaceTodosEqual } = await importWorkspaceTodos();
+  const baseEvents = [
+    snapshotEvent(1, 2, [
+      { id: 't1', text: 'Isolate panes', status: 'completed' },
+      { id: 't2', text: 'Verify split view', status: 'in_progress' },
+    ]),
+  ];
+  const left = buildWorkspaceTodos(baseEvents);
+  const right = buildWorkspaceTodos(baseEvents);
+  const changed = buildWorkspaceTodos([
+    snapshotEvent(2, 3, [
+      { id: 't1', text: 'Isolate panes', status: 'completed' },
+      { id: 't2', text: 'Verify split view', status: 'completed' },
+    ]),
+  ]);
+
+  assert.equal(areWorkspaceTodosEqual(left, right), true);
+  assert.equal(areWorkspaceTodosEqual(left, changed), false);
+});

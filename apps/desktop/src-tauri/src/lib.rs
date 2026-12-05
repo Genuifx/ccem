@@ -1651,16 +1651,21 @@ async fn list_native_sessions(
 }
 
 #[tauri::command]
-fn get_native_session_summary(
+async fn get_native_session_summary(
     native_state: State<'_, Arc<NativeRuntimeManager>>,
     runtime_id: String,
 ) -> Result<Option<NativeSessionSummary>, String> {
-    let mut summary = native_state.get_session_summary(&runtime_id)?;
-    if let Some(summary) = summary.as_mut() {
-        title_overrides::TitleOverrides::enrich_native_session_title(summary);
-        native_state.enrich_initial_user_prompts(std::slice::from_mut(summary));
-    }
-    Ok(summary)
+    let native_state = native_state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut summary = native_state.get_session_summary(&runtime_id)?;
+        if let Some(summary) = summary.as_mut() {
+            title_overrides::TitleOverrides::enrich_native_session_title(summary);
+            native_state.enrich_initial_user_prompts(std::slice::from_mut(summary));
+        }
+        Ok(summary)
+    })
+    .await
+    .map_err(|error| format!("Native session summary task failed: {}", error))?
 }
 
 #[tauri::command]
@@ -1761,7 +1766,7 @@ fn set_native_quota_resume(
 }
 
 #[tauri::command]
-fn get_native_session_input_queue(
+async fn get_native_session_input_queue(
     window: tauri::WebviewWindow,
     native_state: State<'_, Arc<NativeRuntimeManager>>,
     runtime_id: String,
@@ -1769,7 +1774,10 @@ fn get_native_session_input_queue(
     if window.label() != "main" {
         return Err("Native input queue previews are available only to the main workspace".into());
     }
-    native_state.input_queue_snapshot(&runtime_id)
+    let native_state = native_state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || native_state.input_queue_snapshot(&runtime_id))
+        .await
+        .map_err(|error| format!("Native input queue task failed: {}", error))?
 }
 
 #[tauri::command]
@@ -1875,13 +1883,18 @@ fn query_native_session_usage(
 }
 
 #[tauri::command]
-fn get_native_session_events(
+async fn get_native_session_events(
     native_state: State<'_, Arc<NativeRuntimeManager>>,
     runtime_id: String,
     since_seq: Option<u64>,
     limit: Option<u64>,
 ) -> Result<event_bus::ReplayBatch, String> {
-    native_state.replay_events_limited(&runtime_id, since_seq, limit)
+    let native_state = native_state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        native_state.replay_events_limited(&runtime_id, since_seq, limit)
+    })
+    .await
+    .map_err(|error| format!("Native session events task failed: {}", error))?
 }
 
 #[tauri::command]
@@ -4712,9 +4725,10 @@ fn merge_git_numstat(files: &mut HashMap<String, WorkspaceGitChangedFile>, outpu
     }
 }
 
-#[tauri::command]
-fn get_workspace_git_snapshot(working_dir: String) -> Result<WorkspaceGitSnapshot, String> {
-    let root = match run_git_command(&working_dir, &["rev-parse", "--show-toplevel"]) {
+pub(crate) fn build_workspace_git_snapshot(
+    working_dir: &str,
+) -> Result<WorkspaceGitSnapshot, String> {
+    let root = match run_git_command(working_dir, &["rev-parse", "--show-toplevel"]) {
         Ok(value) if !value.is_empty() => value,
         Ok(_) => {
             return Ok(WorkspaceGitSnapshot {
@@ -4742,22 +4756,22 @@ fn get_workspace_git_snapshot(working_dir: String) -> Result<WorkspaceGitSnapsho
         }
     };
 
-    let branch = run_git_command(&working_dir, &["branch", "--show-current"])
+    let branch = run_git_command(working_dir, &["branch", "--show-current"])
         .ok()
         .filter(|value| !value.is_empty())
-        .or_else(|| run_git_command(&working_dir, &["rev-parse", "--short", "HEAD"]).ok());
-    let sha = run_git_command(&working_dir, &["rev-parse", "--short", "HEAD"]).ok();
+        .or_else(|| run_git_command(working_dir, &["rev-parse", "--short", "HEAD"]).ok());
+    let sha = run_git_command(working_dir, &["rev-parse", "--short", "HEAD"]).ok();
     let upstream = run_git_command(
-        &working_dir,
+        working_dir,
         &["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"],
     )
     .ok();
 
-    let working = std::path::Path::new(&working_dir).canonicalize().map_err(|error| error.to_string())?;
+    let working = std::path::Path::new(working_dir).canonicalize().map_err(|error| error.to_string())?;
     let root_path = std::path::Path::new(&root).canonicalize().map_err(|error| error.to_string())?;
     let prefix = working.strip_prefix(&root_path).map_err(|error| error.to_string())?;
     let mut files = HashMap::new();
-    let status_output = run_git_command_raw(&working_dir, &["status", "--porcelain=v1", "-z", "--untracked-files=all", "--", "."])?;
+    let status_output = run_git_command_raw(working_dir, &["status", "--porcelain=v1", "-z", "--untracked-files=all", "--", "."])?;
     for (repo_path, status) in parse_git_status(&status_output) {
         let Ok(relative) = std::path::Path::new(&repo_path).strip_prefix(prefix) else { continue; };
         let path = relative.to_string_lossy().to_string();
@@ -4767,7 +4781,7 @@ fn get_workspace_git_snapshot(working_dir: String) -> Result<WorkspaceGitSnapsho
         vec!["diff", "--numstat", "-z", "--relative", "--no-ext-diff", "--no-textconv", "--", "."],
         vec!["diff", "--cached", "--numstat", "-z", "--relative", "--no-ext-diff", "--no-textconv", "--", "."],
     ] {
-        let output = run_git_command_raw(&working_dir, &args)?;
+        let output = run_git_command_raw(working_dir, &args)?;
         merge_git_numstat(&mut files, &output);
     }
 
@@ -4785,6 +4799,13 @@ fn get_workspace_git_snapshot(working_dir: String) -> Result<WorkspaceGitSnapsho
         files: file_list,
         error: None,
     })
+}
+
+#[tauri::command]
+async fn get_workspace_git_snapshot(working_dir: String) -> Result<WorkspaceGitSnapshot, String> {
+    tauri::async_runtime::spawn_blocking(move || build_workspace_git_snapshot(&working_dir))
+        .await
+        .map_err(|error| format!("Workspace git snapshot task failed: {}", error))?
 }
 
 #[derive(Debug, serde::Serialize)]

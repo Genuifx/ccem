@@ -8,7 +8,8 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::fs::{self, OpenOptions};
 use std::io::ErrorKind;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, OnceLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::config::get_ccem_dir;
@@ -28,13 +29,27 @@ struct PendingNativeTitle {
     updated_at: u64,
 }
 
-#[derive(Serialize, Deserialize, Default, Debug)]
+#[derive(Serialize, Deserialize, Default, Clone, Debug)]
 pub struct TitleOverrides {
     entries: HashMap<String, TitleOverride>,
     #[serde(default, skip_serializing_if = "HashMap::is_empty")]
     cleared_titles: HashMap<String, u64>,
     #[serde(default, skip_serializing_if = "HashMap::is_empty")]
     pending_native_titles: HashMap<String, PendingNativeTitle>,
+}
+
+#[derive(Clone)]
+struct CachedTitleOverrides {
+    path: PathBuf,
+    exists: bool,
+    modified: Option<SystemTime>,
+    len: u64,
+    value: TitleOverrides,
+}
+
+fn title_overrides_cache() -> &'static Mutex<Option<CachedTitleOverrides>> {
+    static CACHE: OnceLock<Mutex<Option<CachedTitleOverrides>>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(None))
 }
 
 impl TitleOverrides {
@@ -82,21 +97,78 @@ impl TitleOverrides {
 
     /// Load without locking (read-only, e.g. for overlay in get_conversation_history).
     pub fn load() -> Self {
-        match fs::read_to_string(Self::path()) {
+        Self::load_from_path(&Self::path())
+    }
+
+    pub(crate) fn load_from_path(path: &Path) -> Self {
+        let meta = match fs::metadata(path) {
+            Ok(meta) => Some((meta.modified().ok(), meta.len())),
+            Err(e) if e.kind() == ErrorKind::NotFound => None,
+            Err(_) => return Self::default(),
+        };
+        if let Ok(guard) = title_overrides_cache().lock() {
+            if let Some(cached) = guard.as_ref() {
+                if cached.path == path {
+                    match meta {
+                        Some((modified, len))
+                            if cached.exists && cached.modified == modified && cached.len == len =>
+                        {
+                            return cached.value.clone();
+                        }
+                        None if !cached.exists => {
+                            return cached.value.clone();
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        }
+        let loaded = match fs::read_to_string(path) {
             Ok(content) => serde_json::from_str(&content).unwrap_or_default(),
             Err(e) if e.kind() == ErrorKind::NotFound => Self::default(),
-            Err(_) => Self::default(),
+            Err(_) => return Self::default(),
+        };
+        let refreshed = match fs::metadata(path) {
+            Ok(meta) => (true, meta.modified().ok(), meta.len()),
+            Err(_) => (false, None, 0),
+        };
+        if let Ok(mut guard) = title_overrides_cache().lock() {
+            *guard = Some(CachedTitleOverrides {
+                path: path.to_path_buf(),
+                exists: refreshed.0,
+                modified: refreshed.1,
+                len: refreshed.2,
+                value: loaded.clone(),
+            });
         }
+        loaded
     }
 
     /// Atomic write: write-to-tmp + rename. Caller must hold the lock.
     fn save_locked(&self) -> std::io::Result<()> {
-        let path = Self::path();
+        self.save_locked_to_path(&Self::path())
+    }
+
+    pub(crate) fn save_locked_to_path(&self, path: &Path) -> std::io::Result<()> {
         let json = serde_json::to_string_pretty(self)
             .map_err(|e| std::io::Error::new(ErrorKind::InvalidData, e))?;
         let tmp = path.with_extension("tmp");
         fs::write(&tmp, json)?;
-        fs::rename(tmp, path)
+        fs::rename(tmp, path)?;
+        if let Ok(mut guard) = title_overrides_cache().lock() {
+            if let Ok(meta) = fs::metadata(path) {
+                *guard = Some(CachedTitleOverrides {
+                    path: path.to_path_buf(),
+                    exists: true,
+                    modified: meta.modified().ok(),
+                    len: meta.len(),
+                    value: self.clone(),
+                });
+            } else {
+                *guard = None;
+            }
+        }
+        Ok(())
     }
 
     fn title_key(source: &str, id: &str) -> String {
@@ -702,5 +774,41 @@ mod tests {
         let error = TitleOverrides::parse(r#"{"entries":{"claude:broken":}"#)
             .expect_err("malformed title overrides must fail closed");
         assert_eq!(error.kind(), ErrorKind::InvalidData);
+    }
+
+    #[test]
+    fn load_from_path_caches_hits_and_invalidates_on_save_or_delete() {
+        let dir = std::env::temp_dir().join(format!(
+            "ccem-title-cache-test-{}-{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos()
+        ));
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("title_overrides.json");
+
+        assert!(TitleOverrides::load_from_path(&path).entries.is_empty());
+
+        let mut v1 = TitleOverrides::default();
+        v1.set("claude", "session-1", "First Title".into());
+        v1.save_locked_to_path(&path).unwrap();
+        assert_eq!(
+            TitleOverrides::load_from_path(&path).title("claude", "session-1"),
+            Some("First Title".into())
+        );
+
+        let mut v2 = TitleOverrides::default();
+        v2.set("claude", "session-1", "Second Title".into());
+        v2.save_locked_to_path(&path).unwrap();
+        assert_eq!(
+            TitleOverrides::load_from_path(&path).title("claude", "session-1"),
+            Some("Second Title".into())
+        );
+
+        fs::remove_file(&path).unwrap();
+        assert!(TitleOverrides::load_from_path(&path).entries.is_empty());
+        let _ = fs::remove_dir_all(&dir);
     }
 }

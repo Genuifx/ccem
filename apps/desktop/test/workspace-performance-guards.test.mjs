@@ -451,3 +451,52 @@ test('live session streaming keeps unrelated workspace UI out of each transcript
   assert.match(controls, /export const ComposerControls = memo\(/);
   assert.match(contextIndicator, /export const ContextWindowIndicator = memo\(/);
 });
+
+test('split-view panes, main-thread IPC, and active digest stay isolated and non-blocking', async () => {
+  const workspace = await readSource('src', 'pages', 'Workspace.tsx');
+  const nativeView = await readSource('src', 'components', 'workspace', 'WorkspaceNativeSessionView.tsx');
+  const transcriptList = await readSource('src', 'components', 'workspace', 'WorkspaceTranscriptList.tsx');
+  const indexCss = await readSource('src', 'index.css');
+  const libRs = await readSource('src-tauri', 'src', 'lib.rs');
+  const searchRs = await readSource('src-tauri', 'src', 'workspace_search.rs');
+
+  assert.match(transcriptList, /export const WorkspaceTranscriptList = memo\(/);
+  assert.match(transcriptList, /autoExpanded=\{false\}/);
+  assert.match(
+    workspace,
+    /if \(includeSelectedConversation && workspaceModeRef\.current === 'history'\)/,
+    'background workspace refresh must not reload history transcripts while in live or split mode',
+  );
+  assert.match(workspace, /useSplitWorkspaceSkillCaches/);
+  assert.match(workspace, /onRefreshSkills=\{handleRefreshNativeSessionSkills\}/);
+  assert.match(workspace, /handleOpenSessionKeyImplRef/);
+  assert.match(nativeView, /if \(!isVisible \|\| compact\)/);
+  assert.match(nativeView, /foldEventSubset\(todoEventsFoldRef\.current/);
+  assert.match(
+    nativeView,
+    /hasImmediateAttentionEvent\(batch\.events, hasActiveAttentionRef\.current\)/,
+  );
+  assert.match(indexCss, /\.workspace-split-pane\s*\{[^}]*contain:\s*layout paint;/s);
+  assert.match(indexCss, /\.workspace-thinking-shimmer\s*\{[^}]*will-change:\s*opacity;/s);
+  assert.match(
+    indexCss,
+    /@keyframes workspace-thinking-shimmer\s*\{\s*0%,\s*100%\s*\{\s*opacity:\s*0\.45;\s*\}\s*50%\s*\{\s*opacity:\s*0\.95;\s*\}\s*\}/,
+  );
+  for (const commandName of [
+    'get_native_session_summary',
+    'get_native_session_input_queue',
+    'get_native_session_events',
+    'get_workspace_git_snapshot',
+  ]) {
+    assert.match(
+      libRs,
+      new RegExp(`async fn ${commandName}\\([\\s\\S]*?tauri::async_runtime::spawn_blocking`),
+      `${commandName} must run off the main UI thread via spawn_blocking`,
+    );
+  }
+  assert.match(searchRs, /"\.worktrees"/);
+  assert.match(
+    searchRs,
+    /async fn get_workspace_recent_files\([\s\S]*?tauri::async_runtime::spawn_blocking/,
+  );
+});
