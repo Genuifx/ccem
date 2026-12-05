@@ -191,6 +191,33 @@ test('extractToolSummary formats Antigravity tool calls concisely', () => {
     }),
     '',
   );
+  assert.equal(
+    messageContentUtils.extractToolSummary('TaskOutput', {
+      task_id: 'a39176ad19efc6a53',
+      block: true,
+      timeout: 30000,
+    }),
+    'a39176ad19efc6a53',
+  );
+  assert.equal(
+    messageContentUtils.extractToolSummary('TaskOutput', {
+      summary: '{"task_id":"a39176ad19efc6a53","block":true,"timeout":30000}',
+    }),
+    'a39176ad19efc6a53',
+  );
+  assert.equal(
+    messageContentUtils.extractToolSummary('TaskOutput', {
+      summary: '{"task_id":"a39176ad19efc6a53","block":true,"ti...',
+    }),
+    'a39176ad19efc6a53',
+  );
+  assert.equal(
+    messageContentUtils.extractToolSummary('Agent', {
+      description: 'Audit split view',
+      subagent_type: 'research',
+    }),
+    'Audit split view',
+  );
 });
 
 test('disk-discovered agy sessions resolve providerSessionId and history deep links', () => {

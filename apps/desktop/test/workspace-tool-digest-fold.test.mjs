@@ -210,6 +210,7 @@ test('collapsed active digest exposes 1-line live preview and bounds initial exp
 
     const livePreview = container.querySelector('[data-workspace-digest-live-preview="true"]');
     assert.ok(livePreview, 'collapsed active digest should expose 1-line live step preview');
+    assert.doesNotMatch(livePreview.className, /\bpl-5\b/, 'live preview should left-align flush with digest header');
     assert.match(livePreview.textContent, /file-29\.ts/, 'live preview should reflect latest active step');
 
     mounted.click(livePreview);

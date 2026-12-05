@@ -201,9 +201,42 @@ function pickString(obj: Record<string, unknown>, ...keys: string[]): string {
   return '';
 }
 
+function parseInputSummaryObject(summary: string): Record<string, unknown> | null {
+  const trimmed = summary.trim();
+  if (!trimmed.startsWith('{')) return null;
+  try {
+    const parsed = JSON.parse(trimmed);
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      return parsed as Record<string, unknown>;
+    }
+  } catch {
+    // Live streaming `input_summary` values can be truncated JSON strings; recover complete string pairs.
+  }
+  const partial: Record<string, unknown> = {};
+  const stringPairRe = /"([A-Za-z0-9_]+)"\s*:\s*"((?:\\.|[^"\\])*)"/g;
+  let match: RegExpExecArray | null;
+  while ((match = stringPairRe.exec(trimmed)) !== null) {
+    try {
+      partial[match[1]] = JSON.parse(`"${match[2]}"`);
+    } catch {
+      partial[match[1]] = match[2];
+    }
+  }
+  return Object.keys(partial).length > 0 ? partial : null;
+}
+
+function truncateSummary(text: string, maxLen: number): string {
+  return text.length > maxLen ? `${text.slice(0, maxLen - 3)}...` : text;
+}
+
 export function extractToolSummary(name: string | undefined, input: unknown): string {
   if (!input || typeof input !== 'object') return '';
-  const obj = input as Record<string, unknown>;
+  const rawObj = input as Record<string, unknown>;
+  const rawKeys = Object.keys(rawObj);
+  const parsedSummary = rawKeys.length === 1 && typeof rawObj.summary === 'string'
+    ? parseInputSummaryObject(rawObj.summary)
+    : null;
+  const obj = parsedSummary ?? rawObj;
 
   switch (name) {
     case 'Read':
@@ -213,33 +246,62 @@ export function extractToolSummary(name: string | undefined, input: unknown): st
     case 'write_file':
     case 'edit_file': {
       const fp = pickString(obj, 'file_path', 'Path', 'path', 'summary');
-      if (!fp) return '';
+      if (!fp || fp.trimStart().startsWith('{')) return '';
       const parts = fp.split(/[/\\]/);
       return parts.length > 2 ? parts.slice(-2).join('/') : fp;
     }
     case 'Bash':
     case 'run_command': {
       const cmd = pickString(obj, 'toolSummary', 'command', 'CommandLine', 'summary');
-      return cmd.length > 60 ? `${cmd.slice(0, 57)}...` : cmd;
+      if (!cmd || cmd.trimStart().startsWith('{')) return '';
+      return truncateSummary(cmd, 60);
     }
     case 'Glob':
     case 'Grep': {
-      return pickString(obj, 'pattern', 'summary');
+      const pattern = pickString(obj, 'pattern', 'summary');
+      return pattern.trimStart().startsWith('{') ? '' : pattern;
     }
+    case 'Agent':
     case 'Task':
     case 'invoke_subagent': {
-      const desc = pickString(obj, 'Role', 'description', 'prompt', 'Prompt', 'summary');
-      return desc.length > 50 ? `${desc.slice(0, 47)}...` : desc;
+      const desc = pickString(obj, 'Role', 'description', 'subagent_type', 'prompt', 'Prompt', 'summary');
+      if (!desc || desc.trimStart().startsWith('{')) return '';
+      return truncateSummary(desc, 50);
+    }
+    case 'TaskOutput':
+    case 'TaskStop':
+    case 'manage_task': {
+      const action = pickString(obj, 'Action');
+      const taskId = pickString(obj, 'task_id', 'TaskId', 'shell_id', 'id');
+      if (action && taskId) {
+        return truncateSummary(`${action}: ${taskId}`, 50);
+      }
+      const target = taskId || action || pickString(obj, 'summary');
+      if (!target || target.trimStart().startsWith('{')) return '';
+      return truncateSummary(target, 50);
     }
     case 'WebFetch':
+    case 'WebSearch':
+    case 'ToolSearch':
     case 'search_web': {
       const target = pickString(obj, 'url', 'query', 'summary');
-      return target.length > 50 ? `${target.slice(0, 47)}...` : target;
+      if (!target || target.trimStart().startsWith('{')) return '';
+      return truncateSummary(target, 50);
+    }
+    case 'Skill': {
+      const skill = pickString(obj, 'skill', 'name', 'summary');
+      if (!skill || skill.trimStart().startsWith('{')) return '';
+      const args = pickString(obj, 'args');
+      return truncateSummary(args ? `${skill} ${args}` : skill, 50);
     }
     default: {
       for (const val of Object.values(obj)) {
         if (typeof val === 'string' && val.length > 0) {
-          return val.length > 50 ? `${val.slice(0, 47)}...` : val;
+          const trimmed = val.trim();
+          if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
+            continue;
+          }
+          return truncateSummary(val, 50);
         }
       }
       return '';

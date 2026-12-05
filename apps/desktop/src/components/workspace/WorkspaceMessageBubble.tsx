@@ -1171,7 +1171,7 @@ function WorkspaceToolDigestComponent({
           type="button"
           data-workspace-digest-live-preview="true"
           onClick={handleToggle}
-          className="flex w-full items-center gap-2 pb-2 pl-5 text-left"
+          className="-mt-0.5 flex w-full items-center gap-1.5 pb-2 text-left"
         >
           <span
             aria-hidden="true"
