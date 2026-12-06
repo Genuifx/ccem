@@ -1,6 +1,6 @@
 [package]
 name = "ccem-desktop"
-version = "2.120.0"
+version = "2.121.0"
 description = "CCEM Desktop Application"
 authors = ["Genuifx"]
 edition = "2021"

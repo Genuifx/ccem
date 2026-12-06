@@ -1,5 +1,11 @@
 # ccem
 
+## 2.121.0
+
+### Minor Changes
+
+- feat(cli): Antigravity desktop session creation with runtime stability fixes
+
 ## 2.120.0
 
 ### Minor Changes
