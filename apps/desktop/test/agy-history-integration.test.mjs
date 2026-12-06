@@ -243,6 +243,44 @@ test('extractToolSummary formats Antigravity tool calls concisely', () => {
     }),
     '',
   );
+  // '['-prefixed real Bash tests and Glob bracket expressions must remain visible,
+  // while truncated JSON object/array summaries stay hidden.
+  assert.equal(
+    messageContentUtils.extractToolSummary('Bash', {
+      summary: '[ -f package.json ] && npm test',
+    }),
+    '[ -f package.json ] && npm test',
+  );
+  assert.equal(
+    messageContentUtils.extractToolSummary('Bash', {
+      summary: '[[ -f package.json ]] && npm test',
+    }),
+    '[[ -f package.json ]] && npm test',
+  );
+  assert.equal(
+    messageContentUtils.extractToolSummary('Glob', {
+      summary: '[ab]*.ts',
+    }),
+    '[ab]*.ts',
+  );
+  assert.equal(
+    messageContentUtils.extractToolSummary('Glob', {
+      summary: '[0-9]*.ts',
+    }),
+    '[0-9]*.ts',
+  );
+  assert.equal(
+    messageContentUtils.extractToolSummary('Bash', {
+      summary: '[{"id":"1"',
+    }),
+    '',
+  );
+  assert.equal(
+    messageContentUtils.extractToolSummary('Read', {
+      summary: '["truncated',
+    }),
+    '',
+  );
 });
 
 test('disk-discovered agy sessions resolve providerSessionId and history deep links', () => {

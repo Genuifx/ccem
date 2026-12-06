@@ -290,3 +290,73 @@ test('subset fold appends in O(appended) without rescanning 5000 historical even
     await fs.rm(tempDir, { recursive: true, force: true });
   }
 });
+
+test('prefix pruning via pruneRawEventTail preserves completed background tasks across fold and subsequent appends', async () => {
+  const { fold, transcript, background, tempDir } = await importModules();
+  try {
+    const completedTask = {
+      task_id: 'bg-done-1',
+      tool_use_id: 'tool-bg-done-1',
+      task_type: 'bash',
+      description: 'long test run',
+      status: 'completed',
+      started_at: '2026-10-18T00:00:00.000Z',
+      updated_at: '2026-10-18T00:00:05.000Z',
+    };
+    const initial = [
+      event(1, { type: 'background_task_updated', task: completedTask }),
+    ];
+    let events = initial;
+    let foldState = fold.foldEventSubset(null, events, background.isBackgroundTaskEvent);
+    assert.equal(foldState.relevant.length, 1);
+
+    // Append 5,512 deltas so total reaches 5,513 (> RAW_TAIL_LIMIT=5000).
+    const tailDeltas = Array.from({ length: 5512 }, (_, index) => delta(index + 2));
+    events = transcript.appendSessionEvents(events, tailDeltas);
+    let checks = 0;
+    const countedBgFilter = (entry) => {
+      checks += 1;
+      return background.isBackgroundTaskEvent(entry);
+    };
+    foldState = fold.foldEventSubset(foldState, events, countedBgFilter);
+    assert.equal(checks, 5512);
+    assert.equal(foldState.relevant.length, 1);
+
+    // Prune head to RAW_TAIL_LIMIT (5,000), which drops seq=1 from the raw array.
+    const pruned = transcript.pruneRawEventTail(events, transcript.RAW_TAIL_LIMIT);
+    assert.equal(pruned.events.length, 5000);
+    assert.equal(pruned.events[0].seq, 514);
+
+    checks = 0;
+    const prunedFold = fold.foldEventSubset(foldState, pruned.events, countedBgFilter);
+    assert.equal(checks, 0, 'pruning already-folded head must not refilter surviving tail');
+    assert.equal(prunedFold.relevant.length, 1, 'completed background task must survive head pruning');
+
+    const derivedAfterPrune = background.deriveWorkspaceBackgroundTasks(
+      { background_tasks: undefined, last_event_seq: null },
+      prunedFold.relevant,
+    );
+    assert.deepEqual(derivedAfterPrune.recent.map((task) => [task.task_id, task.status]), [
+      ['bg-done-1', 'completed'],
+    ]);
+
+    // Subsequent streaming append after prune must stay O(|appended|) and retain history.
+    checks = 0;
+    const afterPruneAppend = transcript.appendSessionEvents(pruned.events, [delta(5514)]);
+    const appendedFold = fold.foldEventSubset(prunedFold, afterPruneAppend, countedBgFilter);
+    assert.equal(checks, 1);
+    assert.equal(appendedFold.relevant.length, 1);
+
+    // Combining prune + append in a single step before fold runs must also preserve history.
+    const batchedAfterPrune = transcript.appendSessionEvents(pruned.events, [delta(5515)]);
+    const directBatchFold = fold.foldEventSubset(foldState, batchedAfterPrune, countedBgFilter);
+    assert.equal(directBatchFold.relevant.length, 1);
+
+    // Authoritative replay replacement still bumps generation and resets fold cleanly.
+    const replayedTail = transcript.appendSessionEvents([], [delta(5515)], true);
+    const replayFold = fold.foldEventSubset(appendedFold, replayedTail, background.isBackgroundTaskEvent);
+    assert.equal(replayFold.relevant.length, 0);
+  } finally {
+    await fs.rm(tempDir, { recursive: true, force: true });
+  }
+});

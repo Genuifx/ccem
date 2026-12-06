@@ -231,7 +231,7 @@ function truncateSummary(text: string, maxLen: number): string {
 
 function isRawSummaryObjectLiteral(value: string): boolean {
   const trimmed = value.trimStart();
-  return trimmed.startsWith('{') || trimmed.startsWith('[');
+  return /^(?:\{\s*(?:"|\}|$)|\[\s*(?:\{\s*(?:"|\}|$)|"|\]$))/.test(trimmed);
 }
 
 function pickSummaryFallback(obj: Record<string, unknown>): string {

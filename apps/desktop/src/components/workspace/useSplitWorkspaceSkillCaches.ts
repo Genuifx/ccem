@@ -10,6 +10,20 @@ export interface WorkspaceSkillContext {
 }
 
 export const EMPTY_WORKSPACE_COMMANDS: WorkspaceCommand[] = [];
+export const EMPTY_INSTALLED_SKILLS: InstalledSkill[] = [];
+
+export function resolvePaneInstalledSkills(
+  isSplitPane: boolean,
+  skillsByContextKey: Record<string, InstalledSkill[]>,
+  entrySkillsContextKey: string,
+  activeSkillsContextKey: string,
+  workspaceInstalledSkills: InstalledSkill[],
+): InstalledSkill[] {
+  return (isSplitPane ? skillsByContextKey[entrySkillsContextKey] : undefined)
+    ?? (entrySkillsContextKey === activeSkillsContextKey
+      ? workspaceInstalledSkills
+      : EMPTY_INSTALLED_SKILLS);
+}
 
 export function toSkillsContextKey(context: WorkspaceSkillContext): string {
   return `${context.provider}:${context.codexIsolated ? '1' : '0'}:${context.workingDir ?? ''}`;

@@ -10,6 +10,7 @@ import type {
 } from '@/lib/tauri-ipc';
 import {
   copyEventReplayReplacement,
+  markEventPrefixPruned,
   normalizePromptConfirmationText,
   normalizePromptIdentityText,
   parsePromptTimestamp,
@@ -1968,8 +1969,12 @@ export function pruneRawEventTail(
   }
 
   const pruned = events.length - retained.length - limit;
+  const nextEvents = copyEventReplayReplacement(
+    events,
+    [...retained, ...events.slice(dropEnd)],
+  );
   return {
-    events: tagEventReplayReplacement([...retained, ...events.slice(dropEnd)]),
+    events: markEventPrefixPruned(nextEvents),
     seams,
     prunedCount: pruned,
   };

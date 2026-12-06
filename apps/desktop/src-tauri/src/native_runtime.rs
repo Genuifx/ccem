@@ -2608,6 +2608,18 @@ impl NativeRuntimeManager {
             last_error: None,
             router: options.router_record.clone(),
         };
+        self.launch_session_record_with_spawner(runtime_id, record, &options, |runtime_id, handle| {
+            self.spawn_helper(app, runtime_id, &options, handle)
+        })
+    }
+
+    fn launch_session_record_with_spawner(
+        &self,
+        runtime_id: String,
+        record: NativeSessionRecord,
+        options: &NativeSessionOptions,
+        spawn_helper: impl FnOnce(&str, Arc<NativeSessionHandle>) -> Result<(), String>,
+    ) -> Result<NativeSessionSummary, String> {
         let generation = self.allocate_handle_generation();
         if let (Some(manager), Some(router)) = (
             self.router_manager.get(),
@@ -2685,7 +2697,7 @@ impl NativeRuntimeManager {
                 options.initial_annotations.as_ref(),
                 None,
             )?;
-            self.spawn_helper(app, &runtime_id, &options, handle.clone())?;
+            spawn_helper(&runtime_id, handle.clone())?;
             self.summary_for(&runtime_id)
         })();
         match launch_result {
@@ -2698,6 +2710,9 @@ impl NativeRuntimeManager {
                 Ok(summary)
             }
             Err(error) => {
+                if let Some(manager) = self.router_manager.get() {
+                    manager.unregister_generation(&runtime_id, generation);
+                }
                 let _ = self.kill_child(&runtime_id);
                 let _ = self.remove_handle(&runtime_id);
                 let _ = self.remove_record(&runtime_id);
@@ -7709,11 +7724,21 @@ impl NativeRuntimeManager {
         app: AppHandle,
         runtime_id: &str,
     ) -> Result<Arc<NativeSessionHandle>, String> {
+        self.ensure_handle_with_reconnect(runtime_id, || {
+            self.reconnect_handle_locked(app, runtime_id, false)
+        })
+    }
+
+    fn ensure_handle_with_reconnect(
+        self: &Arc<Self>,
+        runtime_id: &str,
+        reconnect: impl FnOnce() -> Result<Arc<NativeSessionHandle>, String>,
+    ) -> Result<Arc<NativeSessionHandle>, String> {
         let transaction = self.lifecycle_transaction_lock(runtime_id)?;
         let _transaction = transaction
             .lock()
             .map_err(|_| "Failed to lock native helper lifecycle".to_string())?;
-        self.ensure_handle_locked(app, runtime_id)
+        self.ensure_handle_locked_with_reconnect(runtime_id, reconnect)
     }
 
     fn ensure_handle_locked(
@@ -7721,18 +7746,29 @@ impl NativeRuntimeManager {
         app: AppHandle,
         runtime_id: &str,
     ) -> Result<Arc<NativeSessionHandle>, String> {
+        self.ensure_handle_locked_with_reconnect(runtime_id, || {
+            self.reconnect_handle_locked(app, runtime_id, false)
+        })
+    }
+
+    fn ensure_handle_locked_with_reconnect(
+        self: &Arc<Self>,
+        runtime_id: &str,
+        reconnect: impl FnOnce() -> Result<Arc<NativeSessionHandle>, String>,
+    ) -> Result<Arc<NativeSessionHandle>, String> {
         if self.is_permission_quarantine_fenced(runtime_id) {
             return Err(format!(
                 "Native runtime {runtime_id} is quarantined after an incomplete permission update."
             ));
         }
-        if let Some(handle) = self
+        // Release the handles map guard before inspecting handle state or retiring.
+        let existing_handle = self
             .handles
             .lock()
             .map_err(|_| "Failed to lock native runtime handles".to_string())?
             .get(runtime_id)
-            .cloned()
-        {
+            .cloned();
+        if let Some(handle) = existing_handle {
             let durable_quarantine = handle
                 .record
                 .lock()
@@ -7753,20 +7789,20 @@ impl NativeRuntimeManager {
             .lock()
             .map_err(|_| "Failed to lock native runtime reconnect coordinator".to_string())?;
         self.reject_reconnect_during_handoff(runtime_id)?;
-        if let Some(handle) = self
+        let current_handle = self
             .handles
             .lock()
             .map_err(|_| "Failed to lock native runtime handles".to_string())?
             .get(runtime_id)
-            .cloned()
-        {
+            .cloned();
+        if let Some(handle) = current_handle {
             if handle.alive.load(Ordering::SeqCst) {
                 return Ok(handle);
             }
             self.retire_handle_if_current(runtime_id, &handle)?;
         }
 
-        self.reconnect_handle_locked(app, runtime_id, false)
+        reconnect()
     }
 
     fn reconnect_handle_locked(
@@ -11104,13 +11140,13 @@ impl NativeRuntimeManager {
             record.clone()
         };
 
-        if let Some(handle) = self
+        let handle = self
             .handles
             .lock()
             .map_err(|_| "Failed to lock native runtime handles".to_string())?
             .get(runtime_id)
-            .cloned()
-        {
+            .cloned();
+        if let Some(handle) = handle {
             if let Ok(mut record) = handle.record.lock() {
                 *record = updated_record;
             }
@@ -11223,13 +11259,13 @@ impl NativeRuntimeManager {
         &self,
         runtime_id: &str,
     ) -> Result<Option<NativeSessionSummary>, String> {
-        if let Some(handle) = self
+        let handle = self
             .handles
             .lock()
             .map_err(|_| "Failed to lock native runtime handles".to_string())?
             .get(runtime_id)
-            .cloned()
-        {
+            .cloned();
+        if let Some(handle) = handle {
             let mut summary = handle.summary();
             summary.lifecycle = self.lifecycle_projection(runtime_id);
             return Ok(Some(summary));
@@ -21098,6 +21134,131 @@ wait"#,
         assert!(
             manager.handles.lock().unwrap().get(runtime_id).is_none(),
             "failed insert_handle must not publish replacement handle"
+        );
+        let _ = std::fs::remove_dir_all(dir_as_db);
+    }
+
+    #[test]
+    fn ensure_handle_after_stop_retires_dead_handle_and_reconnects_without_self_deadlock() {
+        let runtime_id = format!(
+            "native-stop-reconnect-no-deadlock-{}",
+            Utc::now().timestamp_nanos_opt().unwrap_or_default()
+        );
+        let manager = Arc::new(manager_with_handle(&runtime_id));
+        manager
+            .update_record(&runtime_id, |record| {
+                record.env_name = crate::config::OFFICIAL_ENV_NAME.to_string();
+                record.status = "stopping".to_string();
+            })
+            .expect("set official env record for reconnect");
+        let old_handle = manager
+            .handles
+            .lock()
+            .unwrap()
+            .get(&runtime_id)
+            .cloned()
+            .expect("initial handle");
+        let old_generation = old_handle.generation;
+        // Post-Stop window: handle marked non-alive while still registered in `handles`.
+        old_handle.alive.store(false, Ordering::SeqCst);
+
+        let test_manager = Arc::clone(&manager);
+        let test_runtime_id = runtime_id.clone();
+        let (done_tx, done_rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let result = test_manager.ensure_handle_with_reconnect(&test_runtime_id, || {
+                test_manager
+                    .prepare_reconnect_handle_locked(&test_runtime_id, false, None)
+                    .map(|(handle, _)| handle)
+            });
+            let _ = done_tx.send(result);
+        });
+
+        let reconnected = done_rx
+            .recv_timeout(Duration::from_secs(5))
+            .expect("ensure_handle after stop must not self-deadlock on self.handles")
+            .expect("reconnect prepares replacement handle after retiring dead handle");
+        assert!(reconnected.generation > old_generation);
+        assert!(reconnected.alive.load(Ordering::SeqCst));
+        assert!(!old_handle.alive.load(Ordering::SeqCst));
+        let current = manager
+            .handles
+            .lock()
+            .unwrap()
+            .get(&runtime_id)
+            .cloned()
+            .expect("replacement handle published");
+        assert!(Arc::ptr_eq(&current, &reconnected));
+        assert!(
+            manager.reconnect_lock.try_lock().is_ok(),
+            "reconnect_lock must be released after ensure_handle completes"
+        );
+    }
+
+    #[test]
+    fn routed_spawn_failure_when_insert_handle_fails_unregisters_router_generation() {
+        let runtime_id = "native-routed-spawn-insert-failure";
+        let storage_namespace = test_manager_namespace(runtime_id);
+        let mut manager = manager_with_records(runtime_id, Vec::new());
+        let router_manager = Arc::new(RouterManager::new(RouterConfig::default()));
+        router_manager.set_ready(61_234);
+        manager
+            .set_router_manager(Arc::clone(&router_manager))
+            .expect("set router manager");
+        let dir_as_db = std::env::temp_dir().join(format!(
+            "ccem-routed-spawn-fail-event-log-{storage_namespace}.sqlite"
+        ));
+        std::fs::create_dir_all(&dir_as_db).expect("create directory blocking sqlite file");
+        manager.event_log = NativeEventLog::new(dir_as_db.clone());
+
+        let router = SessionRouterRecord {
+            session_key: "routed-spawn-fail-key".into(),
+            route_tag_nonce: "routed-spawn-fail-nonce".into(),
+            default_env: crate::config::OFFICIAL_ENV_NAME.into(),
+            bindings: HashMap::new(),
+            allowed_envs: vec![crate::config::OFFICIAL_ENV_NAME.into()],
+            source_profile_id: None,
+            profile_revision: None,
+            dynamic_routing: true,
+            revision: 0,
+            router_auth_capability: RouterAuthCapability::Oauth,
+            launch_transport: LaunchTransport::Routed,
+            launch_auth_kind: LaunchAuthKind::Oauth,
+            launch_default_env: crate::config::OFFICIAL_ENV_NAME.into(),
+            launch_model_pins: RouterModelPins::default(),
+            warnings: Vec::new(),
+        };
+        let mut record = native_record(runtime_id, "initializing", true);
+        record.env_name = crate::config::OFFICIAL_ENV_NAME.into();
+        record.router = Some(router.clone());
+
+        let mut options = native_session_options("dev", None);
+        options.env_name = crate::config::OFFICIAL_ENV_NAME.into();
+        options.router_record = Some(router);
+
+        let result = manager.launch_session_record_with_spawner(
+            runtime_id.to_string(),
+            record,
+            &options,
+            |_, _| unreachable!("spawn_helper must not run after insert_handle failure"),
+        );
+
+        assert!(
+            result.is_err(),
+            "startup must fail closed when insert_handle cannot read event log"
+        );
+        assert_eq!(
+            router_manager.route_count(),
+            0,
+            "failed routed startup must unregister its generation route"
+        );
+        assert!(
+            manager.handles.lock().unwrap().is_empty(),
+            "failed startup must leave no handle"
+        );
+        assert!(
+            !manager.has_record(runtime_id).expect("has_record"),
+            "failed startup must clean up its record"
         );
         let _ = std::fs::remove_dir_all(dir_as_db);
     }

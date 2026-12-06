@@ -18,7 +18,13 @@ async function importHarness() {
       contents: `
         import React, { act } from 'react';
         import { createRoot } from 'react-dom/client';
-        import { useSplitWorkspaceSkillCaches } from '@/components/workspace/useSplitWorkspaceSkillCaches';
+        import {
+          EMPTY_INSTALLED_SKILLS,
+          resolvePaneInstalledSkills,
+          useSplitWorkspaceSkillCaches,
+        } from '@/components/workspace/useSplitWorkspaceSkillCaches';
+
+        export { EMPTY_INSTALLED_SKILLS, resolvePaneInstalledSkills };
 
         export function mount(container, initialProps) {
           const root = createRoot(container);
@@ -222,6 +228,33 @@ test('unshown split pane invalidates cached skills and commands when global inst
   } finally {
     mounted?.unmount();
     dom.window.close();
+    await fs.rm(tempDir, { recursive: true, force: true });
+    stopEsbuild();
+  }
+});
+
+test('resolvePaneInstalledSkills returns empty list instead of active pane skills while reloading another pane context', async () => {
+  const { harness, tempDir } = await importHarness();
+  try {
+    const skillsA = [{ name: 'skill-project-a', description: 'A' }];
+    const skillsB = [{ name: 'skill-project-b', description: 'B' }];
+    const keyA = 'claude:0:/repo/a';
+    const keyB = 'claude:0:/repo/b';
+
+    assert.equal(
+      harness.resolvePaneInstalledSkills(true, {}, keyB, keyA, skillsA),
+      harness.EMPTY_INSTALLED_SKILLS,
+      'uncached pane B must not flash pane A skills',
+    );
+    assert.deepEqual(
+      harness.resolvePaneInstalledSkills(true, {}, keyA, keyA, skillsA),
+      skillsA,
+    );
+    assert.deepEqual(
+      harness.resolvePaneInstalledSkills(true, { [keyB]: skillsB }, keyB, keyA, skillsA),
+      skillsB,
+    );
+  } finally {
     await fs.rm(tempDir, { recursive: true, force: true });
     stopEsbuild();
   }

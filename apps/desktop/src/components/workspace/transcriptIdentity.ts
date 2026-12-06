@@ -175,6 +175,7 @@ export function promptTimestampsAreCompatible(
 }
 
 const REPLAY_REPLACEMENT_GEN_SYMBOL = Symbol.for('ccem.workspace.eventReplayReplacementGen');
+const EVENT_PREFIX_PRUNED_SYMBOL = Symbol.for('ccem.workspace.eventPrefixPruned');
 
 /** Stamp an event array with a monotonic replay-replacement generation marker. */
 export function tagEventReplayReplacement<T>(
@@ -204,8 +205,31 @@ export function readReplayReplacementGeneration<T>(events: T[]): number {
   ] ?? 0;
 }
 
-/** Propagate an existing replay-replacement generation marker onto an appended slice copy. */
+/** Mark an event array as having only dropped already-processed prefix entries via memory pruning. */
+export function markEventPrefixPruned<T>(events: T[]): T[] {
+  Object.defineProperty(events, EVENT_PREFIX_PRUNED_SYMBOL, {
+    value: true,
+    enumerable: false,
+    configurable: true,
+  });
+  return events;
+}
+
+/** Return true when `events` came from head-pruning rather than a replay replacement. */
+export function isEventPrefixPruned<T>(events: T[]): boolean {
+  return Boolean(
+    (events as unknown as Record<symbol, boolean | undefined>)[EVENT_PREFIX_PRUNED_SYMBOL],
+  );
+}
+
+/** Propagate replay generation and prefix-pruned markers onto a derived slice copy. */
 export function copyEventReplayReplacement<T>(previous: T[], next: T[]): T[] {
   const previousGen = readReplayReplacementGeneration(previous);
-  return previousGen > 0 ? tagEventReplayReplacement(next, previousGen) : next;
+  if (previousGen > 0) {
+    tagEventReplayReplacement(next, previousGen);
+  }
+  if (isEventPrefixPruned(previous)) {
+    markEventPrefixPruned(next);
+  }
+  return next;
 }

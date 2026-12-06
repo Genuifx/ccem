@@ -173,6 +173,7 @@ function toNativeProvider(source: string | null | undefined): NativeProvider {
 
 import {
   EMPTY_WORKSPACE_COMMANDS,
+  resolvePaneInstalledSkills,
   toSkillsContextKey,
   useSplitWorkspaceSkillCaches,
 } from '@/components/workspace/useSplitWorkspaceSkillCaches';
@@ -4976,7 +4977,13 @@ export function Workspace({
                       provider: entry.session.provider,
                       codexIsolated: entry.session.provider === 'codex' ? entry.session.codex_isolated ?? false : null,
                     });
-                    const entryInstalledSkills = (isSplitPane ? skillsByContextKey[entrySkillsContextKey] : undefined) ?? workspaceInstalledSkills;
+                    const entryInstalledSkills = resolvePaneInstalledSkills(
+                      isSplitPane,
+                      skillsByContextKey,
+                      entrySkillsContextKey,
+                      activeSkillsContextKey,
+                      workspaceInstalledSkills,
+                    );
                     const entryWorkspaceCommands = (isSplitPane ? commandsByContextKey[entrySkillsContextKey] : undefined)
                       ?? (entrySkillsContextKey === activeSkillsContextKey ? workspaceCommands : EMPTY_WORKSPACE_COMMANDS);
                     // Keep one stable element tree per entry so switching

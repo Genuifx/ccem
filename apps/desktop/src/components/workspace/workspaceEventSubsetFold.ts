@@ -1,5 +1,8 @@
 import type { SessionEventRecord } from '@/lib/tauri-ipc';
-import { readReplayReplacementGeneration } from './transcriptIdentity';
+import {
+  isEventPrefixPruned,
+  readReplayReplacementGeneration,
+} from './transcriptIdentity';
 import { selectEventAppendRange } from './workspaceEventTranscript';
 
 /**
@@ -29,6 +32,7 @@ export function foldEventSubset(
     return previous;
   }
   const replacementGeneration = readReplayReplacementGeneration(events);
+  const prefixPruned = isEventPrefixPruned(events);
   const consumedSeq = events[events.length - 1]?.seq ?? null;
   const firstEvent = events[0] ?? null;
   const lastEvent = events[events.length - 1] ?? null;
@@ -40,27 +44,30 @@ export function foldEventSubset(
       previous.consumedCount,
       previous.runtimeId,
     );
+    const prefixHeadMatches = firstEvent === previous.firstEvent || prefixPruned;
     if (
       selection.mode === 'idle'
       && (events.length === 0
-        || (firstEvent === previous.firstEvent && lastEvent === previous.lastConsumedEvent))
+        || (prefixHeadMatches && lastEvent === previous.lastConsumedEvent))
     ) {
       return {
         ...previous,
+        consumedCount: events.length,
+        firstEvent,
         lastEvents: events,
       };
     }
     if (selection.mode === 'append') {
       const prefixLength = events.length - selection.appended.length;
       const prefixBoundaryValid = prefixLength === 0
-        || (firstEvent === previous.firstEvent
+        || (prefixHeadMatches
           && events[prefixLength - 1] === previous.lastConsumedEvent);
       if (prefixBoundaryValid) {
         const added = selection.appended.filter(isRelevant);
         return {
           runtimeId: previous.runtimeId ?? selection.appended[0]?.runtime_id ?? null,
           consumedSeq,
-          consumedCount: previous.consumedCount + selection.appended.length,
+          consumedCount: prefixLength + selection.appended.length,
           relevant: added.length ? [...previous.relevant, ...added] : previous.relevant,
           lastEvents: events,
           replacementGeneration,
