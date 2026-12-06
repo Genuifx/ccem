@@ -5,7 +5,7 @@ description: Use when the user asks an agent to operate CCEM or CCEM Desktop, in
 
 # CCEM
 
-Use CCEM as the local control plane for Codex, Claude Code, and related desktop workflows. Prefer the `ccem` CLI JSON wrappers over direct files or ad hoc HTTP calls.
+Use CCEM as the local control plane for Codex, Claude Code, Antigravity (agy), and related desktop workflows. Prefer the `ccem` CLI JSON wrappers over direct files or ad hoc HTTP calls.
 
 ## Desktop Session Control
 
@@ -66,6 +66,14 @@ If the bridge is healthy and session creation was requested, use the desktop CLI
 
 ```bash
 ccem desktop create --provider codex --cwd /absolute/project/path --prompt "Task to run" --perm dev --effort low --open false --json
+```
+
+For Gemini through Antigravity, use provider `agy`. When a model is requested,
+check that Desktop health advertises `agy` in `taskModelSelection.providers`.
+For example, to create a Neon session with YOLO permissions:
+
+```bash
+ccem desktop create --provider agy --cwd /absolute/project/path --prompt "Task to run" --model gemini-4-neon --effort high --perm yolo --open false --json
 ```
 
 Use absolute working directories. Preserve the returned `runtimeId`, `sessionId`, and `ccem://` link when reporting progress or sending follow-up input.
