@@ -1,5 +1,11 @@
 # ccem
 
+## 2.122.0
+
+### Minor Changes
+
+- feat(desktop): message queue and mid-turn steer for AGY provider
+
 ## 2.121.0
 
 ### Minor Changes
