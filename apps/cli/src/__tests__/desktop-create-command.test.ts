@@ -104,6 +104,35 @@ describe('desktop create command route boundary', () => {
     expect(output.stderr).toEqual([]);
   });
 
+  it('dispatches Neon, effort and YOLO to an Antigravity-capable Desktop', async () => {
+    desktopControlMocks.request.mockResolvedValueOnce({
+      capabilities: { taskModelSelection: { version: 1, providers: ['agy'] } },
+    }).mockResolvedValueOnce({ runtimeId: 'neon-session' });
+    const output = await runDesktopCreate([
+      '--provider', 'agy', '--cwd', '/tmp/project', '--prompt', '开工',
+      '--model', 'gemini-4-neon', '--effort', 'high', '--perm', 'yolo', '--open', 'false', '--json',
+    ]);
+    expect(desktopControlMocks.request).toHaveBeenNthCalledWith(2, 'ccem.workspace.createSession',
+      expect.objectContaining({
+        provider: 'agy', model: 'gemini-4-neon', effort: 'high', permissionMode: 'yolo',
+        cwd: '/tmp/project', prompt: '开工', open: false,
+      }), desktopControlMocks.resolveDescriptor.mock.results[0].value);
+    expect(output.stdout.map(line => JSON.parse(line))).toEqual([{ runtimeId: 'neon-session' }]);
+    expect(output.stderr).toEqual([]);
+  });
+
+  it('declines an Antigravity model when Desktop only advertises Codex', async () => {
+    desktopControlMocks.request.mockResolvedValueOnce({
+      capabilities: { taskModelSelection: { version: 1, providers: ['codex'] } },
+    });
+    const output = await runDesktopCreate([
+      '--provider', 'agy', '--cwd', '/tmp/project', '--prompt', 'start', '--model', 'gemini-4-neon',
+    ]);
+    expect(desktopControlMocks.request).toHaveBeenCalledOnce();
+    expect(output.stderr.join(' ')).toContain('MODEL_SELECTION_UNSUPPORTED');
+    expect(process.exitCode).toBe(1);
+  });
+
   for (const health of [null, { ok: true },
     { capabilities: { taskModelSelection: { version: 2, providers: ['codex'] } } },
     { capabilities: { taskModelSelection: { version: 1, providers: ['claude'] } } },

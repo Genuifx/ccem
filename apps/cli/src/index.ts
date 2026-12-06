@@ -1435,15 +1435,15 @@ desktopCmd
 desktopCmd
   .command('create')
   .description('Create a workspace session in the running CCEM Desktop app')
-  .requiredOption('--provider <provider>', 'Agent provider: claude or codex')
+  .requiredOption('--provider <provider>', 'Agent provider: claude, codex, or agy (Antigravity)')
   .requiredOption('--cwd <path>', 'Working directory')
   .requiredOption('--prompt <text>', 'Initial prompt')
   .option('--env <name>', 'Environment name')
   .option('--perm <mode>', 'Permission mode')
   .option('--runtime-perm <mode>', 'Runtime permission mode')
   .option('--provider-session-id <id>', 'Provider session id to continue')
-  .option('--effort <level>', 'Codex effort level')
-  .option('--model <model>', 'Requested task model (Codex only)')
+  .option('--effort <level>', 'Codex or Antigravity effort level')
+  .option('--model <model>', 'Requested task model (Codex or Antigravity)')
   .option('--open <value>', 'Open the created session in Desktop (true/false)')
   .option('--route <key=env>', 'Add a session route binding (repeatable)', collectDesktopRoute, [])
   .option('--routes-json <json>', 'Session route bindings as a JSON object')
@@ -1451,22 +1451,22 @@ desktopCmd
   .action(async function(this: any) {
     const opts = this.opts();
     const provider = String(opts.provider).trim().toLowerCase();
-    if (provider !== 'claude' && provider !== 'codex') {
-      throw new Error("Unsupported provider. Use 'claude' or 'codex'.");
+    if (provider !== 'claude' && provider !== 'codex' && provider !== 'agy') {
+      throw new Error("Unsupported provider. Use 'claude', 'codex', or 'agy'.");
     }
     const model = validateDesktopTaskModel(provider, opts.model);
     // Pin discovery once so capability checks and creation cannot target different apps.
     const descriptor = model === undefined ? undefined : resolveDesktopControlDescriptor();
     const request = descriptor === undefined ? requestDesktopControl
       : (method: string, params?: unknown) => requestDesktopControl(method, params, descriptor);
-    if (model !== undefined) requireTaskModelCapability(await request('ccem.health'));
+    if (model !== undefined) requireTaskModelCapability(await request('ccem.health'), provider);
     const hasRouteOptions = opts.route.length > 0 || opts.routesJson !== undefined;
     const routes = provider === 'claude'
       ? parseDesktopRoutes(opts.route, opts.routesJson)
       : undefined;
-    if (provider === 'codex' && hasRouteOptions) {
+    if (provider !== 'claude' && hasRouteOptions) {
       console.error(chalk.yellow(
-        'Warning: Codex sessions do not support routing; --route and --routes-json were ignored.',
+        `Warning: ${provider === 'codex' ? 'Codex' : 'Antigravity'} sessions do not support routing; --route and --routes-json were ignored.`,
       ));
     }
     const result = await request('ccem.workspace.createSession', {

@@ -5,7 +5,7 @@ description: Use when the user asks an agent to operate CCEM or CCEM Desktop, in
 
 # CCEM
 
-Use CCEM as the local control plane for Codex, Claude Code, and related desktop workflows. Prefer the `ccem` CLI JSON wrappers over direct files or ad hoc HTTP calls.
+Use CCEM as the local control plane for Codex, Claude Code, Antigravity (agy), and related desktop workflows. Prefer the `ccem` CLI JSON wrappers over direct files or ad hoc HTTP calls.
 
 ## Desktop Session Control
 
@@ -69,6 +69,21 @@ ccem desktop create --provider codex --cwd /absolute/project/path --prompt "Task
 ```
 
 Use absolute working directories. Preserve the returned `runtimeId`, `sessionId`, and `ccem://` link when reporting progress or sending follow-up input.
+
+### Resolve Antigravity model names
+
+When the user names an Antigravity model (for example, “用 Neon” or “用 Carbon”),
+run `agy models` locally and resolve the name from its current ID and display-name
+columns. Model lookup alone does not create a session.
+
+- Match case-insensitively by exact ID or display name first, then by whole name tokens. A bare Gemini family name such as Neon or Carbon selects the regular Gemini family. Select the Orchestrator variant only when explicitly requested. Its display name may contain a family name absent from its ID.
+- Follow Desktop's grouping: when the same base ID has multiple distinct effort suffixes, pass the base ID as `--model` and the requested suffix as `--effort`. A fully specified variant ID counts as an explicit effort. If no effort was requested, use the first effort advertised for that family, preserving catalog order. For a standalone entry, pass its exact ID and omit `--effort`.
+- If discovery fails, the requested effort is unavailable, or the name still has zero or multiple matches, explain the issue and show relevant available choices. A unique match needs no confirmation or full ID from the user.
+
+When session creation is requested, check that Desktop health advertises `agy` in
+`taskModelSelection.providers`. Use `ccem desktop create --provider agy` with
+the resolved model and effort, preserving the requested permissions. Report the
+selected model and effort in the result.
 
 ### Read sessions in the background by default
 
