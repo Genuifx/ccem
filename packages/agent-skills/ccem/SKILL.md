@@ -68,15 +68,22 @@ If the bridge is healthy and session creation was requested, use the desktop CLI
 ccem desktop create --provider codex --cwd /absolute/project/path --prompt "Task to run" --perm dev --effort low --open false --json
 ```
 
-For Gemini through Antigravity, use provider `agy`. When a model is requested,
-check that Desktop health advertises `agy` in `taskModelSelection.providers`.
-For example, to create a Neon session with YOLO permissions:
-
-```bash
-ccem desktop create --provider agy --cwd /absolute/project/path --prompt "Task to run" --model gemini-4-neon --effort high --perm yolo --open false --json
-```
-
 Use absolute working directories. Preserve the returned `runtimeId`, `sessionId`, and `ccem://` link when reporting progress or sending follow-up input.
+
+### Resolve Antigravity model names
+
+When the user names an Antigravity model (for example, “用 Neon” or “用 Carbon”),
+run `agy models` locally and resolve the name from its current ID and display-name
+columns. Model lookup alone does not create a session.
+
+- Match case-insensitively by exact ID or display name first, then by whole name tokens. A bare Gemini family name such as Neon or Carbon selects the regular Gemini family. Select the Orchestrator variant only when explicitly requested. Its display name may contain a family name absent from its ID.
+- Follow Desktop's grouping: when the same base ID has multiple distinct effort suffixes, pass the base ID as `--model` and the requested suffix as `--effort`. A fully specified variant ID counts as an explicit effort. If no effort was requested, use the first effort advertised for that family, preserving catalog order. For a standalone entry, pass its exact ID and omit `--effort`.
+- If discovery fails, the requested effort is unavailable, or the name still has zero or multiple matches, explain the issue and show relevant available choices. A unique match needs no confirmation or full ID from the user.
+
+When session creation is requested, check that Desktop health advertises `agy` in
+`taskModelSelection.providers`. Use `ccem desktop create --provider agy` with
+the resolved model and effort, preserving the requested permissions. Report the
+selected model and effort in the result.
 
 ### Read sessions in the background by default
 
