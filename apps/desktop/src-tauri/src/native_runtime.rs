@@ -321,6 +321,10 @@ fn app_termination_requires_idle_freeze(provider: NativeProvider) -> bool {
     provider == NativeProvider::Claude
 }
 
+const fn provider_uses_managed_input_queue(provider: NativeProvider) -> bool {
+    matches!(provider, NativeProvider::Claude | NativeProvider::Agy)
+}
+
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum NativeTransport {
@@ -3309,13 +3313,13 @@ impl NativeRuntimeManager {
             return Ok(());
         }
 
-        let claude_managed = self
+        let queue_managed = self
             .records
             .lock()
             .map_err(|_| "Failed to lock native runtime records".to_string())?
             .get(runtime_id)
-            .is_some_and(|record| record.provider == NativeProvider::Claude);
-        if claude_managed {
+            .is_some_and(|record| provider_uses_managed_input_queue(record.provider));
+        if queue_managed {
             let status = self
                 .records
                 .lock()
@@ -3404,14 +3408,14 @@ impl NativeRuntimeManager {
         }
 
         self.send_user_message_admitted(
-            app.ok_or("Non-Claude queue submission requires an app handle")?,
+            app.ok_or("Direct prompt submission requires an app handle")?,
             runtime_id,
             text,
             display_text,
             images,
             annotations.as_ref(),
             client_message_id,
-            claude_managed,
+            queue_managed,
             None,
             None,
             true,
@@ -3420,7 +3424,7 @@ impl NativeRuntimeManager {
     }
 
     /// Post-admission body of `send_user_message`. `command_id` is set only
-    /// for coordinator-managed (Claude) sessions.
+    /// for coordinator-managed (`claude` / `agy`) sessions.
     #[allow(clippy::too_many_arguments)]
     fn send_user_message_admitted(
         self: &Arc<Self>,
@@ -3431,7 +3435,7 @@ impl NativeRuntimeManager {
         images: Option<&Vec<PromptImage>>,
         annotations: Option<&Vec<SessionPromptAnnotation>>,
         client_message_id: Option<&str>,
-        claude_managed: bool,
+        coordinator_managed: bool,
         command_id_override: Option<&str>,
         admission_attempt: Option<u64>,
         append_user_prompt_event_after_write: bool,
@@ -3452,7 +3456,7 @@ impl NativeRuntimeManager {
         }
         // Admission is deliberately after ensure_handle: reconnect establishes
         // the helper incarnation first, so it cannot erase the new command.
-        let command_id = if claude_managed {
+        let command_id = if coordinator_managed {
             Some(
                 match (command_id_override, admission_attempt) {
                     (Some(command_id), Some(admission_attempt)) => {
@@ -3676,9 +3680,9 @@ impl NativeRuntimeManager {
             .get(runtime_id)
             .map(|record| record.provider)
             .ok_or_else(|| format!("Native runtime {runtime_id} not found"))?;
-        if provider != NativeProvider::Claude {
+        if !provider_uses_managed_input_queue(provider) {
             return Err(format!(
-                "Native runtime {runtime_id} does not use the managed Claude input queue"
+                "Native runtime {runtime_id} does not use the managed input queue"
             ));
         }
         Ok(self.input_queue.snapshot(runtime_id))
@@ -3703,9 +3707,9 @@ impl NativeRuntimeManager {
             .get(runtime_id)
             .map(|record| record.provider)
             .ok_or_else(|| format!("Native runtime {runtime_id} not found"))?;
-        if provider != NativeProvider::Claude {
+        if !provider_uses_managed_input_queue(provider) {
             return Err(format!(
-                "Native runtime {runtime_id} does not use the managed Claude input queue"
+                "Native runtime {runtime_id} does not use the managed input queue"
             ));
         }
 
@@ -6760,173 +6764,17 @@ impl NativeRuntimeManager {
             errors.push(error);
         }
 
-        if provider == NativeProvider::Claude {
-            let expected_command_id = expected_command_id
-                .map(str::trim)
-                .filter(|value| !value.is_empty());
-            if let Some(expected_command_id) = expected_command_id {
-                let projection = self.lifecycle.projection(runtime_id);
-                let active_command_id = projection
-                    .as_ref()
-                    .and_then(|projection| projection.active_command_id.as_deref());
-                if active_command_id != Some(expected_command_id) {
-                    if active_command_id.is_none()
-                        && self
-                            .input_queue
-                            .remove_dispatch(runtime_id, expected_command_id)
-                            .is_some()
-                    {
-                        self.lifecycle.note_queue_changed(runtime_id);
-                        if let Err(error) = self.append_lifecycle_event(
-                            runtime_id,
-                            "not_started_prompt_cancelled",
-                            format!(
-                                "User stopped prompt {expected_command_id} after its helper retired before the write started."
-                            ),
-                        ) {
-                            errors.push(error);
-                        }
-                        return if errors.is_empty() {
-                            Ok(())
-                        } else {
-                            Err(errors.join("; "))
-                        };
-                    }
-                    return Err(format!(
-                        "STALE_INTERRUPT_TARGET: expected active command {expected_command_id}, found {}",
-                        active_command_id.unwrap_or("none")
-                    ));
-                }
-
-                // An ambiguous pipe write may have left a partial JSON frame,
-                // so this helper cannot be trusted to parse the interrupt that
-                // would reconcile the command. Exact user Stop authorizes
-                // retiring this owned generation, provided doing so cannot
-                // terminate known background work, then abandoning only the
-                // matching uncertain command.
-                if matches!(
-                    projection
-                        .as_ref()
-                        .and_then(|projection| projection.active_phase.as_deref()),
-                    Some("uncertain" | "protocol_error")
-                ) {
-                    self.reject_background_task_termination(
-                        runtime_id,
-                        "abandon this delivery-uncertain foreground command",
-                        false,
-                    )?;
-                    if let Some(handle) = stop_handle.as_ref() {
-                        self.retire_handle_if_current(runtime_id, handle)?;
-                    }
-                }
-
-                let abandon_decision = self
-                    .lifecycle
-                    .abandon_retired_command(runtime_id, expected_command_id);
-                if matches!(abandon_decision, LifecycleDecision::Released { .. }) {
-                    if self
-                        .input_queue
-                        .remove_dispatch(runtime_id, expected_command_id)
-                        .is_some()
-                    {
-                        self.lifecycle.note_queue_changed(runtime_id);
-                    }
-                    if let Err(error) = self.apply_lifecycle_decision(runtime_id, &abandon_decision)
-                    {
-                        errors.push(error);
-                    }
-                    if let Err(error) = self.append_lifecycle_event(
-                        runtime_id,
-                        "uncertain_command_abandoned",
-                        format!(
-                            "User stopped unresolved command {expected_command_id} after its helper generation retired."
-                        ),
-                    ) {
-                        errors.push(error);
-                    }
-                    return if errors.is_empty() {
-                        Ok(())
-                    } else {
-                        Err(errors.join("; "))
-                    };
-                }
-            }
-            if let Some(handle) = stop_handle {
-                // Invalidate pending and later tool requests immediately at Stop
-                // admission, before provider interruption ACK/result arrives.
-                *handle.handoff_cancelled_command.lock().map_err(|_| "Failed to cancel pending handoffs")? =
-                    self.lifecycle.projection(runtime_id).and_then(|p| p.active_command_id);
-                match self.write_to_live_child_outcome(
-                    &handle,
-                    &HelperInputCommand::InterruptTurn {
-                        expected_command_id,
-                    },
-                ) {
-                    LiveWriteOutcome::Written => {
-                        if let Err(error) = self.append_lifecycle_event(
-                            runtime_id,
-                            "interrupt_written",
-                            format!(
-                                "Native helper generation {} accepted foreground interrupt command. expected_command_id={}",
-                                handle.generation,
-                                expected_command_id.unwrap_or("-")
-                            ),
-                        ) {
-                            errors.push(error);
-                        }
-                    }
-                    LiveWriteOutcome::NotStarted(error) => errors.push(error),
-                    LiveWriteOutcome::StartedUnknown(error) => errors.push(format!(
-                        "INTERRUPT_DELIVERY_UNCERTAIN: interrupt may have reached the helper ({error})"
-                    )),
-                }
-            } else {
-                errors.push(format!(
-                    "Native runtime {runtime_id} helper is not connected"
-                ));
-            }
-            return if errors.is_empty() {
-                Ok(())
-            } else {
-                Err(errors.join("; "))
-            };
-        }
-
-        if provider == NativeProvider::Agy && !self.app_termination_in_progress.load(Ordering::SeqCst) {
-            if let Some(handle) = stop_handle {
-                match self.write_to_live_child_outcome(
-                    &handle,
-                    &HelperInputCommand::InterruptTurn {
-                        expected_command_id: None,
-                    },
-                ) {
-                    LiveWriteOutcome::Written => {
-                        if let Err(error) = self.append_lifecycle_event(
-                            runtime_id,
-                            "interrupt_written",
-                            format!(
-                                "Native helper generation {} accepted foreground interrupt command. expected_command_id=-",
-                                handle.generation,
-                            ),
-                        ) {
-                            errors.push(error);
-                        }
-                    }
-                    LiveWriteOutcome::NotStarted(error) => errors.push(error),
-                    LiveWriteOutcome::StartedUnknown(error) => errors.push(format!(
-                        "INTERRUPT_DELIVERY_UNCERTAIN: interrupt may have reached the helper ({error})"
-                    )),
-                }
-            } else {
-                errors.push(format!(
-                    "Native runtime {runtime_id} helper is not connected"
-                ));
-            }
-            return if errors.is_empty() {
-                Ok(())
-            } else {
-                Err(errors.join("; "))
-            };
+        if provider == NativeProvider::Claude
+            || (provider == NativeProvider::Agy
+                && !self.app_termination_in_progress.load(Ordering::SeqCst))
+        {
+            return self.interrupt_managed_foreground_turn(
+                runtime_id,
+                provider,
+                stop_handle,
+                expected_command_id,
+                &mut errors,
+            );
         }
 
         // Do not report completion or retire the generation if owned tools
@@ -6964,6 +6812,157 @@ impl NativeRuntimeManager {
             if let Err(error) = self.retire_current_handle_locked(runtime_id) {
                 errors.push(error);
             }
+        }
+        if errors.is_empty() {
+            Ok(())
+        } else {
+            Err(errors.join("; "))
+        }
+    }
+
+    /// Exact-command foreground interruption shared by coordinator-managed
+    /// providers (`claude` and `agy`). Keeps the helper process alive while
+    /// validating ownership, retiring uncertain generations, and forwarding
+    /// `interrupt_turn`.
+    fn interrupt_managed_foreground_turn(
+        &self,
+        runtime_id: &str,
+        provider: NativeProvider,
+        stop_handle: Option<Arc<NativeSessionHandle>>,
+        expected_command_id: Option<&str>,
+        errors: &mut Vec<String>,
+    ) -> Result<(), String> {
+        let expected_command_id = expected_command_id
+            .map(str::trim)
+            .filter(|value| !value.is_empty());
+        if let Some(expected_command_id) = expected_command_id {
+            let projection = self.lifecycle.projection(runtime_id);
+            let active_command_id = projection
+                .as_ref()
+                .and_then(|projection| projection.active_command_id.as_deref());
+            if active_command_id != Some(expected_command_id) {
+                if active_command_id.is_none()
+                    && self
+                        .input_queue
+                        .remove_dispatch(runtime_id, expected_command_id)
+                        .is_some()
+                {
+                    self.lifecycle.note_queue_changed(runtime_id);
+                    if let Err(error) = self.append_lifecycle_event(
+                        runtime_id,
+                        "not_started_prompt_cancelled",
+                        format!(
+                            "User stopped prompt {expected_command_id} after its helper retired before the write started."
+                        ),
+                    ) {
+                        errors.push(error);
+                    }
+                    return if errors.is_empty() {
+                        Ok(())
+                    } else {
+                        Err(errors.join("; "))
+                    };
+                }
+                return Err(format!(
+                    "STALE_INTERRUPT_TARGET: expected active command {expected_command_id}, found {}",
+                    active_command_id.unwrap_or("none")
+                ));
+            }
+
+            // An ambiguous pipe write may have left a partial JSON frame,
+            // so this helper cannot be trusted to parse the interrupt that
+            // would reconcile the command. Exact user Stop authorizes
+            // retiring this owned generation, provided doing so cannot
+            // terminate known background work, then abandoning only the
+            // matching uncertain command.
+            if matches!(
+                projection
+                    .as_ref()
+                    .and_then(|projection| projection.active_phase.as_deref()),
+                Some("uncertain" | "protocol_error")
+            ) {
+                if provider == NativeProvider::Claude {
+                    self.reject_background_task_termination(
+                        runtime_id,
+                        "abandon this delivery-uncertain foreground command",
+                        false,
+                    )?;
+                }
+                if let Some(handle) = stop_handle.as_ref() {
+                    self.retire_handle_if_current(runtime_id, handle)?;
+                }
+            }
+
+            let abandon_decision = self
+                .lifecycle
+                .abandon_retired_command(runtime_id, expected_command_id);
+            if matches!(abandon_decision, LifecycleDecision::Released { .. }) {
+                if self
+                    .input_queue
+                    .remove_dispatch(runtime_id, expected_command_id)
+                    .is_some()
+                {
+                    self.lifecycle.note_queue_changed(runtime_id);
+                }
+                if let Err(error) = self.apply_lifecycle_decision(runtime_id, &abandon_decision) {
+                    errors.push(error);
+                }
+                if let Err(error) = self.append_lifecycle_event(
+                    runtime_id,
+                    "uncertain_command_abandoned",
+                    format!(
+                        "User stopped unresolved command {expected_command_id} after its helper generation retired."
+                    ),
+                ) {
+                    errors.push(error);
+                }
+                return if errors.is_empty() {
+                    Ok(())
+                } else {
+                    Err(errors.join("; "))
+                };
+            }
+        }
+        if let Some(handle) = stop_handle {
+            if provider == NativeProvider::Claude {
+                // Invalidate pending and later tool requests immediately at Stop
+                // admission, before provider interruption ACK/result arrives.
+                *handle
+                    .handoff_cancelled_command
+                    .lock()
+                    .map_err(|_| "Failed to cancel pending handoffs")? =
+                    self.lifecycle
+                        .projection(runtime_id)
+                        .and_then(|p| p.active_command_id);
+            }
+            match self.write_to_live_child_outcome(
+                &handle,
+                &HelperInputCommand::InterruptTurn {
+                    expected_command_id,
+                },
+            ) {
+                LiveWriteOutcome::Written => {
+                    if let Err(error) = self.append_lifecycle_event(
+                        runtime_id,
+                        "interrupt_written",
+                        format!(
+                            "Native helper generation {} accepted foreground interrupt command. expected_command_id={}",
+                            handle.generation,
+                            expected_command_id.unwrap_or("-")
+                        ),
+                    ) {
+                        errors.push(error);
+                    }
+                }
+                LiveWriteOutcome::NotStarted(error) => errors.push(error),
+                LiveWriteOutcome::StartedUnknown(error) => errors.push(format!(
+                    "INTERRUPT_DELIVERY_UNCERTAIN: interrupt may have reached the helper ({error})"
+                )),
+            }
+        } else {
+            errors.push(format!(
+                "Native runtime {runtime_id} helper is not connected"
+            ));
         }
         if errors.is_empty() {
             Ok(())
@@ -8131,7 +8130,7 @@ impl NativeRuntimeManager {
             .initial_images
             .as_ref()
             .is_some_and(|images| !images.is_empty());
-        let initial_command_id = if options.provider == NativeProvider::Claude
+        let initial_command_id = if provider_uses_managed_input_queue(options.provider)
             && (has_initial_text || has_initial_images)
         {
             Some(
@@ -8171,7 +8170,7 @@ impl NativeRuntimeManager {
             todo_snapshot_seed: todo_snapshot_seed.as_ref(),
             router: helper_router_init.as_ref(),
         };
-        if options.provider == NativeProvider::Claude {
+        if provider_uses_managed_input_queue(options.provider) {
             self.initializing_runtimes
                 .lock()
                 .map_err(|_| "Failed to lock native initialization fences".to_string())?
@@ -8781,10 +8780,21 @@ impl NativeRuntimeManager {
             let dropped = self.input_queue.clear(runtime_id);
             if dropped > 0 {
                 self.lifecycle.note_queue_changed(runtime_id);
+                let provider_label = self
+                    .records
+                    .lock()
+                    .ok()
+                    .and_then(|records| records.get(runtime_id).map(|r| r.provider))
+                    .map(|provider| match provider {
+                        NativeProvider::Agy => "Antigravity",
+                        NativeProvider::Codex => "Codex",
+                        NativeProvider::Claude => "Claude",
+                    })
+                    .unwrap_or("Claude");
                 let _ = self.set_last_error(
                     runtime_id,
                     format!(
-                        "Claude initialization failed before {dropped} queued prompt(s) could be sent; resend them in a new task."
+                        "{provider_label} initialization failed before {dropped} queued prompt(s) could be sent; resend them in a new task."
                     ),
                 );
             }

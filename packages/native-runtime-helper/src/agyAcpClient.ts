@@ -282,6 +282,15 @@ export class AgyAcpClient {
     return Boolean(this.child && !this.closed && this.child.exitCode === null && this.child.signalCode === null);
   }
 
+  get canWrite(): boolean {
+    return Boolean(
+      this.child
+      && this.isAlive
+      && !this.child.stdin.destroyed
+      && !this.child.stdin.writableEnded,
+    );
+  }
+
   get initializeResult(): AcpInitializeResult | null {
     return this.initializedResult;
   }

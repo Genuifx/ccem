@@ -108,6 +108,23 @@ test('Plan approval uses one backend transaction and updates optimistic mode onl
   assert.match(responseTransaction, /wait_for_interactive_ack/);
 });
 
+test('Claude and Antigravity share managed input queue and coordinator processing', async () => {
+  const { selectNativeSessionProcessing, supportsManagedInputQueue } = await importNativeSessionProjection();
+  assert.equal(supportsManagedInputQueue('claude'), true);
+  assert.equal(supportsManagedInputQueue('agy'), true);
+  assert.equal(supportsManagedInputQueue('codex'), false);
+  assert.equal(supportsManagedInputQueue('opencode'), false);
+
+  let fallbackCalls = 0;
+  const fallback = () => {
+    fallbackCalls += 1;
+    return true;
+  };
+  assert.equal(selectNativeSessionProcessing({ active_command_id: 'agy-cmd-1' }, fallback, 'agy'), true);
+  assert.equal(selectNativeSessionProcessing({ active_command_id: null }, fallback, 'agy'), false);
+  assert.equal(fallbackCalls, 0);
+});
+
 test('Codex and OpenCode keep provider processing with empty coordinator projection', async () => {
   const { selectNativeSessionProcessing } = await importNativeSessionProjection();
   for (const provider of ['codex', 'opencode']) {

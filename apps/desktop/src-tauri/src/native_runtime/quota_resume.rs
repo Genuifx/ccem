@@ -95,7 +95,8 @@ impl QuotaMonitor {
             SessionEventPayload::Lifecycle { stage, .. }
                 if matches!(
                     stage.as_str(),
-                    "prompt_send_requested"
+                    "prompt_queued"
+                        | "prompt_send_requested"
                         | "turn_started"
                         | "stop_requested"
                         | "interrupted"
@@ -281,7 +282,7 @@ impl NativeRuntimeManager {
     }
 
     fn dispatch_agy_quota_resume(
-        &self,
+        self: &Arc<Self>,
         runtime_id: &str,
         handle: &Arc<NativeSessionHandle>,
         seq: u64,
@@ -307,6 +308,9 @@ impl NativeRuntimeManager {
             || self
                 .reject_query_mutation_during_transition(runtime_id, "continue after quota reset")
                 .is_err();
+        if self.input_queue.count(runtime_id) > 0 {
+            return Ok(false);
+        }
         let mut monitor = handle
             .quota_resume
             .as_ref()
@@ -323,20 +327,61 @@ impl NativeRuntimeManager {
         if record.pending_settings_request_id.is_some() || record.status != "ready" {
             return Ok(false);
         }
+        drop(monitor);
+        let command_id = match self.lifecycle.admit_prompt(runtime_id, handle.generation) {
+            Ok(id) => id,
+            Err(
+                crate::native_session_coordinator::AdmissionError::Busy { .. }
+                | crate::native_session_coordinator::AdmissionError::SettingsPending { .. },
+            ) => return Ok(false),
+            Err(error) => return Err(error.to_message()),
+        };
+        let mut monitor = handle
+            .quota_resume
+            .as_ref()
+            .unwrap()
+            .lock()
+            .map_err(|_| LOCK_ERROR)?;
         if !monitor.claim(seq, Utc::now()) {
+            drop(monitor);
+            self.lifecycle
+                .abandon_admission(runtime_id, handle.generation, &command_id);
             return Ok(true);
         }
         drop(monitor);
         let client_id = format!("agy-quota-{seq}");
-        self.write_to_live_child(
+        match self.write_to_live_child_outcome(
             handle,
             &HelperInputCommand::Prompt {
                 text: CONTINUE_PROMPT,
-                command_id: None,
+                command_id: Some(&command_id),
                 client_message_ids: Some(std::slice::from_ref(&client_id)),
                 images: None,
             },
-        )?;
+        ) {
+            LiveWriteOutcome::Written => {
+                self.schedule_command_admission_deadline(
+                    runtime_id,
+                    handle.generation,
+                    &command_id,
+                    0,
+                );
+            }
+            LiveWriteOutcome::NotStarted(error) => {
+                self.lifecycle
+                    .abandon_admission(runtime_id, handle.generation, &command_id);
+                return Err(error);
+            }
+            LiveWriteOutcome::StartedUnknown(error) => {
+                self.lifecycle.mark_delivery_uncertain(
+                    runtime_id,
+                    handle.generation,
+                    &command_id,
+                    error.clone(),
+                );
+                return Err(format!("DELIVERY_UNCERTAIN: {error}"));
+            }
+        }
         self.append_user_prompt_event(runtime_id, CONTINUE_PROMPT, None, None, Some(&client_id))?;
         Ok(true)
     }

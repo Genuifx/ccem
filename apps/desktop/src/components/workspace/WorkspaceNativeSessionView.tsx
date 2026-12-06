@@ -117,7 +117,10 @@ import {
   isPlanExitApprovalText,
   type NativeSessionAttentionState,
 } from './workspaceNativeAttention';
-import { selectNativeSessionProcessing } from './workspaceNativeSessionProjection';
+import {
+  selectNativeSessionProcessing,
+  supportsManagedInputQueue,
+} from './workspaceNativeSessionProjection';
 import {
   partitionNativeQueuedPromptPresentation,
   reconcileNativeQueuedPrompts,
@@ -1679,6 +1682,7 @@ const WorkspaceNativeSessionViewContent = memo(function WorkspaceNativeSessionVi
   }));
   const queueSnapshotRequestSeqRef = useRef(0);
   const cancellingNativeQueuedPromptIdsRef = useRef<Set<string>>(new Set());
+  const pendingQueuedSendPromisesRef = useRef<Map<string, Promise<boolean>>>(new Map());
   const queuedMessages = queuedState.runtimeId === session.runtime_id ? queuedState.messages : [];
   const queuedStateRef = useRef(queuedState);
   const queuedFlushLeaseRef = useRef<{
@@ -2338,6 +2342,8 @@ const WorkspaceNativeSessionViewContent = memo(function WorkspaceNativeSessionVi
     gitSnapshotRequestSeqRef.current += 1;
     setGitSnapshot(null);
     setIsRefreshingGitSnapshot(false);
+    cancellingNativeQueuedPromptIdsRef.current.clear();
+    pendingQueuedSendPromisesRef.current.clear();
     recentFilesRequestSeqRef.current += 1;
     setRecentFiles(null);
   }, [
@@ -3476,8 +3482,8 @@ const WorkspaceNativeSessionViewContent = memo(function WorkspaceNativeSessionVi
     });
   }, [events.length, isVisible, messages.length]);
 
-  // Managed Claude ownership replaces status heuristics; other providers keep
-  // their own runtime processing and interruption contract.
+  // Managed queue ownership replaces status heuristics for queue-managed
+  // providers; other providers keep their own runtime processing contract.
   const isProcessingTurn = selectNativeSessionProcessing(
     session.lifecycle,
     () => shouldTreatNativeSessionAsProcessing(session.status, events),
@@ -3538,15 +3544,16 @@ const WorkspaceNativeSessionViewContent = memo(function WorkspaceNativeSessionVi
     || Boolean(attentionState.terminalPrompt)
     || attentionState.prompts.some((entry) => entry.prompt.prompt_type !== 'plan_exit')
     || hasBackgroundTaskPanel;
+  const isQueueManagedProvider = supportsManagedInputQueue(session.provider);
   const canStopForeground = session.lifecycle?.active_command_id != null
-    || (session.provider !== 'claude' && isProcessingTurn);
+    || (!isQueueManagedProvider && isProcessingTurn);
   const canResumeTerminal = onResumeTerminal != null
     && isTerminalStatus(session.status)
     && session.lifecycle?.active_command_id == null;
   // Ended and not resumable here: the composer turns into "new session".
   const isTerminalLocked = isTerminalStatus(session.status) && !canResumeTerminal;
   const canSend = !isSending
-    && !(session.provider !== 'claude' && isProcessingTurn)
+    && !(!isQueueManagedProvider && isProcessingTurn)
     && !isTerminalLocked
     && (composerHasDraft || sessionAnnotations.pendingAnnotations.length > 0);
   const canUseFileRestorePoints = session.provider === 'claude'
@@ -3693,10 +3700,18 @@ const WorkspaceNativeSessionViewContent = memo(function WorkspaceNativeSessionVi
     };
 
     setIsSending(true);
-    if (options?.queuedBehindTurn) {
+    let resolveQueuedSend: (sent: boolean) => void = () => {};
+    const queuedSendPromise = options?.queuedBehindTurn
+      ? new Promise<boolean>((resolve) => {
+          resolveQueuedSend = resolve;
+        })
+      : null;
+    if (options?.queuedBehindTurn && queuedSendPromise) {
       // A snapshot started before this submit cannot authoritatively classify
-      // the newly-created optimistic row.
+      // the newly-created optimistic row, and cancelling or steering must wait
+      // until the IPC enqueue settles.
       queueSnapshotRequestSeqRef.current += 1;
+      pendingQueuedSendPromisesRef.current.set(clientMessageId, queuedSendPromise);
     }
     setLocalUserPrompts((previous) => [...previous, promptEntry]);
 
@@ -3709,13 +3724,21 @@ const WorkspaceNativeSessionViewContent = memo(function WorkspaceNativeSessionVi
         annotations.length > 0 ? annotations : undefined,
         clientMessageId,
       );
+      resolveQueuedSend(true);
     } catch (error) {
       console.error('Failed to send native session input:', error);
       setLocalUserPrompts((previous) =>
         previous.filter((prompt) => prompt.id !== promptEntry.id),
       );
+      resolveQueuedSend(false);
       throw error;
     } finally {
+      if (
+        queuedSendPromise
+        && pendingQueuedSendPromisesRef.current.get(clientMessageId) === queuedSendPromise
+      ) {
+        pendingQueuedSendPromisesRef.current.delete(clientMessageId);
+      }
       // Submission is complete once the backend accepts or rejects it. The
       // projection refresh below is best-effort and must not keep the composer
       // locked or turn an accepted queue item into a retried duplicate.
@@ -4183,7 +4206,7 @@ const WorkspaceNativeSessionViewContent = memo(function WorkspaceNativeSessionVi
   ]);
 
   const handleSend = useCallback(async (payload?: ComposerSubmitPayload): Promise<ComposerSubmitResult> => {
-    if (isSending || (session.provider !== 'claude' && isProcessingTurn)) {
+    if (isSending || (!isQueueManagedProvider && isProcessingTurn)) {
       return false;
     }
 
@@ -4320,6 +4343,7 @@ const WorkspaceNativeSessionViewContent = memo(function WorkspaceNativeSessionVi
     hasQuickReplyPrompt,
     flushQueuedMessages,
     isProcessingTurn,
+    isQueueManagedProvider,
     isSending,
     planExitApprovalPrompt,
     sendPromptBatch,
@@ -4408,7 +4432,7 @@ const WorkspaceNativeSessionViewContent = memo(function WorkspaceNativeSessionVi
   // refreshes make admission, cancellation and uncertain delivery converge
   // instead of leaving a stale queued badge after the queue changes.
   useEffect(() => {
-    if (session.provider !== 'claude') {
+    if (!isQueueManagedProvider) {
       return;
     }
     const requestSeq = queueSnapshotRequestSeqRef.current + 1;
@@ -4454,11 +4478,11 @@ const WorkspaceNativeSessionViewContent = memo(function WorkspaceNativeSessionVi
     };
   }, [
     getNativeSessionInputQueue,
+    isQueueManagedProvider,
     pollEvents,
     session.lifecycle?.active_command_id,
     session.lifecycle?.queue_count,
     session.lifecycle?.state_revision,
-    session.provider,
     session.runtime_id,
     session.status,
   ]);
@@ -4480,10 +4504,19 @@ const WorkspaceNativeSessionViewContent = memo(function WorkspaceNativeSessionVi
       return;
     }
 
+    const targetRuntimeId = session.runtime_id;
     cancellingNativeQueuedPromptIdsRef.current.add(clientMessageId);
     void (async () => {
+      const pendingSend = pendingQueuedSendPromisesRef.current.get(clientMessageId);
+      if (pendingSend) {
+        const enqueued = await pendingSend;
+        if (!enqueued) {
+          cancellingNativeQueuedPromptIdsRef.current.delete(clientMessageId);
+          return;
+        }
+      }
       try {
-        await cancelNativeSessionQueuedInput(session.runtime_id, clientMessageId);
+        await cancelNativeSessionQueuedInput(targetRuntimeId, clientMessageId);
       } catch (error) {
         console.error('Failed to cancel native queued prompt:', error);
         toast.error(t('workspace.composerCancelQueuedFailed'));
@@ -4543,6 +4576,8 @@ const WorkspaceNativeSessionViewContent = memo(function WorkspaceNativeSessionVi
 
   const steeringRef = useRef(false);
   const [isSteering, setIsSteering] = useState(false);
+  const latestActiveCommandIdRef = useRef<string | null>(session.lifecycle?.active_command_id ?? null);
+  latestActiveCommandIdRef.current = session.lifecycle?.active_command_id ?? null;
   const handleStop = useCallback(async (source = 'native_session_stop_button') => {
     setIsStopping(true);
     try {
@@ -4565,9 +4600,13 @@ const WorkspaceNativeSessionViewContent = memo(function WorkspaceNativeSessionVi
     steeringRef.current = true;
     setIsSteering(true);
     // Capture the clicked turn. A delayed rejection must never stop its successor.
-    const expectedCommandId = session.lifecycle?.active_command_id;
+    const clickedCommandId = session.lifecycle?.active_command_id ?? null;
     try {
-      const outcome = session.provider === 'claude' && expectedCommandId
+      if (pendingQueuedSendPromisesRef.current.size > 0) {
+        await Promise.allSettled([...pendingQueuedSendPromisesRef.current.values()]);
+      }
+      const expectedCommandId = clickedCommandId ?? latestActiveCommandIdRef.current;
+      const outcome = isQueueManagedProvider && expectedCommandId
         ? await steerNativeSessionInputQueue(session.runtime_id, expectedCommandId)
         : 'fallback';
       if (outcome === 'fallback') {
@@ -4583,7 +4622,7 @@ const WorkspaceNativeSessionViewContent = memo(function WorkspaceNativeSessionVi
       steeringRef.current = false;
       setIsSteering(false);
     }
-  }, [pollEvents, refreshSummary, session.lifecycle?.active_command_id, session.provider,
+  }, [pollEvents, refreshSummary, session.lifecycle?.active_command_id, isQueueManagedProvider,
     session.runtime_id, steerNativeSessionInputQueue, stopNativeSession, t]);
 
   const handleStopBackgroundTask = useCallback(async (taskId: string) => {
@@ -4773,7 +4812,7 @@ const WorkspaceNativeSessionViewContent = memo(function WorkspaceNativeSessionVi
 
   const hasComposerDraft = composerHasDraft;
   const hasComposerInput = hasComposerDraft || sessionAnnotations.pendingAnnotations.length > 0;
-  const shouldGuideModel = session.provider === 'claude'
+  const shouldGuideModel = isQueueManagedProvider
     && !isTerminalStatus(session.status)
     && hasComposerInput
     && (isProcessingTurn || hasHardBlockingAttention);
@@ -4932,7 +4971,7 @@ const WorkspaceNativeSessionViewContent = memo(function WorkspaceNativeSessionVi
         primaryActionDisabled={
           !hasComposerInput && canStopForeground
               ? isStopping
-            : session.provider !== 'claude' && isProcessingTurn
+            : !isQueueManagedProvider && isProcessingTurn
               ? true
             : isTerminalLocked
               ? false
@@ -5072,7 +5111,7 @@ const WorkspaceNativeSessionViewContent = memo(function WorkspaceNativeSessionVi
         )}
         secondaryActions={(
           <>
-            {hasComposerInput && session.provider !== 'claude' && canStopForeground ? (
+            {hasComposerInput && !isQueueManagedProvider && canStopForeground ? (
               <Button type="button" size="icon" variant="ghost" aria-label={t('workspace.nativeStop')}
                 disabled={isStopping} onClick={() => void handleStop()}>
                 <ProcessingActionIcon stopping={isStopping} />

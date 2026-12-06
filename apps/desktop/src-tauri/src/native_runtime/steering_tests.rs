@@ -1010,3 +1010,118 @@ fn steer_receipt_autodrain_never_clears_or_bypasses_initialization_fence() {
     assert_eq!(manager.input_queue.count(runtime_id), 1);
     assert!(prompts(&manager, runtime_id).is_empty());
 }
+
+fn agy_running_manager(runtime_id: &str) -> (Arc<NativeRuntimeManager>, u64) {
+    let manager = Arc::new(super::super::tests::manager_with_handle(runtime_id));
+    {
+        let mut records = manager.records.lock().unwrap();
+        let record = records.get_mut(runtime_id).unwrap();
+        record.provider = NativeProvider::Agy;
+        record.env_name = "Antigravity".to_string();
+        record.browser_actor_id =
+            super::super::legacy_browser_actor_id(NativeProvider::Agy, runtime_id);
+    }
+    let incarnation = manager
+        .handles
+        .lock()
+        .unwrap()
+        .get(runtime_id)
+        .unwrap()
+        .generation;
+    manager.lifecycle.note_incarnation(runtime_id, incarnation);
+    let capabilities = vec!["msg_lifecycle_v1".to_string(), "ccem_steer_v1".to_string()];
+    manager
+        .lifecycle
+        .note_session_meta(runtime_id, incarnation, Some("agy-sess-steer"), Some(&capabilities), Some(GEN));
+    manager
+        .lifecycle
+        .admit_prompt_with_id(runtime_id, incarnation, ROOT)
+        .unwrap();
+    emit_lifecycle(&manager, runtime_id, "command_admitted", ROOT, GEN, ROOT);
+    emit_lifecycle(&manager, runtime_id, "sdk_command_state", ROOT, GEN, "started");
+    (manager, incarnation)
+}
+
+#[test]
+fn agy_managed_queue_snapshot_cancel_and_steer_keep_root_ownership() {
+    let runtime_id = "agy-steer-queue-ops";
+    let (manager, incarnation) = agy_running_manager(runtime_id);
+
+    enqueue(&manager, runtime_id, "client-agy-1", "steered agy prompt", None, Some(ROOT));
+    enqueue(&manager, runtime_id, "client-agy-2", "cancelled agy prompt", None, Some(ROOT));
+    enqueue(&manager, runtime_id, "client-agy-slash", "/compact", None, None);
+
+    let snapshot = manager.input_queue_snapshot(runtime_id).unwrap();
+    assert_eq!(snapshot.len(), 3);
+    assert_eq!(
+        manager.cancel_pending_queued_input(runtime_id, "client-agy-2").unwrap(),
+        2
+    );
+
+    let outcome = manager
+        .steer_queued_with(runtime_id, incarnation, ROOT, |command| {
+            let json = serde_json::to_value(command).unwrap();
+            assert_eq!(json["type"], "steer_prompt");
+            assert_eq!(json["expected_command_id"], ROOT);
+            assert_eq!(json["expected_query_generation"], GEN);
+            assert_eq!(json["client_message_ids"], serde_json::json!(["client-agy-1"]));
+            let steer_id = json["command_id"].as_str().unwrap();
+            emit_lifecycle(&manager, runtime_id, "steer_admitted", steer_id, GEN, ROOT);
+            LiveWriteOutcome::Written
+        })
+        .unwrap();
+
+    assert_eq!(outcome, "injected");
+    assert_root_owned(&manager, runtime_id);
+    assert_eq!(prompts(&manager, runtime_id), vec![("client-agy-1".into(), "steered agy prompt".into())]);
+    assert_eq!(
+        manager.steer_queued_with(runtime_id, incarnation, ROOT, |_| {
+            panic!("slash command head must fall back without writing steer_prompt")
+        }).unwrap(),
+        "fallback"
+    );
+}
+
+#[test]
+fn agy_exact_stop_forwards_expected_command_id_and_rejects_stale_turn() {
+    let runtime_id = "agy-exact-stop-fence";
+    let (manager, _incarnation) = agy_running_manager(runtime_id);
+
+    let mut helper = std::process::Command::new("/bin/sh");
+    helper
+        .arg("-c")
+        .arg("IFS= read -r line; printf '%s\\n' \"$line\"");
+    let (mut events, child) = super::super::spawn_native_helper_process(helper).unwrap();
+    let handle = manager.handles.lock().unwrap().get(runtime_id).unwrap().clone();
+    *handle.child.lock().unwrap() = Some(child);
+
+    manager
+        .stop_session_from_expected(runtime_id, Some("composer_queue_steer"), Some(ROOT))
+        .expect("exact stop on active agy command should succeed");
+
+    let parsed: serde_json::Value = tauri::async_runtime::block_on(async {
+        loop {
+            match events.recv().await.expect("helper output") {
+                tauri_plugin_shell::process::CommandEvent::Stdout(bytes) => {
+                    break serde_json::from_slice::<serde_json::Value>(&bytes).unwrap()
+                }
+                tauri_plugin_shell::process::CommandEvent::Error(error) => {
+                    panic!("helper error: {error}")
+                }
+                _ => {}
+            }
+        }
+    });
+    assert_eq!(parsed["type"], "interrupt_turn");
+    assert_eq!(parsed["expected_command_id"], ROOT);
+    assert!(manager.records.lock().unwrap()[runtime_id].is_active);
+
+    emit_lifecycle(&manager, runtime_id, "sdk_command_state", ROOT, GEN, "completed");
+    let stale_err = manager
+        .stop_session_from_expected(runtime_id, Some("composer_queue_steer"), Some(ROOT))
+        .unwrap_err();
+    assert!(
+        stale_err.contains("STALE_INTERRUPT_TARGET"),
+        "expected STALE_INTERRUPT_TARGET, got: {stale_err}"
+    );
+}

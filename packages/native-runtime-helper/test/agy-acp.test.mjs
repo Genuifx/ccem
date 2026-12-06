@@ -21,6 +21,7 @@ async function launchAgyHelper(t, options = {}) {
     AGY_FIXTURE_LOG: logFile,
     AGY_FIXTURE_SCENARIO: options.scenario ?? 'default',
     ...(options.version ? { AGY_FIXTURE_VERSION: options.version } : {}),
+    ...(options.fixtureEnv ?? {}),
     ...(options.parentEnv ?? {}),
   };
   if (!options.parentEnv) {
@@ -512,4 +513,210 @@ test('agy acp dynamic model and effort switching clamps initial effort, hot-swap
   const log = await h.readFixtureLog();
   const spawns = log.filter((entry) => entry.event === 'spawn');
   assert.equal(spawns.length, 1, 'live agy model/effort switching must not respawn agy acp');
+});
+
+test('agy FullLifecycle emits capabilities, initialization_settled, command_admitted, and rejects overlapping prompt when busy', async (t) => {
+  const h = await launchAgyHelper(t, { scenario: 'mid_turn_steer' });
+
+  h.send({
+    ...h.baseInit,
+    initial_prompt: 'Start initial lifecycle turn',
+    initial_command_id: 'cmd-init-1',
+    initial_client_message_ids: ['client-init-1'],
+  });
+
+  const sessionMeta = await h.wait((o) => o.type === 'session_meta');
+  assert.deepEqual(sessionMeta.capabilities, ['msg_lifecycle_v1', 'ccem_steer_v1']);
+  assert.equal(sessionMeta.query_generation, 1);
+
+  await h.wait((o) => o.type === 'event' && o.payload.type === 'lifecycle' && o.payload.stage === 'initialization_settled');
+  await h.wait((o) => o.type === 'event' && o.payload.type === 'lifecycle' && o.payload.stage === 'command_admitted' && o.payload.command_id === 'cmd-init-1');
+  await h.wait((o) => o.type === 'event' && o.payload.type === 'tool_use_started' && o.payload.tool_use_id === 'call-steer-1');
+
+  h.send({
+    type: 'prompt',
+    command_id: 'cmd-busy-2',
+    client_message_ids: ['client-busy-2'],
+    text: 'Must be rejected while busy',
+  });
+  const rejected = await h.wait(
+    (o) => o.type === 'event' && o.payload.type === 'lifecycle' && o.payload.stage === 'command_rejected' && o.payload.command_id === 'cmd-busy-2',
+  );
+  assert.match(rejected.payload.detail, /foreground_busy/);
+
+  h.send({
+    type: 'interrupt_turn',
+    expected_command_id: 'cmd-init-1',
+  });
+  await h.wait(
+    (o) => o.type === 'event' && o.payload.type === 'lifecycle' && o.payload.stage === 'sdk_command_state' && o.payload.command_id === 'cmd-init-1' && o.payload.detail === 'cancelled',
+  );
+});
+
+test('agy mid-turn steer_prompt chains prompt in active turn, preserves root ownership, and sums turn usage', async (t) => {
+  const h = await launchAgyHelper(t, { scenario: 'mid_turn_steer' });
+
+  h.send({ ...h.baseInit });
+  await h.wait((o) => o.type === 'event' && o.payload.type === 'lifecycle' && o.payload.stage === 'initialization_settled');
+
+  h.send({
+    type: 'prompt',
+    command_id: 'cmd-root',
+    client_message_ids: ['client-root'],
+    text: 'Check repo before steering',
+  });
+  await h.wait((o) => o.type === 'event' && o.payload.type === 'tool_use_started' && o.payload.tool_use_id === 'call-steer-1');
+
+  h.send({
+    type: 'steer_prompt',
+    command_id: 'steer-1',
+    expected_command_id: 'cmd-root',
+    expected_query_generation: 1,
+    client_message_ids: ['client-steer-1'],
+    text: 'Focus on STEER_OK',
+  });
+
+  await h.wait((o) => o.type === 'event' && o.payload.type === 'lifecycle' && o.payload.stage === 'steer_admitted' && o.payload.command_id === 'steer-1');
+  await h.wait((o) => o.type === 'event' && o.payload.type === 'lifecycle' && o.payload.stage === 'steer_command_state' && o.payload.command_id === 'steer-1' && o.payload.detail === 'completed');
+  await h.wait((o) => o.type === 'event' && o.payload.type === 'lifecycle' && o.payload.stage === 'sdk_command_state' && o.payload.command_id === 'cmd-root' && o.payload.detail === 'completed');
+
+  const events = h.outputs.filter((o) => o.type === 'event').map((o) => o.payload);
+  const steerStates = events
+    .filter((e) => e.type === 'lifecycle' && e.stage === 'steer_command_state' && e.command_id === 'steer-1')
+    .map((e) => e.detail);
+  assert.deepEqual(steerStates, ['queued', 'started', 'completed']);
+
+  const assistantText = events
+    .filter((e) => e.type === 'assistant_chunk')
+    .map((e) => e.text)
+    .join('');
+  assert.match(assistantText, /Steered reply: Focus on STEER_OK/);
+
+  const tokenUsageEvents = events.filter((e) => e.type === 'token_usage');
+  assert.equal(tokenUsageEvents.length, 1);
+  assert.equal(tokenUsageEvents[0].scope, 'turn_total');
+  assert.equal(tokenUsageEvents[0].input_tokens, 1400);
+  assert.equal(tokenUsageEvents[0].output_tokens, 140);
+  assert.equal(tokenUsageEvents[0].cache_read_tokens, 1100);
+
+  const completedOp = events.find(
+    (e) => e.type === 'input_operation' && e.stage === 'completed' && e.command_id === 'cmd-root',
+  );
+  assert.deepEqual(completedOp?.client_message_ids, ['client-root', 'client-steer-1']);
+
+  const turnMetrics = events.filter((e) => e.type === 'turn_metrics');
+  assert.equal(turnMetrics.length, 1);
+  assert.equal(turnMetrics[0].output_tokens, 140);
+
+  const rootCompletions = events.filter(
+    (e) => e.type === 'lifecycle' && e.stage === 'sdk_command_state' && e.command_id === 'cmd-root' && e.detail === 'completed',
+  );
+  assert.equal(rootCompletions.length, 1);
+});
+
+test('agy steer_rejected enforces slash command, expected_command_id, and deferred respawn preconditions before advancing generation', async (t) => {
+  const h = await launchAgyHelper(t, {
+    scenario: 'mid_turn_steer',
+    fixtureEnv: { AGY_FIXTURE_STEP1_MS: '250' },
+  });
+
+  h.send({ ...h.baseInit });
+  await h.wait((o) => o.type === 'event' && o.payload.type === 'lifecycle' && o.payload.stage === 'initialization_settled');
+
+  h.send({
+    type: 'prompt',
+    command_id: 'cmd-root-pre',
+    client_message_ids: ['client-root-pre'],
+    text: 'Run long step',
+  });
+  await h.wait((o) => o.type === 'event' && o.payload.type === 'tool_use_started' && o.payload.tool_use_id === 'call-steer-1');
+
+  h.send({
+    type: 'steer_prompt',
+    command_id: 'steer-slash',
+    expected_command_id: 'cmd-root-pre',
+    expected_query_generation: 1,
+    client_message_ids: ['client-slash'],
+    text: '/compact',
+  });
+  await h.wait((o) => o.type === 'event' && o.payload.type === 'lifecycle' && o.payload.stage === 'steer_rejected' && o.payload.command_id === 'steer-slash');
+
+  h.send({
+    type: 'steer_prompt',
+    command_id: 'steer-mismatch',
+    expected_command_id: 'wrong-command',
+    expected_query_generation: 1,
+    client_message_ids: ['client-mismatch'],
+    text: 'Mismatch target',
+  });
+  await h.wait((o) => o.type === 'event' && o.payload.type === 'lifecycle' && o.payload.stage === 'steer_rejected' && o.payload.command_id === 'steer-mismatch');
+
+  h.send({
+    type: 'update_settings',
+    request_id: 'req-yolo-defer',
+    perm_mode: 'yolo',
+  });
+  const deferAck = await h.wait((o) => o.type === 'settings_update_result' && o.request_id === 'req-yolo-defer');
+  assert.equal(deferAck.outcome, 'deferred');
+
+  h.send({
+    type: 'steer_prompt',
+    command_id: 'steer-pending-settings',
+    expected_command_id: 'cmd-root-pre',
+    expected_query_generation: 1,
+    client_message_ids: ['client-pending-settings'],
+    text: 'Should defer to next generation',
+  });
+  await h.wait((o) => o.type === 'event' && o.payload.type === 'lifecycle' && o.payload.stage === 'steer_rejected' && o.payload.command_id === 'steer-pending-settings');
+
+  const metaGen2 = await h.wait((o) => o.type === 'session_meta' && o.query_generation === 2);
+  const completedIdx = h.outputs.findIndex(
+    (o) => o.type === 'event' && o.payload.type === 'lifecycle' && o.payload.stage === 'sdk_command_state' && o.payload.command_id === 'cmd-root-pre' && o.payload.detail === 'completed',
+  );
+  const metaGen2Idx = h.outputs.indexOf(metaGen2);
+  assert.ok(completedIdx >= 0 && metaGen2Idx > completedIdx, 'generation bump must occur only after root completion');
+});
+
+test('agy interrupt_turn validates expected_command_id and marks active steer cancelled without steer_failed', async (t) => {
+  const h = await launchAgyHelper(t, {
+    scenario: 'mid_turn_steer',
+    fixtureEnv: { AGY_FIXTURE_HOLD_AFTER_STEER: '1' },
+  });
+
+  h.send({ ...h.baseInit });
+  await h.wait((o) => o.type === 'event' && o.payload.type === 'lifecycle' && o.payload.stage === 'initialization_settled');
+
+  h.send({
+    type: 'prompt',
+    command_id: 'cmd-cancel-root',
+    client_message_ids: ['client-cancel-root'],
+    text: 'Run step before cancel',
+  });
+  await h.wait((o) => o.type === 'event' && o.payload.type === 'tool_use_started' && o.payload.tool_use_id === 'call-steer-1');
+
+  h.send({
+    type: 'interrupt_turn',
+    expected_command_id: 'wrong-root-id',
+  });
+  await h.wait((o) => o.type === 'event' && o.payload.type === 'lifecycle' && o.payload.stage === 'interrupt_target_mismatch' && o.payload.command_id === 'wrong-root-id');
+
+  h.send({
+    type: 'steer_prompt',
+    command_id: 'steer-cancel-1',
+    expected_command_id: 'cmd-cancel-root',
+    expected_query_generation: 1,
+    client_message_ids: ['client-steer-cancel'],
+    text: 'Steer then cancel',
+  });
+  await h.wait((o) => o.type === 'event' && o.payload.type === 'lifecycle' && o.payload.stage === 'steer_command_state' && o.payload.command_id === 'steer-cancel-1' && o.payload.detail === 'started');
+
+  h.send({
+    type: 'interrupt_turn',
+    expected_command_id: 'cmd-cancel-root',
+  });
+  await h.wait((o) => o.type === 'event' && o.payload.type === 'lifecycle' && o.payload.stage === 'steer_command_state' && o.payload.command_id === 'steer-cancel-1' && o.payload.detail === 'cancelled');
+  await h.wait((o) => o.type === 'event' && o.payload.type === 'lifecycle' && o.payload.stage === 'sdk_command_state' && o.payload.command_id === 'cmd-cancel-root' && o.payload.detail === 'cancelled');
+
+  const steerFailed = h.outputs.filter((o) => o.type === 'event' && o.payload.type === 'lifecycle' && o.payload.stage === 'steer_failed');
+  assert.equal(steerFailed.length, 0);
 });

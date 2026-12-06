@@ -63,6 +63,39 @@ type ActiveAgyPermissionWaiter = {
   cancel: () => void;
 };
 
+type SteeredAgyPromptEntry = {
+  commandId: string;
+  promise: Promise<AcpPromptResult>;
+  settledBeforeHandoff: boolean;
+};
+
+type ActiveAgyTurnState = {
+  rootCommandId: string;
+  queryGeneration: number;
+  client: AgyAcpClient;
+  sessionId: string;
+  promptInFlight: boolean;
+  steeredChain: SteeredAgyPromptEntry[];
+};
+
+export type AgySteerPromptCommand = {
+  command_id: string;
+  expected_command_id: string;
+  expected_query_generation: number;
+  text: string;
+  images?: PromptImage[] | null;
+  client_message_ids?: string[];
+};
+
+type AgyTurnUsageAccumulator = {
+  hasUsage: boolean;
+  inputTokens: number;
+  outputTokens: number;
+  cacheReadTokens: number;
+  cacheCreationTokens: number;
+  totalCostUsd: number | null;
+};
+
 function readObject(value: unknown): Record<string, unknown> | null {
   if (!value || typeof value !== 'object' || Array.isArray(value)) {
     return null;
@@ -290,12 +323,27 @@ export class AgyRuntime {
   private readonly startedTools = new Map<string, StartedToolState>();
   private readonly completedTools = new Set<string>();
   private readonly activePermissions = new Map<string, ActiveAgyPermissionWaiter>();
+  private readonly acceptedSteers = new Map<string, { parentCommandId: string; queryGeneration: number }>();
+  private activeTurnState: ActiveAgyTurnState | null = null;
+  private queryGeneration = 1;
   private turnCancelled = false;
 
   constructor(private readonly callbacks: AgyRuntimeCallbacks) {}
 
   get hasLiveSession(): boolean {
     return Boolean(this.client?.isAlive && this.sessionId);
+  }
+
+  get currentQueryGeneration(): number {
+    return this.queryGeneration;
+  }
+
+  bumpGenerationAndPublishSessionMeta(): void {
+    this.queryGeneration += 1;
+    const providerSessionId = this.callbacks.getCurrentProviderSessionId()?.trim();
+    if (providerSessionId) {
+      this.callbacks.emitSessionMeta(providerSessionId);
+    }
   }
 
   async ensureSession(): Promise<{ client: AgyAcpClient; sessionId: string }> {
@@ -390,14 +438,17 @@ export class AgyRuntime {
     images: PromptImage[] | null | undefined,
     abortController: AbortController,
     operation?: InputOperation,
-  ): Promise<void> {
+    commandId?: string,
+  ): Promise<{ queryGeneration: number; needsGenerationBump: boolean }> {
     this.turnCancelled = false;
     const { client, sessionId } = await this.ensureSession();
     abortController.signal.throwIfAborted();
 
+    const turnCommandId = commandId?.trim() || randomUUID();
+    const turnGeneration = this.queryGeneration;
     const promptBlocks = buildAgyPromptBlocks(text, images);
     if (promptBlocks.length === 0) {
-      return;
+      return { queryGeneration: turnGeneration, needsGenerationBump: false };
     }
 
     this.activeOperation = operation ?? null;
@@ -414,51 +465,186 @@ export class AgyRuntime {
     };
     abortController.signal.addEventListener('abort', onAbort, { once: true });
 
+    this.callbacks.emitEvent({
+      type: 'lifecycle',
+      stage: 'sdk_command_state',
+      detail: 'started',
+      command_id: turnCommandId,
+      query_generation: turnGeneration,
+    });
     operation?.observe('started', 'Antigravity ACP started the turn.');
     operation?.markResponseStart();
     this.callbacks.emitEvent({
       type: 'lifecycle',
       stage: 'turn_started',
       detail: 'Antigravity is thinking…',
+      command_id: turnCommandId,
+      query_generation: turnGeneration,
     });
 
-    try {
-      const result = await client.sessionPrompt(sessionId, promptBlocks);
-      const stopReason = readString(result?.stopReason) ?? 'end_turn';
-      const usage = readObject(result?.usage) ?? this.pendingFallbackTurnUsage;
-      if (usage) {
-        this.emitTurnUsagePayload(usage);
-      }
+    const turnState: ActiveAgyTurnState = {
+      rootCommandId: turnCommandId,
+      queryGeneration: turnGeneration,
+      client,
+      sessionId,
+      promptInFlight: true,
+      steeredChain: [],
+    };
+    this.activeTurnState = turnState;
 
-      if (stopReason === 'cancelled' || this.turnCancelled || abortController.signal.aborted) {
+    const usageTotals: AgyTurnUsageAccumulator = {
+      hasUsage: false,
+      inputTokens: 0,
+      outputTokens: 0,
+      cacheReadTokens: 0,
+      cacheCreationTokens: 0,
+      totalCostUsd: null,
+    };
+    let activeSteerEntry: SteeredAgyPromptEntry | null = null;
+
+    const cancelRemainingSteers = (stage: 'cancelled' | 'refused', reason: string) => {
+      for (const remaining of turnState.steeredChain.splice(0)) {
+        remaining.promise.catch(() => {});
+        if (remaining.settledBeforeHandoff) {
+          continue;
+        }
+        this.callbacks.emitEvent({
+          type: 'lifecycle',
+          stage: 'steer_command_state',
+          detail: stage,
+          command_id: remaining.commandId,
+          query_generation: turnGeneration,
+        });
+        if (stage === 'refused') {
+          this.callbacks.emitEvent({
+            type: 'lifecycle',
+            stage: 'steer_failed',
+            detail: reason,
+            command_id: remaining.commandId,
+            query_generation: turnGeneration,
+          });
+        }
+      }
+    };
+
+    try {
+      let currentPromise = client.sessionPrompt(sessionId, promptBlocks);
+      for (;;) {
+        const result = await currentPromise;
+        while (turnState.steeredChain.length > 0 && turnState.steeredChain[0]!.settledBeforeHandoff) {
+          turnState.steeredChain.shift();
+        }
+        const stopReason = readString(result?.stopReason) ?? 'end_turn';
+        const stepUsage = readObject(result?.usage) ?? this.pendingFallbackTurnUsage;
+        this.pendingFallbackTurnUsage = null;
+        const stepOutputTokens = stepUsage
+          ? this.accumulateTurnUsage(usageTotals, stepUsage)
+          : 0;
+
+        const wasCancelled = stopReason === 'cancelled' || this.turnCancelled || abortController.signal.aborted;
+        if (activeSteerEntry) {
+          this.callbacks.emitEvent({
+            type: 'lifecycle',
+            stage: 'steer_command_state',
+            detail: wasCancelled ? 'cancelled' : 'completed',
+            command_id: activeSteerEntry.commandId,
+            query_generation: turnGeneration,
+          });
+        }
+
+        // If ACP already reported cancelled (or nothing remains to hand off),
+        // close synchronously before yielding so a racing steer cannot attach.
+        if (stopReason === 'cancelled' || turnState.steeredChain.length === 0) {
+          turnState.promptInFlight = false;
+          if (wasCancelled) {
+            cancelRemainingSteers('cancelled', 'Antigravity turn interrupted.');
+            operation?.observe('unknown', 'Antigravity turn interrupted.');
+            const abortError = new Error('Antigravity turn interrupted.');
+            abortError.name = 'AbortError';
+            throw abortError;
+          }
+          if (usageTotals.hasUsage) {
+            this.emitAccumulatedTurnUsage(usageTotals);
+          }
+          operation?.observe('completed', `Antigravity ACP completed the turn (${stopReason}).`);
+          this.callbacks.emitEvent({
+            type: 'lifecycle',
+            stage: 'turn_completed',
+            detail: 'Turn completed',
+            command_id: turnCommandId,
+            query_generation: turnGeneration,
+          });
+          return { queryGeneration: turnGeneration, needsGenerationBump: false };
+        }
+
+        // Hand off to the next steered prompt in this logical turn.
+        if (stepOutputTokens > 0) {
+          operation?.recordResponseOutputTokens(stepOutputTokens);
+        }
+        operation?.markResponseEnd();
+        const nextSteer = turnState.steeredChain.shift()!;
+        activeSteerEntry = nextSteer;
+        this.callbacks.emitEvent({
+          type: 'lifecycle',
+          stage: 'steer_command_state',
+          detail: 'started',
+          command_id: nextSteer.commandId,
+          query_generation: turnGeneration,
+        });
+        currentPromise = nextSteer.promise;
+      }
+    } catch (error) {
+      turnState.promptInFlight = false;
+      const isCancelled = (error instanceof Error && error.name === 'AbortError')
+        || this.turnCancelled
+        || abortController.signal.aborted;
+      const message = error instanceof Error ? error.message : String(error);
+      if (isCancelled) {
+        if (activeSteerEntry && !(error instanceof Error && error.name === 'AbortError')) {
+          this.callbacks.emitEvent({
+            type: 'lifecycle',
+            stage: 'steer_command_state',
+            detail: 'cancelled',
+            command_id: activeSteerEntry.commandId,
+            query_generation: turnGeneration,
+          });
+        }
+        cancelRemainingSteers('cancelled', 'Antigravity turn interrupted.');
         operation?.observe('unknown', 'Antigravity turn interrupted.');
         const abortError = new Error('Antigravity turn interrupted.');
         abortError.name = 'AbortError';
         throw abortError;
       }
-
-      operation?.observe('completed', `Antigravity ACP completed the turn (${stopReason}).`);
-      this.callbacks.emitEvent({
-        type: 'lifecycle',
-        stage: 'turn_completed',
-        detail: 'Turn completed',
-      });
-    } catch (error) {
-      if (this.turnCancelled || abortController.signal.aborted) {
-        const abortError = new Error('Antigravity turn interrupted.');
-        abortError.name = 'AbortError';
-        throw abortError;
+      if (activeSteerEntry) {
+        this.callbacks.emitEvent({
+          type: 'lifecycle',
+          stage: 'steer_command_state',
+          detail: 'refused',
+          command_id: activeSteerEntry.commandId,
+          query_generation: turnGeneration,
+        });
+        this.callbacks.emitEvent({
+          type: 'lifecycle',
+          stage: 'steer_failed',
+          detail: `Antigravity steer ${activeSteerEntry.commandId} failed: ${message}`,
+          command_id: activeSteerEntry.commandId,
+          query_generation: turnGeneration,
+        });
       }
+      cancelRemainingSteers('refused', `Antigravity steer failed before delivery: ${message}`);
       if (isAgyAuthRequiredError(error)) {
         const authMessage = formatAgyAuthRequiredError(error);
         operation?.observe('failed', authMessage);
         throw new Error(authMessage);
       }
-      const message = error instanceof Error ? error.message : String(error);
       operation?.observe('failed', message);
       throw error;
     } finally {
       abortController.signal.removeEventListener('abort', onAbort);
+      if (this.activeTurnState === turnState) {
+        turnState.promptInFlight = false;
+        this.activeTurnState = null;
+      }
       this.cancelPendingPermissions('turn_settled');
       this.pendingFallbackTurnUsage = null;
       if (this.activeOperation === operation) {
@@ -467,12 +653,122 @@ export class AgyRuntime {
     }
   }
 
-  async applyLiveSettings(patch: {
-    permMode?: string;
-    model?: string;
-    effort?: string;
-    envVarsChanged?: boolean;
-  }): Promise<{ ok: boolean; error?: string }> {
+  steerTurn(command: AgySteerPromptCommand, canSteerNow: () => boolean): void {
+    const receipt = (stage: string, detail: string) => {
+      this.callbacks.emitEvent({
+        type: 'lifecycle',
+        stage,
+        detail,
+        command_id: command.command_id,
+        query_generation: this.queryGeneration,
+      });
+    };
+
+    const existing = this.acceptedSteers.get(command.command_id);
+    if (
+      existing
+      && existing.parentCommandId === command.expected_command_id
+      && existing.queryGeneration === command.expected_query_generation
+      && this.queryGeneration === command.expected_query_generation
+    ) {
+      receipt('steer_admitted', command.expected_command_id);
+      return;
+    }
+
+    const turnState = this.activeTurnState;
+    const trimmedText = command.text.trim();
+    const steerBlocks = buildAgyPromptBlocks(command.text, command.images);
+    if (
+      !canSteerNow()
+      || this.turnCancelled
+      || !turnState
+      || !turnState.promptInFlight
+      || turnState.rootCommandId !== command.expected_command_id
+      || turnState.queryGeneration !== this.queryGeneration
+      || command.expected_query_generation !== this.queryGeneration
+      || !this.client
+      || this.client !== turnState.client
+      || !this.client.canWrite
+      || !this.sessionId
+      || this.sessionId !== turnState.sessionId
+      || !command.command_id
+      || command.command_id === command.expected_command_id
+      || trimmedText.startsWith('/')
+      || steerBlocks.length === 0
+    ) {
+      receipt('steer_rejected', 'Antigravity steer is unavailable for this foreground command; input was not sent.');
+      return;
+    }
+
+    try {
+      const promise = this.client.sessionPrompt(this.sessionId, steerBlocks);
+      const entry: SteeredAgyPromptEntry = {
+        commandId: command.command_id,
+        promise,
+        settledBeforeHandoff: false,
+      };
+      promise.catch((error) => {
+        if (
+          this.activeTurnState === turnState
+          && turnState.steeredChain.includes(entry)
+          && !entry.settledBeforeHandoff
+        ) {
+          entry.settledBeforeHandoff = true;
+          const detail = error instanceof Error ? error.message : String(error ?? 'Steer rejected');
+          this.callbacks.emitEvent({
+            type: 'lifecycle',
+            stage: 'steer_command_state',
+            detail: 'refused',
+            command_id: entry.commandId,
+            query_generation: turnState.queryGeneration,
+          });
+          this.callbacks.emitEvent({
+            type: 'lifecycle',
+            stage: 'steer_failed',
+            detail: `Antigravity steer ${entry.commandId} failed: ${detail}`,
+            command_id: entry.commandId,
+            query_generation: turnState.queryGeneration,
+          });
+        }
+      });
+      turnState.steeredChain.push(entry);
+      this.acceptedSteers.set(command.command_id, {
+        parentCommandId: command.expected_command_id,
+        queryGeneration: this.queryGeneration,
+      });
+      if (this.acceptedSteers.size > 64) {
+        const oldestKey = this.acceptedSteers.keys().next().value;
+        if (oldestKey) {
+          this.acceptedSteers.delete(oldestKey);
+        }
+      }
+      for (const clientId of command.client_message_ids ?? []) {
+        if (this.activeOperation && !this.activeOperation.clientMessageIds.includes(clientId)) {
+          this.activeOperation.clientMessageIds.push(clientId);
+        }
+      }
+      receipt('steer_admitted', command.expected_command_id);
+      this.callbacks.emitEvent({
+        type: 'lifecycle',
+        stage: 'steer_command_state',
+        detail: 'queued',
+        command_id: command.command_id,
+        query_generation: this.queryGeneration,
+      });
+    } catch (error) {
+      receipt('steer_rejected', error instanceof Error ? error.message : String(error));
+    }
+  }
+
+  async applyLiveSettings(
+    patch: {
+      permMode?: string;
+      model?: string;
+      effort?: string;
+      envVarsChanged?: boolean;
+    },
+    options?: { deferGenerationBump?: boolean },
+  ): Promise<{ ok: boolean; error?: string; respawned?: boolean }> {
     const config = this.callbacks.getInitConfig();
     if (!config) {
       return { ok: true };
@@ -484,7 +780,10 @@ export class AgyRuntime {
 
     if (needsRespawn) {
       await this.teardown();
-      return { ok: true };
+      if (!options?.deferGenerationBump) {
+        this.bumpGenerationAndPublishSessionMeta();
+      }
+      return { ok: true, respawned: true };
     }
 
     if (!this.client?.isAlive || !this.sessionId) {
@@ -519,6 +818,8 @@ export class AgyRuntime {
     this.pendingFallbackTurnUsage = null;
     this.startedTools.clear();
     this.completedTools.clear();
+    this.acceptedSteers.clear();
+    this.activeTurnState = null;
     if (client) {
       await client.close();
     }
@@ -970,7 +1271,10 @@ export class AgyRuntime {
     }
   }
 
-  private emitTurnUsagePayload(record: Record<string, unknown>): void {
+  private accumulateTurnUsage(
+    totals: AgyTurnUsageAccumulator,
+    record: Record<string, unknown>,
+  ): number {
     const usageRecord = readObject(record.usage) ?? record;
     const inputTokens = readFiniteNumber(usageRecord.inputTokens)
       ?? readFiniteNumber(usageRecord.input_tokens)
@@ -992,19 +1296,32 @@ export class AgyRuntime {
       ?? readFiniteNumber(usageRecord.total_cost_usd)
       ?? null;
 
-    if (outputTokens > 0) {
-      this.activeOperation?.recordOutputTokens(Math.trunc(outputTokens));
+    const truncatedOutputTokens = Math.trunc(outputTokens);
+    totals.hasUsage = true;
+    totals.inputTokens += Math.trunc(inputTokens);
+    totals.outputTokens += truncatedOutputTokens;
+    totals.cacheReadTokens += Math.trunc(cacheReadTokens);
+    totals.cacheCreationTokens += Math.trunc(cacheCreationTokens);
+    if (totalCostUsd !== null) {
+      totals.totalCostUsd = (totals.totalCostUsd ?? 0) + totalCostUsd;
+    }
+    return truncatedOutputTokens;
+  }
+
+  private emitAccumulatedTurnUsage(totals: AgyTurnUsageAccumulator): void {
+    if (totals.outputTokens > 0) {
+      this.activeOperation?.recordOutputTokens(totals.outputTokens);
     }
 
     this.callbacks.emitEvent({
       type: 'token_usage',
       provider: 'agy',
       ...(this.activeOperation ? { operation_id: this.activeOperation.id } : {}),
-      input_tokens: Math.trunc(inputTokens),
-      output_tokens: Math.trunc(outputTokens),
-      cache_read_tokens: Math.trunc(cacheReadTokens),
-      cache_creation_tokens: Math.trunc(cacheCreationTokens),
-      ...(totalCostUsd !== null ? { total_cost_usd: totalCostUsd } : {}),
+      input_tokens: totals.inputTokens,
+      output_tokens: totals.outputTokens,
+      cache_read_tokens: totals.cacheReadTokens,
+      cache_creation_tokens: totals.cacheCreationTokens,
+      ...(totals.totalCostUsd !== null ? { total_cost_usd: totals.totalCostUsd } : {}),
       scope: 'turn_total',
     });
   }
