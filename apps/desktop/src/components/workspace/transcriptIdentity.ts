@@ -176,6 +176,7 @@ export function promptTimestampsAreCompatible(
 
 const REPLAY_REPLACEMENT_GEN_SYMBOL = Symbol.for('ccem.workspace.eventReplayReplacementGen');
 const EVENT_PREFIX_PRUNED_SYMBOL = Symbol.for('ccem.workspace.eventPrefixPruned');
+const EVENT_PARTIAL_FALLBACK_SYMBOL = Symbol.for('ccem.workspace.eventPartialFallback');
 
 /** Stamp an event array with a monotonic replay-replacement generation marker. */
 export function tagEventReplayReplacement<T>(
@@ -219,6 +220,13 @@ export function markEventPrefixPruned<T>(events: T[]): T[] {
 export function isEventPrefixPruned<T>(events: T[]): boolean {
   return Boolean(
     (events as unknown as Record<symbol, boolean | undefined>)[EVENT_PREFIX_PRUNED_SYMBOL],
+  );
+}
+
+/** Return true when `events` came from a partial readable-tail fallback merge (non-authoritative DB). */
+export function isEventPartialFallback<T>(events: T[]): boolean {
+  return Boolean(
+    (events as unknown as Record<symbol, boolean | undefined>)[EVENT_PARTIAL_FALLBACK_SYMBOL],
   );
 }
 

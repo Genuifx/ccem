@@ -8339,7 +8339,17 @@ impl NativeRuntimeManager {
             self.lifecycle
                 .note_incarnation(runtime_id, helper_incarnation);
         }
-        self.process_helper_stdout_with_app(None, runtime_id, line, helper_incarnation)?;
+        let mut kill_error_helper = false;
+        self.process_helper_stdout_with_app(
+            None,
+            runtime_id,
+            line,
+            helper_incarnation,
+            &mut kill_error_helper,
+        )?;
+        if kill_error_helper {
+            let _ = self.kill_child_for_generation(runtime_id, helper_incarnation);
+        }
         // Synchronous test entry point has no output pump to keep unblocked.
         // Production claims under the coordinator and finalizes on a worker.
         if let Some(preparation) = self.claim_pending_terminal_handoff(runtime_id)? {
@@ -8747,7 +8757,14 @@ impl NativeRuntimeManager {
         };
         let initialization_failed = helper_output_reports_initialization_failure(line);
         let before = self.lifecycle.projection(runtime_id);
-        let result = self.process_helper_stdout_with_app(app, runtime_id, line, handle.generation);
+        let mut kill_error_helper = false;
+        let result = self.process_helper_stdout_with_app(
+            app,
+            runtime_id,
+            line,
+            handle.generation,
+            &mut kill_error_helper,
+        );
         let after = self.lifecycle.projection(runtime_id);
         let queue_after = if has_steer_receipt {
             self.input_queue.peek(runtime_id)
@@ -8784,6 +8801,9 @@ impl NativeRuntimeManager {
             None
         };
         drop(_reconnect_guard);
+        if kill_error_helper {
+            let _ = self.kill_child_for_generation(runtime_id, handle.generation);
+        }
         if result.is_ok() && handle.quota_resume.is_some() {
             self.schedule_agy_quota_resume(runtime_id, handle)?;
         }
@@ -8827,6 +8847,7 @@ impl NativeRuntimeManager {
         runtime_id: &str,
         line: &str,
         helper_incarnation: u64,
+        kill_error_helper: &mut bool,
     ) -> Result<(), String> {
         let mut processed = false;
         for entry in line
@@ -8835,7 +8856,13 @@ impl NativeRuntimeManager {
             .filter(|entry| !entry.is_empty())
         {
             processed = true;
-            self.process_helper_stdout_line(app, runtime_id, entry, helper_incarnation)?;
+            self.process_helper_stdout_line(
+                app,
+                runtime_id,
+                entry,
+                helper_incarnation,
+                kill_error_helper,
+            )?;
         }
         if !processed {
             return Ok(());
@@ -8849,6 +8876,7 @@ impl NativeRuntimeManager {
         runtime_id: &str,
         line: &str,
         helper_incarnation: u64,
+        kill_error_helper: &mut bool,
     ) -> Result<(), String> {
         let output: HelperOutputEvent = serde_json::from_str(line)
             .map_err(|error| format!("Failed to parse helper event JSON: {}", error))?;
@@ -9044,7 +9072,18 @@ impl NativeRuntimeManager {
                     )?;
                 }
                 if status == "error" {
-                    let _ = self.kill_child(runtime_id);
+                    let current_handle = self
+                        .handles
+                        .lock()
+                        .map_err(|_| "Failed to lock native runtime handles".to_string())?
+                        .get(runtime_id)
+                        .cloned();
+                    if let Some(handle) = current_handle
+                        .filter(|h| helper_incarnation == 0 || h.generation == helper_incarnation)
+                    {
+                        handle.alive.store(false, Ordering::SeqCst);
+                    }
+                    *kill_error_helper = true;
                 }
                 Ok(())
             }
@@ -11060,20 +11099,36 @@ impl NativeRuntimeManager {
     }
 
     fn kill_child(&self, runtime_id: &str) -> Result<(), String> {
+        self.kill_child_for_generation(runtime_id, 0)
+    }
+
+    fn kill_child_for_generation(&self, runtime_id: &str, generation: u64) -> Result<(), String> {
         let lifecycle = self.lifecycle_transaction_lock(runtime_id)?;
         let _lifecycle = lifecycle
             .lock()
             .map_err(|_| "Failed to lock native helper lifecycle".to_string())?;
-        self.interrupt_background_tasks(
-            runtime_id,
-            "Claude runtime closed before the background task settled.",
-        )?;
         let handle = self
             .handles
             .lock()
             .map_err(|_| "Failed to lock native runtime handles".to_string())?
             .get(runtime_id)
             .cloned();
+        if generation > 0 {
+            let Some(handle) = handle.filter(|current| current.generation == generation) else {
+                return Ok(());
+            };
+            self.interrupt_background_tasks(
+                runtime_id,
+                "Claude runtime closed before the background task settled.",
+            )?;
+            handle.alive.store(false, Ordering::SeqCst);
+            self.retire_handle_if_current(runtime_id, &handle)?;
+            return Ok(());
+        }
+        self.interrupt_background_tasks(
+            runtime_id,
+            "Claude runtime closed before the background task settled.",
+        )?;
         if let Some(handle) = handle {
             handle.alive.store(false, Ordering::SeqCst);
             self.retire_handle_if_current(runtime_id, &handle)?;
@@ -11318,28 +11373,41 @@ impl NativeRuntimeManager {
         stderr_buffer: &mut Vec<u8>,
         handle: &Arc<NativeSessionHandle>,
     ) {
-        let Ok(_reconnect_guard) = self.reconnect_lock.lock() else {
-            return;
-        };
-        if !self.is_current_handle(runtime_id, handle).unwrap_or(false) {
-            stdout_buffer.clear();
-            stderr_buffer.clear();
-            return;
-        }
-        if let Some(text) = take_remaining_helper_output_line(stdout_buffer) {
-            if let Err(error) =
-                self.process_helper_stdout_with_app(app, runtime_id, &text, handle.generation)
-            {
+        let mut kill_error_helper = false;
+        {
+            let Ok(_reconnect_guard) = self.reconnect_lock.lock() else {
+                return;
+            };
+            if !self.is_current_handle(runtime_id, handle).unwrap_or(false) {
+                stdout_buffer.clear();
+                stderr_buffer.clear();
+                return;
+            }
+            if let Some(text) = take_remaining_helper_output_line(stdout_buffer) {
+                if let Err(error) = self.process_helper_stdout_with_app(
+                    app,
+                    runtime_id,
+                    &text,
+                    handle.generation,
+                    &mut kill_error_helper,
+                ) {
+                    let _ = self.append_event(
+                        runtime_id,
+                        SessionEventPayload::StdErrLine {
+                            line: format!("Failed to process helper output: {}", error),
+                        },
+                    );
+                }
+            }
+            if let Some(text) = take_remaining_helper_output_line(stderr_buffer) {
                 let _ = self.append_event(
                     runtime_id,
-                    SessionEventPayload::StdErrLine {
-                        line: format!("Failed to process helper output: {}", error),
-                    },
+                    SessionEventPayload::StdErrLine { line: text },
                 );
             }
         }
-        if let Some(text) = take_remaining_helper_output_line(stderr_buffer) {
-            let _ = self.append_event(runtime_id, SessionEventPayload::StdErrLine { line: text });
+        if kill_error_helper {
+            let _ = self.kill_child_for_generation(runtime_id, handle.generation);
         }
     }
 }
@@ -21261,5 +21329,107 @@ wait"#,
             "failed startup must clean up its record"
         );
         let _ = std::fs::remove_dir_all(dir_as_db);
+    }
+
+    #[test]
+    fn helper_error_stdout_and_reconnect_do_not_deadlock_or_kill_replacement() {
+        for round in 0..30usize {
+            let runtime_id = format!(
+                "native-error-reconnect-race-{round}-{}",
+                Utc::now().timestamp_nanos_opt().unwrap_or_default()
+            );
+            let manager = Arc::new(manager_with_handle(&runtime_id));
+            manager
+                .update_record(&runtime_id, |record| {
+                    record.env_name = crate::config::OFFICIAL_ENV_NAME.to_string();
+                    record.status = "processing".to_string();
+                })
+                .expect("configure recoverable official session");
+            let old_handle = manager
+                .handles
+                .lock()
+                .unwrap()
+                .get(&runtime_id)
+                .cloned()
+                .expect("old handle");
+            let old_generation = old_handle.generation;
+            let error_line = if round % 2 == 0 {
+                r#"{"type":"status","status":"error","detail":"rate limit exceeded: please retry"}"#
+            } else {
+                r#"{"type":"status","status":"error","detail":"unexpected helper failure"}"#
+            };
+
+            let barrier = Arc::new(std::sync::Barrier::new(3));
+            let (done_tx, done_rx) = std::sync::mpsc::channel();
+            let (reconnect_tx, reconnect_rx) = std::sync::mpsc::channel();
+
+            {
+                let manager = Arc::clone(&manager);
+                let runtime_id = runtime_id.clone();
+                let handle = Arc::clone(&old_handle);
+                let barrier = Arc::clone(&barrier);
+                let done_tx = done_tx.clone();
+                std::thread::spawn(move || {
+                    barrier.wait();
+                    let _ = manager.process_helper_stdout_if_current(
+                        None,
+                        &runtime_id,
+                        error_line,
+                        &handle,
+                    );
+                    let _ = done_tx.send("stdout-error");
+                });
+            }
+
+            {
+                let manager = Arc::clone(&manager);
+                let runtime_id = runtime_id.clone();
+                let barrier = Arc::clone(&barrier);
+                let done_tx = done_tx.clone();
+                std::thread::spawn(move || {
+                    barrier.wait();
+                    let reconnected = manager.ensure_handle_with_reconnect(&runtime_id, || {
+                        manager
+                            .prepare_reconnect_handle_locked(&runtime_id, false, None)
+                            .map(|(handle, _)| handle)
+                    });
+                    let _ = reconnect_tx.send(reconnected);
+                    let _ = done_tx.send("reconnect");
+                });
+            }
+
+            {
+                let manager = Arc::clone(&manager);
+                let runtime_id = runtime_id.clone();
+                let handle = Arc::clone(&old_handle);
+                let barrier = Arc::clone(&barrier);
+                let done_tx = done_tx.clone();
+                std::thread::spawn(move || {
+                    barrier.wait();
+                    let _ = manager.mark_process_exit(&runtime_id, Some(1), &handle);
+                    let _ = done_tx.send("process-exit");
+                });
+            }
+            drop(done_tx);
+
+            for _ in 0..3 {
+                done_rx
+                    .recv_timeout(Duration::from_secs(10))
+                    .expect("concurrent error stdout, reconnect, and process exit must not deadlock");
+            }
+            assert!(
+                manager.reconnect_lock.try_lock().is_ok(),
+                "reconnect_lock must be released after round {round}"
+            );
+            if let Ok(new_handle) = reconnect_rx.recv_timeout(Duration::from_secs(1)).expect("reconnect result") {
+                if new_handle.generation > old_generation {
+                    assert!(
+                        new_handle.alive.load(Ordering::SeqCst),
+                        "deferred error cleanup for generation {old_generation} must not kill replacement handle {} in round {round}",
+                        new_handle.generation
+                    );
+                }
+            }
+        }
     }
 }

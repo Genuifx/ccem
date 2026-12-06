@@ -497,8 +497,12 @@ export function replayBatchCoversSequenceAfter(
 }
 
 const REPLAY_REPLACEMENT_GEN_SYMBOL = Symbol.for('ccem.workspace.eventReplayReplacementGen');
+const PARTIAL_FALLBACK_SYMBOL = Symbol.for('ccem.workspace.eventPartialFallback');
 
-function tagReplayReplacedEvents(events: SessionEventRecord[]): SessionEventRecord[] {
+function tagReplayReplacedEvents(
+  events: SessionEventRecord[],
+  partialFallback = false,
+): SessionEventRecord[] {
   const scope = globalThis as { __ccemEventReplayGen?: number };
   const nextGen = (scope.__ccemEventReplayGen ?? 0) + 1;
   scope.__ccemEventReplayGen = nextGen;
@@ -507,6 +511,13 @@ function tagReplayReplacedEvents(events: SessionEventRecord[]): SessionEventReco
     enumerable: false,
     configurable: true,
   });
+  if (partialFallback) {
+    Object.defineProperty(events, PARTIAL_FALLBACK_SYMBOL, {
+      value: true,
+      enumerable: false,
+      configurable: true,
+    });
+  }
   return events;
 }
 
@@ -550,7 +561,7 @@ function mergeReadableFallbackEvents(
       // Ordinal: runtime ids are ASCII, and ICU collation is far slower.
       : left.runtime_id < right.runtime_id ? -1 : 1
   ));
-  return tagReplayReplacedEvents(ordered);
+  return tagReplayReplacedEvents(ordered, true);
 }
 
 export function resolveTranscriptBackfillReplay(

@@ -637,7 +637,11 @@ export function Workspace({
   const [historySessionPreferences, setHistorySessionPreferences] = useState<WorkspaceHistorySessionPreferences>({});
   const [composeDir, setComposeDir] = useState<string | null>(selectedWorkingDir || defaultWorkingDir || null);
   const [workspaceInstalledSkills, setWorkspaceInstalledSkills] = useState<InstalledSkill[]>([]);
+  const [workspaceSkillsContextKey, setWorkspaceSkillsContextKey] = useState<string | null>(null);
+  const workspaceSkillsContextKeyRef = useRef<string | null>(null);
+  workspaceSkillsContextKeyRef.current = workspaceSkillsContextKey;
   const [workspaceCommands, setWorkspaceCommands] = useState<WorkspaceCommand[]>([]);
+  const [workspaceCommandsContextKey, setWorkspaceCommandsContextKey] = useState<string | null>(null);
   const [liveSessionsByRuntimeId, setLiveSessionsByRuntimeId] = useState<WorkspaceLiveSessionsByRuntimeId>({});
   const liveSessionsByRuntimeIdRef = useRef<WorkspaceLiveSessionsByRuntimeId>(liveSessionsByRuntimeId);
   const nativeSessionRestoreRequestSeqRef = useRef(0);
@@ -1072,7 +1076,11 @@ export function Workspace({
   }, [listNativeSessions, setSelectedWorkingDir, updateLiveSessionsByRuntimeId]);
 
   useEffect(() => {
-    if (installedSkills.length === 0 || workspaceInstalledSkills.length > 0) {
+    if (
+      installedSkills.length === 0
+      || workspaceInstalledSkills.length > 0
+      || workspaceSkillsContextKeyRef.current !== null
+    ) {
       return;
     }
     setWorkspaceInstalledSkills(installedSkills);
@@ -1083,7 +1091,7 @@ export function Workspace({
       void loadCronTasks().catch(() => {});
       void loadInstalledSkills()
         .then((skills) => {
-          if (skills.length > 0) {
+          if (skills.length > 0 && workspaceSkillsContextKeyRef.current === null) {
             setWorkspaceInstalledSkills(skills);
           }
         })
@@ -1113,7 +1121,7 @@ export function Workspace({
     skillsBootstrapAttemptedRef.current = true;
     void loadInstalledSkills()
       .then((skills) => {
-        if (skills.length > 0) {
+        if (skills.length > 0 && workspaceSkillsContextKeyRef.current === null) {
           setWorkspaceInstalledSkills(skills);
         }
       })
@@ -2555,7 +2563,12 @@ export function Workspace({
     ));
   }, [browserWorkspaceReady, composeDir, selectedWorkingDir, setSelectedWorkingDir, skillsContext.workingDir, updateBrowserPanelTargets, workspaceMode]);
 
+  const activeSkillsContextKey = toSkillsContextKey(skillsContext);
+  const activeSkillsContextKeyRef = useRef(activeSkillsContextKey);
+  activeSkillsContextKeyRef.current = activeSkillsContextKey;
+
   useEffect(() => {
+    const requestKey = toSkillsContextKey(skillsContext);
     let cancelled = false;
     void loadWorkspaceSkills({
       workingDir: skillsContext.workingDir,
@@ -2566,10 +2579,12 @@ export function Workspace({
         if (cancelled) {
           return;
         }
+        setWorkspaceSkillsContextKey(requestKey);
         setWorkspaceInstalledSkills(skills);
       })
       .catch(() => {
         if (!cancelled) {
+          setWorkspaceSkillsContextKey(requestKey);
           setWorkspaceInstalledSkills([]);
         }
       });
@@ -2580,6 +2595,7 @@ export function Workspace({
   }, [installedSkills, loadWorkspaceSkills, skillsContext]);
 
   useEffect(() => {
+    const requestKey = toSkillsContextKey(skillsContext);
     let cancelled = false;
     void loadWorkspaceCommands({
       workingDir: skillsContext.workingDir,
@@ -2588,11 +2604,13 @@ export function Workspace({
     })
       .then((commands) => {
         if (!cancelled) {
+          setWorkspaceCommandsContextKey(requestKey);
           setWorkspaceCommands(commands);
         }
       })
       .catch(() => {
         if (!cancelled) {
+          setWorkspaceCommandsContextKey(requestKey);
           setWorkspaceCommands([]);
         }
       });
@@ -2602,27 +2620,37 @@ export function Workspace({
     };
   }, [installedSkills, loadWorkspaceCommands, skillsContext]);
 
+  const syncContextSkillsRef = useRef<(contextKey: string, skills: InstalledSkill[]) => void>(() => {});
   const refreshWorkspaceInstalledSkills = useCallback(async () => {
-    const skills = await loadWorkspaceSkills({
+    const requestContext = {
       workingDir: skillsContext.workingDir,
       provider: skillsContext.provider,
       codexIsolated: skillsContext.codexIsolated,
-    });
-    setWorkspaceInstalledSkills(skills);
+    };
+    const requestKey = toSkillsContextKey(requestContext);
+    const skills = await loadWorkspaceSkills(requestContext);
+    syncContextSkillsRef.current(requestKey, skills);
+    if (activeSkillsContextKeyRef.current === requestKey) {
+      setWorkspaceSkillsContextKey(requestKey);
+      setWorkspaceInstalledSkills(skills);
+    }
     return skills;
   }, [loadWorkspaceSkills, skillsContext]);
 
-  const { skillsByContextKey, commandsByContextKey } = useSplitWorkspaceSkillCaches({
+  const { skillsByContextKey, commandsByContextKey, syncContextSkills } = useSplitWorkspaceSkillCaches({
     isSplitView,
     splitRuntimeIds,
     liveSessionsByRuntimeId,
     activeContext: skillsContext,
     activeInstalledSkills: workspaceInstalledSkills,
     activeCommands: workspaceCommands,
+    activeInstalledSkillsContextKey: workspaceSkillsContextKey,
+    activeCommandsContextKey: workspaceCommandsContextKey,
     installedSkills,
     fetchSkills: loadWorkspaceSkills,
     fetchCommands: loadWorkspaceCommands,
   });
+  syncContextSkillsRef.current = syncContextSkills;
 
   const refreshWorkspaceInstalledSkillsRef = useRef(refreshWorkspaceInstalledSkills);
   refreshWorkspaceInstalledSkillsRef.current = refreshWorkspaceInstalledSkills;
@@ -2630,7 +2658,6 @@ export function Workspace({
     () => refreshWorkspaceInstalledSkillsRef.current(),
     [],
   );
-  const activeSkillsContextKey = toSkillsContextKey(skillsContext);
 
   const handleSelect = useCallback(
     async (
@@ -4983,9 +5010,14 @@ export function Workspace({
                       entrySkillsContextKey,
                       activeSkillsContextKey,
                       workspaceInstalledSkills,
+                      workspaceSkillsContextKey,
                     );
                     const entryWorkspaceCommands = (isSplitPane ? commandsByContextKey[entrySkillsContextKey] : undefined)
-                      ?? (entrySkillsContextKey === activeSkillsContextKey ? workspaceCommands : EMPTY_WORKSPACE_COMMANDS);
+                      ?? (entrySkillsContextKey === activeSkillsContextKey
+                        && (workspaceCommandsContextKey === null
+                          || workspaceCommandsContextKey === entrySkillsContextKey)
+                        ? workspaceCommands
+                        : EMPTY_WORKSPACE_COMMANDS);
                     // Keep one stable element tree per entry so switching
                     // between single and split layouts never remounts a view.
                     return (

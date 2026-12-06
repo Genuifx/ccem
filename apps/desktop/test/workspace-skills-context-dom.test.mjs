@@ -56,8 +56,9 @@ async function importHarness() {
   await build({
     stdin: {
       contents: `
-        import React, { act, useCallback, useEffect, useMemo, useState } from 'react';
+        import React, { act, useCallback, useEffect, useMemo, useRef, useState } from 'react';
         import { createRoot } from 'react-dom/client';
+        import { toSkillsContextKey } from '@/components/workspace/useSplitWorkspaceSkillCaches';
 
         export function mount(container, initial) {
           const installedSkills = [{ name: 'fallback' }];
@@ -77,8 +78,13 @@ async function importHarness() {
             const { workspaceMode, selectedSession, activeLiveEntry,
               effectiveComposeDir, composeProvider } = inputs;
             const [workspaceInstalledSkills, setWorkspaceInstalledSkills] = useState([]);
+            const [, setWorkspaceSkillsContextKey] = useState(null);
             const [workspaceCommands, setWorkspaceCommands] = useState([]);
+            const [, setWorkspaceCommandsContextKey] = useState(null);
+            const activeSkillsContextKeyRef = useRef('');
+            const syncContextSkillsRef = useRef(() => {});
             ${productionHooks}
+            activeSkillsContextKeyRef.current = toSkillsContextKey(skillsContext);
             snapshot = { skillsContext, refreshWorkspaceInstalledSkills,
               workspaceInstalledSkills, workspaceCommands };
             return null;

@@ -19,6 +19,7 @@ async function importModules() {
     'workspaceNativeCheckpoints',
     'workspaceBackgroundTasks',
     'workspaceTodos',
+    'workspaceTranscriptBackfill',
   ];
   const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'ccem-event-subset-fold-'));
   for (const name of names) {
@@ -43,6 +44,7 @@ async function importModules() {
     checkpoints: await load('workspaceNativeCheckpoints'),
     background: await load('workspaceBackgroundTasks'),
     todos: await load('workspaceTodos'),
+    backfill: await load('workspaceTranscriptBackfill'),
     tempDir,
   };
 }
@@ -292,7 +294,7 @@ test('subset fold appends in O(appended) without rescanning 5000 historical even
 });
 
 test('prefix pruning via pruneRawEventTail preserves completed background tasks across fold and subsequent appends', async () => {
-  const { fold, transcript, background, tempDir } = await importModules();
+  const { fold, transcript, background, backfill: replayMod, tempDir } = await importModules();
   try {
     const completedTask = {
       task_id: 'bg-done-1',
@@ -352,9 +354,36 @@ test('prefix pruning via pruneRawEventTail preserves completed background tasks 
     const directBatchFold = fold.foldEventSubset(foldState, batchedAfterPrune, countedBgFilter);
     assert.equal(directBatchFold.relevant.length, 1);
 
+    // Partial readable-tail fallback when persisted SQLite history is unavailable
+    // must keep already-folded completed background tasks whose seq < fallback[0].seq.
+    const fallback500 = Array.from({ length: 500 }, (_, index) => delta(5015 + index));
+    const partialFallback = replayMod.resolveTranscriptBackfillReplay(
+      'partial',
+      {
+        source_available: false,
+        gap_detected: false,
+        truncated: true,
+        unloaded_gap_starts: [],
+        oldest_available_seq: 5015,
+        newest_available_seq: 5514,
+        events: fallback500,
+      },
+      pruned.events,
+    );
+    const partialFold = fold.foldEventSubset(appendedFold, partialFallback.events, background.isBackgroundTaskEvent);
+    const derivedAfterFallback = background.deriveWorkspaceBackgroundTasks(
+      { background_tasks: undefined, last_event_seq: null },
+      partialFold.relevant,
+    );
+    assert.deepEqual(
+      derivedAfterFallback.recent.map((task) => [task.task_id, task.status]),
+      [['bg-done-1', 'completed']],
+      'partial readable fallback after pruning must still keep completed background tasks',
+    );
+
     // Authoritative replay replacement still bumps generation and resets fold cleanly.
     const replayedTail = transcript.appendSessionEvents([], [delta(5515)], true);
-    const replayFold = fold.foldEventSubset(appendedFold, replayedTail, background.isBackgroundTaskEvent);
+    const replayFold = fold.foldEventSubset(partialFold, replayedTail, background.isBackgroundTaskEvent);
     assert.equal(replayFold.relevant.length, 0);
   } finally {
     await fs.rm(tempDir, { recursive: true, force: true });

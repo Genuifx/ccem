@@ -254,7 +254,72 @@ test('resolvePaneInstalledSkills returns empty list instead of active pane skill
       harness.resolvePaneInstalledSkills(true, { [keyB]: skillsB }, keyB, keyA, skillsA),
       skillsB,
     );
+    assert.equal(
+      harness.resolvePaneInstalledSkills(true, {}, keyB, keyB, skillsA, keyA),
+      harness.EMPTY_INSTALLED_SKILLS,
+      'late result still attributed to context A must not flash in focused pane B',
+    );
   } finally {
+    await fs.rm(tempDir, { recursive: true, force: true });
+    stopEsbuild();
+  }
+});
+
+test('late context-A active skills result arriving after focus moves to context B never overwrites pane B cache', async () => {
+  const dom = installDom();
+  const { harness, tempDir } = await importHarness();
+  const container = document.getElementById('root');
+  let mounted;
+  try {
+    const skillsA1 = [{ name: 'skill-a-v1' }];
+    const skillsA2 = [{ name: 'skill-a-v2' }];
+    const skillsB1 = [{ name: 'skill-b-v1' }];
+    const ctxA = { workingDir: '/repo/a', provider: 'claude', codexIsolated: null };
+    const ctxB = { workingDir: '/repo/b', provider: 'claude', codexIsolated: null };
+    const keyA = 'claude:0:/repo/a';
+    const keyB = 'claude:0:/repo/b';
+    const liveSessionsByRuntimeId = {
+      'rt-a': { session: { runtime_id: 'rt-a', project_dir: '/repo/a', provider: 'claude' } },
+      'rt-b': { session: { runtime_id: 'rt-b', project_dir: '/repo/b', provider: 'claude' } },
+    };
+
+    mounted = harness.mount(container, {
+      isSplitView: true,
+      splitRuntimeIds: ['rt-a', 'rt-b'],
+      liveSessionsByRuntimeId,
+      activeContext: ctxA,
+      activeInstalledSkills: skillsA1,
+      activeCommands: [],
+      activeInstalledSkillsContextKey: keyA,
+      activeCommandsContextKey: keyA,
+      installedSkills: [{ name: 'global' }],
+      fetchSkills: async (ctx) => (ctx.workingDir === '/repo/b' ? skillsB1 : skillsA1),
+      fetchCommands: async () => [],
+    });
+    await mounted.init();
+    assert.deepEqual(mounted.result().skillsByContextKey[keyA], skillsA1);
+    assert.deepEqual(mounted.result().skillsByContextKey[keyB], skillsB1);
+
+    // Focus moves to context B, while an in-flight load from context A resolves late.
+    await mounted.setProps({
+      activeContext: ctxB,
+      activeInstalledSkills: skillsA2,
+      activeInstalledSkillsContextKey: keyA,
+    });
+
+    assert.deepEqual(
+      mounted.result().skillsByContextKey[keyA],
+      skillsA2,
+      'late result attributed to context A updates context A cache',
+    );
+    assert.deepEqual(
+      mounted.result().skillsByContextKey[keyB],
+      skillsB1,
+      'context B cache must remain intact instead of receiving context A skills',
+    );
+  } finally {
+    mounted?.unmount();
+    dom.window.close();
     await fs.rm(tempDir, { recursive: true, force: true });
     stopEsbuild();
   }

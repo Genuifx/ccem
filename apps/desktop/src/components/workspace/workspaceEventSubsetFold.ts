@@ -1,5 +1,6 @@
 import type { SessionEventRecord } from '@/lib/tauri-ipc';
 import {
+  isEventPartialFallback,
   isEventPrefixPruned,
   readReplayReplacementGeneration,
 } from './transcriptIdentity';
@@ -78,11 +79,29 @@ export function foldEventSubset(
     }
   }
 
+  const runtimeId = events[0]?.runtime_id ?? null;
+  const filtered = events.filter(isRelevant);
+  // Partial readable-tail fallback cannot reload pruned SQLite history; keep
+  // already-folded relevant entries strictly below `firstEvent.seq` until an
+  // authoritative replay replaces the full timeline.
+  const retainedPreHead = isEventPartialFallback(events)
+    && previous
+    && runtimeId != null
+    && previous.runtimeId === runtimeId
+    && firstEvent != null
+    ? previous.relevant.filter(
+      (entry) => entry.runtime_id === runtimeId && entry.seq < firstEvent.seq,
+    )
+    : [];
+  const relevant = retainedPreHead.length > 0
+    ? [...retainedPreHead, ...filtered]
+    : filtered;
+
   return {
-    runtimeId: events[0]?.runtime_id ?? null,
+    runtimeId,
     consumedSeq,
     consumedCount: events.length,
-    relevant: events.filter(isRelevant),
+    relevant,
     lastEvents: events,
     replacementGeneration,
     firstEvent,

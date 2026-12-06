@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { WorkspaceLiveSessionsByRuntimeId } from '@/components/workspace/workspaceLiveSessions';
 import type { NativeProvider, WorkspaceCommand } from '@/lib/tauri-ipc';
 import type { InstalledSkill } from '@/store';
@@ -18,11 +18,23 @@ export function resolvePaneInstalledSkills(
   entrySkillsContextKey: string,
   activeSkillsContextKey: string,
   workspaceInstalledSkills: InstalledSkill[],
+  activeInstalledSkillsContextKey?: string | null,
 ): InstalledSkill[] {
-  return (isSplitPane ? skillsByContextKey[entrySkillsContextKey] : undefined)
-    ?? (entrySkillsContextKey === activeSkillsContextKey
-      ? workspaceInstalledSkills
-      : EMPTY_INSTALLED_SKILLS);
+  const cached = isSplitPane ? skillsByContextKey[entrySkillsContextKey] : undefined;
+  if (cached !== undefined) {
+    return cached;
+  }
+  if (entrySkillsContextKey !== activeSkillsContextKey) {
+    return EMPTY_INSTALLED_SKILLS;
+  }
+  if (
+    activeInstalledSkillsContextKey !== undefined
+    && activeInstalledSkillsContextKey !== entrySkillsContextKey
+    && (isSplitPane || activeInstalledSkillsContextKey !== null)
+  ) {
+    return EMPTY_INSTALLED_SKILLS;
+  }
+  return workspaceInstalledSkills;
 }
 
 export function toSkillsContextKey(context: WorkspaceSkillContext): string {
@@ -46,6 +58,8 @@ interface UseSplitWorkspaceSkillCachesParams {
   activeContext: WorkspaceSkillContext;
   activeInstalledSkills: InstalledSkill[];
   activeCommands: WorkspaceCommand[];
+  activeInstalledSkillsContextKey?: string | null;
+  activeCommandsContextKey?: string | null;
   installedSkills: InstalledSkill[];
   fetchSkills: (context: WorkspaceSkillContext) => Promise<InstalledSkill[]>;
   fetchCommands: (context: WorkspaceSkillContext) => Promise<WorkspaceCommand[]>;
@@ -62,6 +76,8 @@ export function useSplitWorkspaceSkillCaches({
   activeContext,
   activeInstalledSkills,
   activeCommands,
+  activeInstalledSkillsContextKey,
+  activeCommandsContextKey,
   installedSkills,
   fetchSkills,
   fetchCommands,
@@ -85,6 +101,19 @@ export function useSplitWorkspaceSkillCaches({
   });
 
   useEffect(() => {
+    if (activeInstalledSkillsContextKey !== undefined) {
+      prevSkillsSyncRef.current = { key: activeKey, list: activeInstalledSkills };
+      if (!activeInstalledSkillsContextKey) {
+        return;
+      }
+      const targetKey = activeInstalledSkillsContextKey;
+      setSkillsByContextKey((previous) => (
+        areSerializedListsEqual(previous[targetKey], activeInstalledSkills)
+          ? previous
+          : { ...previous, [targetKey]: activeInstalledSkills }
+      ));
+      return;
+    }
     const prev = prevSkillsSyncRef.current;
     const settledSameContext = prev.key === activeKey && prev.list !== activeInstalledSkills;
     prevSkillsSyncRef.current = { key: activeKey, list: activeInstalledSkills };
@@ -96,9 +125,22 @@ export function useSplitWorkspaceSkillCaches({
         ? previous
         : { ...previous, [activeKey]: activeInstalledSkills }
     ));
-  }, [activeInstalledSkills, activeKey]);
+  }, [activeInstalledSkills, activeInstalledSkillsContextKey, activeKey]);
 
   useEffect(() => {
+    if (activeCommandsContextKey !== undefined) {
+      prevCommandsSyncRef.current = { key: activeKey, list: activeCommands };
+      if (!activeCommandsContextKey) {
+        return;
+      }
+      const targetKey = activeCommandsContextKey;
+      setCommandsByContextKey((previous) => (
+        areSerializedListsEqual(previous[targetKey], activeCommands)
+          ? previous
+          : { ...previous, [targetKey]: activeCommands }
+      ));
+      return;
+    }
     const prev = prevCommandsSyncRef.current;
     const settledSameContext = prev.key === activeKey && prev.list !== activeCommands;
     prevCommandsSyncRef.current = { key: activeKey, list: activeCommands };
@@ -110,7 +152,7 @@ export function useSplitWorkspaceSkillCaches({
         ? previous
         : { ...previous, [activeKey]: activeCommands }
     ));
-  }, [activeCommands, activeKey]);
+  }, [activeCommands, activeCommandsContextKey, activeKey]);
 
   const splitContexts = useMemo<WorkspaceSkillContext[]>(() => {
     if (!isSplitView) {
@@ -310,8 +352,18 @@ export function useSplitWorkspaceSkillCaches({
     };
   }, [fetchCommands, installedSkills, isSplitView, splitContextsKey]);
 
+  const syncContextSkills = useCallback((contextKey: string, skills: InstalledSkill[]) => {
+    freshSkillKeysRef.current.add(contextKey);
+    setSkillsByContextKey((previous) => (
+      areSerializedListsEqual(previous[contextKey], skills)
+        ? previous
+        : { ...previous, [contextKey]: skills }
+    ));
+  }, []);
+
   return {
     skillsByContextKey,
     commandsByContextKey,
+    syncContextSkills,
   };
 }
