@@ -91,6 +91,8 @@ const stubsPlugin = {
         export const gsap = {
           fromTo() {},
           set() {},
+          to() {},
+          killTweensOf() {},
           utils: { toArray() { return []; } },
         };
         export function shouldReduceMotion() { return true; }
@@ -138,6 +140,8 @@ async function importHarness() {
   let sendCallback = '';
   let stopCallback = '';
   let interactiveCallback = '';
+  let sendBatchCallback = '';
+  let removeQueuedCallback = '';
   let sendGuard = '';
   let promptQuickRepliesSource = '';
   let syntheticPlanPredicateSource = '';
@@ -156,13 +160,19 @@ async function importHarness() {
     if (ts.isVariableDeclaration(node) && node.name.getText(ast) === 'handleStop') {
       stopCallback = node.initializer.arguments[0].getText(ast);
     }
-    if (ts.isVariableDeclaration(node) && ['canSend', 'canStopForeground', 'isProcessingTurn'].includes(node.name.getText(ast))) {
+    if (ts.isVariableDeclaration(node) && node.name.getText(ast) === 'sendPromptBatch') {
+      sendBatchCallback = node.initializer.arguments[0].getText(ast);
+    }
+    if (ts.isVariableDeclaration(node) && node.name.getText(ast) === 'handleRemoveQueuedMessage') {
+      removeQueuedCallback = node.initializer.arguments[0].getText(ast);
+    }
+    if (ts.isVariableDeclaration(node) && ['canSend', 'canStopForeground', 'isProcessingTurn', 'isQueueManagedProvider'].includes(node.name.getText(ast))) {
       nativeExpressions[node.name.getText(ast)] = node.initializer.getText(ast);
     }
     if (ts.isJsxAttribute(node) && ['primaryActionLabel', 'primaryActionDisabled', 'onPrimaryAction'].includes(node.name.getText(ast))) {
       primaryProps[node.name.getText(ast)] = node.initializer.expression.getText(ast);
     }
-    if (ts.isJsxExpression(node) && node.expression?.getText(ast).startsWith("hasComposerInput && session.provider !== 'claude' && canStopForeground")) {
+    if (ts.isJsxExpression(node) && node.expression?.getText(ast).startsWith('hasComposerInput && !isQueueManagedProvider && canStopForeground')) {
       primaryProps.secondaryStop = node.expression.getText(ast);
     }
     ts.forEachChild(node, visit);
@@ -185,14 +195,15 @@ async function importHarness() {
   await build({
     stdin: {
       contents: `
-        import React, { act, useState } from 'react';
+        import React, { act, useRef, useState } from 'react';
         import { createRoot } from 'react-dom/client';
         import { renderToStaticMarkup } from 'react-dom/server';
+        import { partitionNativeQueuedPromptPresentation } from '@/components/workspace/workspaceNativeQueueProjection';
         import { getPlanExitPrimaryReply, isPlanExitApprovalText } from '@/components/workspace/workspaceNativeAttention';
         ${promptQuickRepliesSource}
         ${syntheticPlanPredicateSource}
         import { isWorkspaceCronCommand, buildWorkspaceCronAgentPrompt } from '@/components/workspace/workspaceCronCommand';
-        import { selectNativeSessionProcessing } from '@/components/workspace/workspaceNativeSessionProjection';
+        import { selectNativeSessionProcessing, supportsManagedInputQueue } from '@/components/workspace/workspaceNativeSessionProjection';
         import { shouldTreatNativeSessionAsProcessing } from '@/components/workspace/workspaceEventTranscript';
         import { useWorkspaceAnnotations } from '@/components/workspace/useWorkspaceAnnotations';
         import { isRecoveringWebcontent as documentIsRecoveringWebcontent } from '@/lib/webcontentRecovery';
@@ -261,14 +272,14 @@ async function importHarness() {
         }
 
 
-        export function mountProvider(container) {
+        export function mountProvider(container, provider = 'codex', activeCommandId = null) {
           const state = { stops: [], sends: 0 };
           function Harness() {
             const [processing, setProcessing] = useState(true);
             const [value, setValue] = useState('');
             const [isStopping, setIsStopping] = useState(false);
             state.setProcessing = next => act(() => setProcessing(next));
-            const session = { runtime_id: 'codex-test', provider: 'codex', status: processing ? 'processing' : 'idle', lifecycle: { active_command_id: null } };
+            const session = { runtime_id: \`\${provider}-test\`, provider, status: processing ? 'processing' : 'idle', lifecycle: { active_command_id: processing ? activeCommandId : null } };
             const events = [];
             const isSending = false;
             const composerHasDraft = value.length > 0;
@@ -278,6 +289,7 @@ async function importHarness() {
             // No onResumeTerminal in this harness: ended means locked.
             const isTerminalLocked = isTerminalStatus(session.status);
             const isProcessingTurn = ${nativeExpressions.isProcessingTurn};
+            const isQueueManagedProvider = ${nativeExpressions.isQueueManagedProvider};
             const canStopForeground = ${nativeExpressions.canStopForeground};
             const canSend = ${nativeExpressions.canSend};
             const shouldGuideModel = false;
@@ -306,6 +318,60 @@ async function importHarness() {
           };
         }
 
+        export function mountQueuedCancelRace(container) {
+          const state = { events: [], resolveSend: null, rejectSend: null, submitPromise: null };
+          function Harness() {
+            const [value, setValue] = useState('queued cancel check');
+            const [localUserPrompts, setLocalUserPrompts] = useState([]);
+            const [, setIsSending] = useState(false);
+            const setQueuedMessages = () => {};
+            const cancellingNativeQueuedPromptIdsRef = useRef(new Set());
+            const pendingQueuedSendPromisesRef = useRef(new Map());
+            const queueSnapshotRequestSeqRef = useRef(0);
+            const latestEventsRef = { current: [] };
+            const session = { runtime_id: 'agy-race-runtime', provider: 'agy' };
+            const t = key => key;
+            const toast = { error(msg) { state.events.push(\`toast:\${msg}\`); } };
+            const pollEvents = async () => {};
+            const refreshSummary = async () => {};
+            const extractComposerImagePayloads = () => [];
+            const collectQueuedPromptAnnotations = () => [];
+            const buildQueuedBatchText = prompts => prompts.map(p => p.text).join('\\n');
+            const buildComposerPromptPreview = text => text;
+            const latestEventSeq = () => 1;
+            class PromptAnnotationLimitError extends Error {}
+            const sendNativeSessionInput = (_rid, _payload, _images, _text, _annotations, clientMessageId) => {
+              state.events.push(\`send:start:\${clientMessageId}\`);
+              return new Promise((resolve, reject) => { state.resolveSend = resolve; state.rejectSend = reject; });
+            };
+            const cancelNativeSessionQueuedInput = async (runtimeId, clientMessageId) => {
+              state.events.push(\`cancel:\${runtimeId}:\${clientMessageId}\`);
+              return 0;
+            };
+            const nativeQueuedPromptPresentation = partitionNativeQueuedPromptPresentation(localUserPrompts);
+            const sendPromptBatch = ${sendBatchCallback};
+            const handleRemoveQueuedMessage = ${removeQueuedCallback};
+            return <WorkspaceSessionComposer
+              value={value} onValueChange={setValue}
+              onSubmit={payload => { state.submitPromise = sendPromptBatch([{ id: 'agy-queued-1', text: payload.text, displayText: payload.text, planMode: false, attachments: [] }], { queuedBehindTurn: true }).catch(() => {}); return state.submitPromise; }}
+              canSubmit submitLabel="workspace.composerGuideModel" placeholder="agy race"
+              queuedMessages={nativeQueuedPromptPresentation.composerQueuedMessages}
+              onRemoveQueuedMessage={handleRemoveQueuedMessage}
+            />;
+          }
+          const root = createRoot(container);
+          act(() => root.render(<Harness />));
+          return {
+            state,
+            async submit() { await act(async () => { container.querySelector('button[aria-label="workspace.composerGuideModel"]').click(); await Promise.resolve(); }); },
+            async clickRemove() { await act(async () => { container.querySelector('[data-ccem-composer-queued-message="agy-queued-1"] button[aria-label="workspace.composerRemoveQueued"]').click(); await Promise.resolve(); }); },
+            async resolveSend() { await act(async () => { state.events.push('send:resolve'); state.resolveSend(); await state.submitPromise; await Promise.resolve(); await Promise.resolve(); }); },
+            async rejectSend() { await act(async () => { state.events.push('send:reject'); state.rejectSend(new Error('NATIVE_SEND_REJECTED')); await state.submitPromise; await Promise.resolve(); await Promise.resolve(); }); },
+            rowsCount() { return container.querySelectorAll('[data-ccem-composer-queued-message]').length; },
+            unmount() { act(() => root.unmount()); },
+          };
+        }
+
         export function mountFailure(container, processing, interactiveKind = null, annotationOverrides = null, route = {}) {
           const state = { calls: 0, reject: null, resolve: null, errors: [], warnings: [], result: null, payloads: [], queueCalls: [], responses: [] };
           function Harness() {
@@ -326,12 +392,13 @@ async function importHarness() {
             const composerTextRef = { current: 'valuable follow-up draft' };
             const composerPlanModeEnabled = false;
             const sessionRuntimePermMode = 'dev';
-            const session = { runtime_id: 'review-only-runtime', project_dir: '/tmp', provider: 'claude', status: processing ? 'processing' : 'ready', lifecycle: { active_command_id: processing ? 'active-plan-command' : null } };
+            const session = { runtime_id: 'review-only-runtime', project_dir: '/tmp', provider: route.sessionProvider ?? 'claude', status: processing ? 'processing' : 'ready', lifecycle: { active_command_id: processing ? 'active-plan-command' : null } };
             const events = [];
             const hasQuickReplyPrompt = Boolean(route.plan || route.synthetic);
             const hasHardBlockingAttention = Boolean(route.hardBlock);
             const hasBlockingAttention = hasQuickReplyPrompt || hasHardBlockingAttention;
             const isProcessingTurn = ${nativeExpressions.isProcessingTurn};
+            const isQueueManagedProvider = ${nativeExpressions.isQueueManagedProvider};
             const isRecoveringWebcontent = () => route.recovered ?? documentIsRecoveringWebcontent();
             const queuedStateRef = { current: {runtimeId: session.runtime_id, messages: []} };
             const queuedFlushLeaseRef = { current: null };
@@ -970,6 +1037,21 @@ test('actual NativeView provider action expressions expose Stop and refuse busy 
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(mounted.state.sends, 1);
   mounted.unmount();
+
+  const agyBusy = harness.mountProvider(container, 'agy', 'cmd-agy-1');
+  agyBusy.typeText('steer agy while busy');
+  assert.equal(container.querySelectorAll('button[aria-label="workspace.nativeStop"]').length, 0);
+  await agyBusy.enter();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(agyBusy.state.sends, 1);
+  agyBusy.unmount();
+
+  const agyAdmission = harness.mountFailure(container, true, null, null, { sessionProvider: 'agy' });
+  await agyAdmission.submit();
+  assert.equal(agyAdmission.state.queueCalls.length, 1);
+  assert.deepEqual(agyAdmission.state.queueCalls[0].options, { queuedBehindTurn: true });
+  await agyAdmission.resolve();
+  agyAdmission.unmount();
 });
 
 test('image chips added during ACK retain their identity and submit exactly once', async (t) => {
@@ -1764,4 +1846,34 @@ test('only audited native pre-admission failures are classified as definite reje
     'INTERACTIVE_RESPONSE_ACK_TIMEOUT: no acknowledgement',
     'Native send task failed: worker exited',
   ]) assert.equal(harness.classifyNativeFailure(new Error(error)), 'delivery_uncertain');
+});
+
+test('cancelling an optimistic agy queued row waits for in-flight enqueue settlement', async (t) => {
+  const { container, restore } = installDom();
+  t.after(restore);
+  const harness = await (importedHarnessPromise ??= importHarness());
+
+  const okMount = harness.mountQueuedCancelRace(container);
+  await okMount.submit();
+  assert.equal(okMount.rowsCount(), 1, 'optimistic queued row mounts immediately');
+  await okMount.clickRemove();
+  assert.deepEqual(okMount.state.events, ['send:start:agy-queued-1'], 'cancel must wait while enqueue IPC is in flight');
+  await okMount.resolveSend();
+  assert.deepEqual(okMount.state.events, [
+    'send:start:agy-queued-1',
+    'send:resolve',
+    'cancel:agy-race-runtime:agy-queued-1',
+  ]);
+  assert.equal(okMount.rowsCount(), 0, 'queued row disappears once delayed cancel completes');
+  okMount.unmount();
+
+  const rejectMount = harness.mountQueuedCancelRace(container);
+  await rejectMount.submit();
+  assert.equal(rejectMount.rowsCount(), 1);
+  await rejectMount.clickRemove();
+  assert.deepEqual(rejectMount.state.events, ['send:start:agy-queued-1']);
+  await rejectMount.rejectSend();
+  assert.deepEqual(rejectMount.state.events, ['send:start:agy-queued-1', 'send:reject']);
+  assert.equal(rejectMount.rowsCount(), 0, 'rejected enqueue rolls back without cancelling or toasting');
+  rejectMount.unmount();
 });

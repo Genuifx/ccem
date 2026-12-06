@@ -129,7 +129,7 @@ impl NativeRuntimeManager {
                 self.input_queue
                     .mark_command_delivery_uncertain(runtime_id, &command_id);
                 self.lifecycle.note_queue_changed(runtime_id);
-                Err("DELIVERY_UNCERTAIN: steer may have reached Claude; automatic interrupt and replay are disabled".into())
+                Err("DELIVERY_UNCERTAIN: steer may have reached the provider; automatic interrupt and replay are disabled".into())
             }
         }
     }

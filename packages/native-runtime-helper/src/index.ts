@@ -398,7 +398,16 @@ let codexClient: Codex | null = null;
 let codexThread: any = null;
 let codexLastContextUsageKey: string | null = null;
 let pendingSettings: RuntimeSettingsPatch | null = null;
-const promptQueue: Array<{ text: string; images?: PromptImage[] | null; operation?: InputOperation }> = [];
+const promptQueue: Array<{
+  text: string;
+  images?: PromptImage[] | null;
+  operation?: InputOperation;
+  commandId?: string;
+  preAdmitted?: boolean;
+}> = [];
+let agyForegroundCommandId: string | null = null;
+let agySessionMetaPublished = false;
+let agyInitializationSettled = false;
 const pendingPermissions = new Map<string, PermissionResolver>();
 const pendingClaudeInteractivePrompts = new Map<string, ClaudeInteractivePromptResolver>();
 const startedToolNames = new Map<string, string>();
@@ -550,18 +559,26 @@ function emitSessionMeta(providerSessionId: string) {
   }
   currentProviderSessionId = providerSessionId;
   const claudeMeta = initCommand?.provider === 'claude';
-  const capabilitiesMarker = !claudeMeta
-    ? 'not-claude'
-    : claudeSdkCapabilities === undefined
-      ? 'negotiating'
-      : JSON.stringify(claudeSdkCapabilities);
+  const agyMeta = initCommand?.provider === 'agy';
+  const capabilitiesMarker = claudeMeta
+    ? (claudeSdkCapabilities === undefined
+        ? 'negotiating'
+        : JSON.stringify(claudeSdkCapabilities))
+    : agyMeta
+      ? 'agy_steer_v1'
+      : 'not-claude';
   const metaKey = claudeMeta
     ? `${providerSessionId}:${claudeQueryGeneration}:${capabilitiesMarker}`
-    : providerSessionId;
+    : agyMeta
+      ? `${providerSessionId}:${agyRuntime.currentQueryGeneration}:${capabilitiesMarker}`
+      : providerSessionId;
   if (lastEmittedSessionMetaKey === metaKey) {
     return;
   }
   lastEmittedSessionMetaKey = metaKey;
+  if (agyMeta) {
+    agySessionMetaPublished = true;
+  }
   emit({
     type: 'session_meta',
     provider_session_id: providerSessionId,
@@ -574,7 +591,12 @@ function emitSessionMeta(providerSessionId: string) {
                 && currentClaudeQuery && claudeQueuedInterruptAdapter(currentClaudeQuery)
                 ? [...claudeSdkCapabilities, 'ccem_steer_v1'] : claudeSdkCapabilities }),
         }
-      : {}),
+      : agyMeta
+        ? {
+            query_generation: agyRuntime.currentQueryGeneration,
+            capabilities: ['msg_lifecycle_v1', 'ccem_steer_v1'],
+          }
+        : {}),
   });
 }
 
@@ -4745,45 +4767,81 @@ async function runQueuedTurns() {
 
   const isAgy = initCommand.provider === 'agy';
   const providerLabel = isAgy ? 'Antigravity' : 'Codex';
+  const turnCommandId = isAgy ? (nextPrompt.commandId?.trim() || randomUUID()) : undefined;
+  let turnGeneration = isAgy ? agyRuntime.currentQueryGeneration : 0;
+
+  if (isAgy && turnCommandId) {
+    agyForegroundCommandId = turnCommandId;
+    if (!nextPrompt.preAdmitted) {
+      emitEvent({
+        type: 'lifecycle',
+        stage: 'command_admitted',
+        detail: turnCommandId,
+        command_id: turnCommandId,
+        query_generation: turnGeneration,
+      });
+    }
+  }
 
   activeTurn = true;
   let turnFailed = false;
+  let turnOutcome: 'completed' | 'cancelled' | 'failed' = 'completed';
+  let failureMessage: string | null = null;
+  let settingsAppliedAfterTurn = false;
+  let agyRespawnedAfterTurn = false;
   const abortController = new AbortController();
   currentAbortController = abortController;
   emitStatus('processing', `${providerLabel} is processing a turn.`);
   try {
     if (isAgy) {
-      await agyRuntime.runTurn(nextPrompt.text, nextPrompt.images, abortController, nextPrompt.operation);
+      const result = await agyRuntime.runTurn(
+        nextPrompt.text,
+        nextPrompt.images,
+        abortController,
+        nextPrompt.operation,
+        turnCommandId,
+      );
+      turnGeneration = result.queryGeneration;
+      turnOutcome = 'completed';
     } else {
       await runCodexTurn(nextPrompt.text, nextPrompt.images, abortController, nextPrompt.operation);
+      turnOutcome = 'completed';
     }
     nextPrompt.operation?.observe('unknown', `${providerLabel} stream ended without a turn terminal.`);
-    if (!stopped) {
+    if (!isAgy && !stopped) {
       emitStatus('ready', 'Ready for the next prompt.');
     }
   } catch (error) {
     const isAbort = error instanceof Error && error.name === 'AbortError';
     nextPrompt.operation?.observe('unknown', error instanceof Error ? error.message : String(error));
-    if (isAbort && !stopped) {
-      emitStatus('ready', 'Turn interrupted. Ready for the next prompt.');
-    }
-    if (!isAbort) {
+    if (isAbort) {
+      turnOutcome = 'cancelled';
+      if (!isAgy && !stopped) {
+        emitStatus('ready', 'Turn interrupted. Ready for the next prompt.');
+      }
+    } else {
+      turnOutcome = 'failed';
       turnFailed = true;
-      const message = error instanceof Error ? error.message : String(error);
-      emitEvent({
-        type: 'stderr_line',
-        line: message,
-      });
-      emitEvent({
-        type: 'session_completed',
-        reason: message,
-      });
-      emitStatus('error', message);
+      failureMessage = error instanceof Error ? error.message : String(error);
+      if (!isAgy) {
+        emitEvent({
+          type: 'stderr_line',
+          line: failureMessage,
+        });
+        emitEvent({
+          type: 'session_completed',
+          reason: failureMessage,
+        });
+        emitStatus('error', failureMessage);
+      }
     }
   } finally {
     if (currentAbortController === abortController) {
       activeTurn = false;
       currentAbortController = null;
+    }
+    if (isAgy) {
+      agyForegroundCommandId = null;
     }
     if (pendingSettings && !stopped) {
       const patch = pendingSettings;
@@ -4797,7 +4855,8 @@ async function runQueuedTurns() {
           model: patch.model,
           effort: patch.effort,
           envVarsChanged: hadEnvVars,
-        });
+        }, { deferGenerationBump: true });
+        agyRespawnedAfterTurn = Boolean(outcome.respawned);
         if (!outcome.ok) {
           if (patch.model !== undefined && initCommand.model === patch.model) {
             initCommand.model = previousModel;
@@ -4806,13 +4865,81 @@ async function runQueuedTurns() {
             initCommand.effort = previousEffort;
           }
         } else if (!turnFailed) {
-          emitStatus('ready', 'Settings applied.');
+          settingsAppliedAfterTurn = true;
         }
       } else {
         teardownCodexSession(hadEnvVars);
         if (!turnFailed) {
           emitStatus('ready', 'Settings applied.');
         }
+      }
+    }
+    if (isAgy && turnCommandId) {
+      if (turnOutcome === 'completed') {
+        if (agySessionMetaPublished) {
+          emitEvent({
+            type: 'lifecycle',
+            stage: 'sdk_command_state',
+            detail: 'completed',
+            command_id: turnCommandId,
+            query_generation: turnGeneration,
+          });
+        } else {
+          emitEvent({
+            type: 'lifecycle',
+            stage: 'command_abandoned',
+            detail: 'Antigravity prompt skipped before session initialization.',
+            command_id: turnCommandId,
+            query_generation: turnGeneration,
+          });
+        }
+        if (agyRespawnedAfterTurn) {
+          agyRuntime.bumpGenerationAndPublishSessionMeta();
+        }
+        if (!stopped) {
+          emitStatus('ready', settingsAppliedAfterTurn ? 'Settings applied.' : 'Ready for the next prompt.');
+        }
+      } else if (turnOutcome === 'cancelled') {
+        if (agySessionMetaPublished) {
+          emitEvent({
+            type: 'lifecycle',
+            stage: 'sdk_command_state',
+            detail: 'cancelled',
+            command_id: turnCommandId,
+            query_generation: turnGeneration,
+          });
+        } else {
+          emitEvent({
+            type: 'lifecycle',
+            stage: 'command_abandoned',
+            detail: 'Antigravity turn interrupted before session initialization completed.',
+            command_id: turnCommandId,
+            query_generation: turnGeneration,
+          });
+        }
+        if (agyRespawnedAfterTurn) {
+          agyRuntime.bumpGenerationAndPublishSessionMeta();
+        }
+        if (!stopped) {
+          emitStatus('ready', 'Turn interrupted. Ready for the next prompt.');
+        }
+      } else if (failureMessage !== null) {
+        emitEvent({
+          type: 'stderr_line',
+          line: failureMessage,
+        });
+        emitEvent({
+          type: 'session_completed',
+          reason: failureMessage,
+        });
+        emitEvent({
+          type: 'lifecycle',
+          stage: 'delivery_uncertain',
+          detail: failureMessage,
+          command_id: turnCommandId,
+          query_generation: turnGeneration,
+        });
+        emitStatus('error', failureMessage);
       }
     }
     if (stopped) {
@@ -4986,6 +5113,10 @@ async function handleCommand(command: InputCommand) {
     initCommand = command;
     if (command.provider === 'claude') {
       beginClaudeInitialization();
+    } else if (command.provider === 'agy') {
+      agyForegroundCommandId = null;
+      agySessionMetaPublished = false;
+      agyInitializationSettled = false;
     }
     const initialText = command.initial_prompt?.trim() ?? '';
     const initialImages = command.initial_images?.length ? command.initial_images : null;
@@ -5078,6 +5209,32 @@ async function handleCommand(command: InputCommand) {
         emitClaudeInitializationSettled();
         const operation = new InputOperation('claude', [], emitEvent, command.initial_command_id ?? undefined);
         enqueueClaudePrompt(initialText, initialImages, command.initial_command_id ?? undefined, undefined, operation);
+      } else if (command.provider === 'agy') {
+        const initialCommandId = command.initial_command_id?.trim() || randomUUID();
+        emitStatus('ready', 'Native runtime helper initialized.');
+        emitEvent({
+          type: 'lifecycle',
+          stage: 'initialization_settled',
+          detail: 'Antigravity runtime initialized.',
+          query_generation: agyRuntime.currentQueryGeneration,
+        });
+        agyInitializationSettled = true;
+        agyForegroundCommandId = initialCommandId;
+        emitEvent({
+          type: 'lifecycle',
+          stage: 'command_admitted',
+          detail: initialCommandId,
+          command_id: initialCommandId,
+          query_generation: agyRuntime.currentQueryGeneration,
+        });
+        promptQueue.push({
+          text: initialText,
+          images: initialImages,
+          operation: new InputOperation('agy', [], emitEvent, initialCommandId),
+          commandId: initialCommandId,
+          preAdmitted: true,
+        });
+        await runQueuedTurns();
       } else {
         if (!activeTurn && !stopped) {
           emitStatus('ready', 'Native runtime helper initialized.');
@@ -5090,6 +5247,15 @@ async function handleCommand(command: InputCommand) {
       await ensureClaudeSession();
       emitStatus('ready', 'Native runtime helper initialized.');
       emitClaudeInitializationSettled();
+    } else if (command.provider === 'agy') {
+      emitStatus('ready', 'Native runtime helper initialized.');
+      emitEvent({
+        type: 'lifecycle',
+        stage: 'initialization_settled',
+        detail: 'Antigravity runtime initialized.',
+        query_generation: agyRuntime.currentQueryGeneration,
+      });
+      agyInitializationSettled = true;
     } else if (!activeTurn && !stopped) {
       // Resumed Codex metadata lookup yields to concurrent prompt/interrupt
       // commands. Initialization must not overwrite their execution status.
@@ -5472,6 +5638,17 @@ async function handleCommand(command: InputCommand) {
   }
 
   if (command.type === 'steer_prompt') {
+    if (initCommand?.provider === 'agy') {
+      agyRuntime.steerTurn(
+        command,
+        () => !stopped
+          && !runtimeTeardownPreparationId
+          && pendingSettings === null
+          && activeTurn
+          && agyForegroundCommandId !== null,
+      );
+      return;
+    }
     steerClaudePrompt(command);
     return;
   }
@@ -5522,6 +5699,38 @@ async function handleCommand(command: InputCommand) {
         return;
       }
       enqueueClaudePrompt(command.text.trim(), command.images, command.command_id, undefined, operation);
+    } else if (initCommand?.provider === 'agy') {
+      if (command.command_id) {
+        if (activeTurn || agyForegroundCommandId !== null || promptQueue.length > 0) {
+          emitEvent({
+            type: 'lifecycle',
+            stage: 'command_rejected',
+            detail: 'foreground_busy: an Antigravity foreground command is already active',
+            command_id: command.command_id,
+            query_generation: agyRuntime.currentQueryGeneration,
+          });
+          operation.observe('failed', 'Antigravity rejected the input before dispatch: foreground busy.');
+          return;
+        }
+        agyForegroundCommandId = command.command_id;
+        emitEvent({
+          type: 'lifecycle',
+          stage: 'command_admitted',
+          detail: command.command_id,
+          command_id: command.command_id,
+          query_generation: agyRuntime.currentQueryGeneration,
+        });
+        promptQueue.push({
+          text: command.text.trim(),
+          images: command.images,
+          operation,
+          commandId: command.command_id,
+          preAdmitted: true,
+        });
+      } else {
+        promptQueue.push({ text: command.text.trim(), images: command.images, operation });
+      }
+      await runQueuedTurns();
     } else {
       promptQueue.push({ text: command.text.trim(), images: command.images, operation });
       await runQueuedTurns();
@@ -5885,6 +6094,35 @@ async function handleCommand(command: InputCommand) {
           finishClaudeRuntimeTeardown();
         }
       } else {
+        const expectedCommandId = command.type === 'interrupt_turn'
+          ? command.expected_command_id?.trim() || null
+          : null;
+        if (expectedCommandId && agyForegroundCommandId !== expectedCommandId) {
+          const differentForegroundIsActive = activeTurn || agyForegroundCommandId !== null;
+          emitEvent(differentForegroundIsActive
+            ? {
+                type: 'lifecycle',
+                stage: 'interrupt_target_mismatch',
+                detail: `interrupt target ${expectedCommandId} does not match helper foreground ${agyForegroundCommandId ?? 'unknown'}`,
+                command_id: expectedCommandId,
+                query_generation: agyRuntime.currentQueryGeneration,
+              }
+            : {
+                type: 'lifecycle',
+                stage: 'command_abandoned',
+                detail: 'interrupt target is not active in this helper generation',
+                command_id: expectedCommandId,
+                query_generation: agyRuntime.currentQueryGeneration,
+              });
+          stopped = false;
+          emitStatus(
+            differentForegroundIsActive ? 'processing' : 'ready',
+            differentForegroundIsActive
+              ? 'A different foreground command is still active.'
+              : 'The interrupted command never entered the helper foreground.',
+          );
+          return;
+        }
         stopped = false;
         agyRuntime.interruptTurn();
         currentAbortController?.abort();
@@ -5949,6 +6187,41 @@ rl.on('line', (line) => {
       releaseClaudeCoordinatorAdmission(command.command_id);
       const operation = promptInputOperations.get(command);
       operation?.observe(operation === claudeInputOperation ? 'unknown' : 'failed', message);
+    }
+    if (
+      command.type === 'init'
+      && command.provider === 'agy'
+      && !agyInitializationSettled
+    ) {
+      emitEvent({
+        type: 'lifecycle',
+        stage: 'initialization_failed',
+        detail: message,
+        query_generation: agyRuntime.currentQueryGeneration,
+      });
+      if (command.initial_command_id && agyForegroundCommandId !== command.initial_command_id) {
+        emitEvent({
+          type: 'lifecycle',
+          stage: 'command_rejected',
+          detail: message,
+          command_id: command.initial_command_id,
+          query_generation: agyRuntime.currentQueryGeneration,
+        });
+      }
+    }
+    if (
+      command.type === 'prompt'
+      && initCommand?.provider === 'agy'
+      && command.command_id
+      && agyForegroundCommandId !== command.command_id
+    ) {
+      emitEvent({
+        type: 'lifecycle',
+        stage: 'command_rejected',
+        detail: message,
+        command_id: command.command_id,
+        query_generation: agyRuntime.currentQueryGeneration,
+      });
     }
     if (
       command.type === 'init'

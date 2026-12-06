@@ -16,6 +16,8 @@ import readline from 'node:readline';
 const logFile = process.env.AGY_FIXTURE_LOG;
 const scenario = process.env.AGY_FIXTURE_SCENARIO || 'default';
 const agentVersion = process.env.AGY_FIXTURE_VERSION || '1.5.13';
+const holdAfterSteer = process.env.AGY_FIXTURE_HOLD_AFTER_STEER === '1';
+const step1TimeoutMs = Number(process.env.AGY_FIXTURE_STEP1_MS || 0);
 
 function record(entry) {
   if (!logFile) return;
@@ -48,6 +50,8 @@ const pendingServerRequests = new Map();
 let activePromptId = null;
 let activeSessionId = null;
 let promptCount = 0;
+let midTurnSteerWaiter = null;
+let holdSteerTurnWaiter = null;
 
 const DYNAMIC_MODELS = {
   'gemini-4-neon': {
@@ -341,6 +345,10 @@ rl.on('line', async (line) => {
       activePromptId = null;
       send({ jsonrpc: '2.0', id: promptId, result: { stopReason: 'cancelled' } });
     }
+    midTurnSteerWaiter?.({ reason: 'cancelled' });
+    midTurnSteerWaiter = null;
+    holdSteerTurnWaiter?.({ reason: 'cancelled' });
+    holdSteerTurnWaiter = null;
     return;
   }
 
@@ -532,6 +540,176 @@ rl.on('line', async (line) => {
             cachedReadTokens: 8000,
             cachedWriteTokens: 0,
             totalTokens: 20450,
+          },
+        },
+      });
+      return;
+    }
+
+    if (scenario === 'mid_turn_steer') {
+      if (promptCount === 1) {
+        send({
+          jsonrpc: '2.0',
+          method: 'session/update',
+          params: {
+            sessionId: activeSessionId,
+            update: {
+              sessionUpdate: 'agent_thought_chunk',
+              content: { type: 'text', text: 'Starting step 1' },
+            },
+          },
+        });
+        send({
+          jsonrpc: '2.0',
+          method: 'session/update',
+          params: {
+            sessionId: activeSessionId,
+            update: {
+              sessionUpdate: 'tool_call',
+              toolCallId: 'call-steer-1',
+              title: 'Running check',
+              kind: 'execute',
+              rawInput: { command: 'sleep 2' },
+            },
+          },
+        });
+        send({
+          jsonrpc: '2.0',
+          method: 'session/update',
+          params: {
+            sessionId: activeSessionId,
+            update: {
+              sessionUpdate: 'tool_call_update',
+              toolCallId: 'call-steer-1',
+              status: 'in_progress',
+              title: 'Running check',
+            },
+          },
+        });
+        const outcome = await new Promise((resolve) => {
+          let timer = null;
+          const finish = (result) => {
+            if (timer) clearTimeout(timer);
+            resolve(result);
+          };
+          midTurnSteerWaiter = finish;
+          if (step1TimeoutMs > 0) {
+            timer = setTimeout(() => {
+              if (midTurnSteerWaiter === finish) {
+                midTurnSteerWaiter = null;
+              }
+              finish({ reason: 'timeout' });
+            }, step1TimeoutMs);
+          }
+        });
+        if (outcome?.reason === 'steered') {
+          send({
+            jsonrpc: '2.0',
+            id: msg.id,
+            result: {
+              stopReason: 'end_turn',
+              usage: {
+                inputTokens: 1000,
+                outputTokens: 80,
+                cachedReadTokens: 200,
+              },
+            },
+          });
+        } else if (outcome?.reason === 'timeout' && activePromptId === msg.id) {
+          send({
+            jsonrpc: '2.0',
+            method: 'session/update',
+            params: {
+              sessionId: activeSessionId,
+              update: {
+                sessionUpdate: 'tool_call_update',
+                toolCallId: 'call-steer-1',
+                status: 'completed',
+                content: [{ type: 'text', text: 'done' }],
+              },
+            },
+          });
+          send({
+            jsonrpc: '2.0',
+            method: 'session/update',
+            params: {
+              sessionId: activeSessionId,
+              update: {
+                sessionUpdate: 'agent_message_chunk',
+                content: { type: 'text', text: 'Step 1 completed naturally' },
+              },
+            },
+          });
+          activePromptId = null;
+          send({
+            jsonrpc: '2.0',
+            id: msg.id,
+            result: {
+              stopReason: 'end_turn',
+              usage: {
+                inputTokens: 500,
+                outputTokens: 40,
+                cachedReadTokens: 100,
+              },
+            },
+          });
+        }
+        return;
+      }
+
+      const steeredText = (msg.params?.prompt ?? [])
+        .filter((block) => block.type === 'text')
+        .map((block) => block.text)
+        .join('\\n');
+      if (midTurnSteerWaiter) {
+        const resolveFirst = midTurnSteerWaiter;
+        midTurnSteerWaiter = null;
+        resolveFirst({ reason: 'steered' });
+      }
+      if (holdAfterSteer) {
+        await new Promise((resolve) => {
+          holdSteerTurnWaiter = resolve;
+        });
+        return;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 40));
+      if (activePromptId !== msg.id) {
+        return;
+      }
+      send({
+        jsonrpc: '2.0',
+        method: 'session/update',
+        params: {
+          sessionId: activeSessionId,
+          update: {
+            sessionUpdate: 'tool_call_update',
+            toolCallId: 'call-steer-1',
+            status: 'completed',
+            content: [{ type: 'text', text: 'done' }],
+          },
+        },
+      });
+      send({
+        jsonrpc: '2.0',
+        method: 'session/update',
+        params: {
+          sessionId: activeSessionId,
+          update: {
+            sessionUpdate: 'agent_message_chunk',
+            content: { type: 'text', text: 'Steered reply: ' + steeredText },
+          },
+        },
+      });
+      activePromptId = null;
+      send({
+        jsonrpc: '2.0',
+        id: msg.id,
+        result: {
+          stopReason: 'end_turn',
+          usage: {
+            inputTokens: 400,
+            outputTokens: 60,
+            cachedReadTokens: 900,
           },
         },
       });

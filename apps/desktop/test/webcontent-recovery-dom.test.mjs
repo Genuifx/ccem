@@ -225,6 +225,7 @@ async function loadSendActions(recovered, processing) {
     readStoredGuidanceQueue: () => originalQueue,
     isSending: false,
     isProcessingTurn: processing,
+    isQueueManagedProvider: true,
     isTerminalStatus: () => false,
     waitForPendingEnvironmentUpdate: async () => true,
     collectQueuedPromptAnnotations: () => [],

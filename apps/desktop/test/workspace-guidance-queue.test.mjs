@@ -141,3 +141,26 @@ test('pending native rows cancel through the trusted backend command only after 
   assert.match(cancelBlock, /queueSnapshotRequestSeqRef\.current \+= 1/);
   assert.match(cancelBlock, /composerCancelQueuedFailed/);
 });
+
+test('queue snapshot, guidance label, and mid-turn steer gate on supportsManagedInputQueue', async () => {
+  const nativeViewSource = await readSource('components', 'workspace', 'WorkspaceNativeSessionView.tsx');
+  assert.match(nativeViewSource, /const isQueueManagedProvider = supportsManagedInputQueue\(session\.provider\);/);
+  const snapshotEffect = sliceBetween(
+    nativeViewSource,
+    'const requestSeq = queueSnapshotRequestSeqRef.current + 1;',
+    'const handleRemoveQueuedMessage = useCallback(',
+  );
+  assert.ok(snapshotEffect.length > 0);
+  const effectHeaderStart = nativeViewSource.lastIndexOf('useEffect(() => {', nativeViewSource.indexOf('const requestSeq = queueSnapshotRequestSeqRef.current + 1;'));
+  const effectHeader = nativeViewSource.slice(effectHeaderStart, effectHeaderStart + 120);
+  assert.match(effectHeader, /if \(!isQueueManagedProvider\)/);
+
+  const steerBlock = sliceBetween(
+    nativeViewSource,
+    'const handleSteerQueuedMessages = useCallback(',
+    'const handleStopBackgroundTask = useCallback(',
+  );
+  assert.match(steerBlock, /isQueueManagedProvider && expectedCommandId/);
+  assert.match(steerBlock, /steerNativeSessionInputQueue\(session\.runtime_id, expectedCommandId\)/);
+  assert.match(nativeViewSource, /const shouldGuideModel = isQueueManagedProvider/);
+});
