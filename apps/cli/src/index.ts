@@ -93,7 +93,9 @@ import {
   printJson,
   requestDesktopControl,
   resolveDesktopControlDescriptor,
+  resolveDesktopReportTo,
   validateDesktopTaskModel,
+  requireReportBackCapability,
   requireTaskModelCapability,
   StaleDesktopControlDescriptorError,
 } from './desktopControl.js';
@@ -1447,6 +1449,10 @@ desktopCmd
   .option('--open <value>', 'Open the created session in Desktop (true/false)')
   .option('--route <key=env>', 'Add a session route binding (repeatable)', collectDesktopRoute, [])
   .option('--routes-json <json>', 'Session route bindings as a JSON object')
+  .option(
+    '--report-to <runtimeId>',
+    "Queue a receipt into this Claude or Antigravity session whenever the new session's turns settle; 'self' is the calling CCEM session",
+  )
   .option('--json', 'Output JSON')
   .action(async function(this: any) {
     const opts = this.opts();
@@ -1455,11 +1461,17 @@ desktopCmd
       throw new Error("Unsupported provider. Use 'claude', 'codex', or 'agy'.");
     }
     const model = validateDesktopTaskModel(provider, opts.model);
+    const reportTo = resolveDesktopReportTo(opts.reportTo);
+    const needsCapabilities = model !== undefined || reportTo !== undefined;
     // Pin discovery once so capability checks and creation cannot target different apps.
-    const descriptor = model === undefined ? undefined : resolveDesktopControlDescriptor();
+    const descriptor = needsCapabilities ? resolveDesktopControlDescriptor() : undefined;
     const request = descriptor === undefined ? requestDesktopControl
       : (method: string, params?: unknown) => requestDesktopControl(method, params, descriptor);
-    if (model !== undefined) requireTaskModelCapability(await request('ccem.health'), provider);
+    if (needsCapabilities) {
+      const health = await request('ccem.health');
+      if (model !== undefined) requireTaskModelCapability(health, provider);
+      if (reportTo !== undefined) requireReportBackCapability(health);
+    }
     const hasRouteOptions = opts.route.length > 0 || opts.routesJson !== undefined;
     const routes = provider === 'claude'
       ? parseDesktopRoutes(opts.route, opts.routesJson)
@@ -1481,6 +1493,7 @@ desktopCmd
       ...(model === undefined ? {} : { model }),
       open: parseOptionalBoolean(opts.open),
       ...(routes === undefined ? {} : { routes }),
+      ...(reportTo === undefined ? {} : { reportTo }),
     });
     outputDesktopResult(result, opts);
   });

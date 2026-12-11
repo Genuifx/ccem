@@ -1532,6 +1532,7 @@ async fn create_native_session(
                 effort: effort.clone(),
                 router_launch_draft,
                 router_record: resumed_router_record,
+                report_to: None,
             }
         }
         NativeProvider::Codex => {
@@ -1570,6 +1571,7 @@ async fn create_native_session(
                 effort,
                 router_launch_draft: None,
                 router_record: None,
+                report_to: None,
             }
         }
         NativeProvider::Agy => {
@@ -1608,6 +1610,7 @@ async fn create_native_session(
                 effort,
                 router_launch_draft: None,
                 router_record: None,
+                report_to: None,
             }
         }
     };

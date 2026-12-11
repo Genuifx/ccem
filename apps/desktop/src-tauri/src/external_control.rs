@@ -291,6 +291,8 @@ struct CreateSessionParams {
     routes: Option<HashMap<String, String>>,
     allowed_envs: Option<Vec<String>>,
     dynamic_routing: Option<bool>,
+    /// Runtime that receives a receipt whenever one of the new session's turns settles.
+    report_to: Option<String>,
 }
 
 fn resolve_external_router_launch_draft(
@@ -952,6 +954,7 @@ impl ExternalControlManager {
                 routes: None,
                 allowed_envs: None,
                 dynamic_routing: None,
+                report_to: None,
             },
         )
         .map(|result| result.runtime_id)
@@ -995,6 +998,15 @@ impl ExternalControlManager {
                 ));
             }
         }
+        let report_to = params
+            .report_to
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(str::to_string);
+        if let Some(target) = report_to.as_deref() {
+            self.native_runtime.ensure_report_target(target)?;
+        }
 
         let options = match provider {
             NativeProvider::Claude => {
@@ -1023,6 +1035,7 @@ impl ExternalControlManager {
                     model: params.model,
                     router_launch_draft,
                     router_record: None,
+                    report_to: report_to.clone(),
                     fork_from_message_id: None,
                 }
             }
@@ -1057,6 +1070,7 @@ impl ExternalControlManager {
                     model: params.model,
                     router_launch_draft: None,
                     router_record: None,
+                    report_to: report_to.clone(),
                     fork_from_message_id: None,
                 }
             }
@@ -1093,6 +1107,7 @@ impl ExternalControlManager {
                     model: params.model,
                     router_launch_draft: None,
                     router_record: None,
+                    report_to: report_to.clone(),
                     fork_from_message_id: None,
                 }
             }
@@ -1694,6 +1709,8 @@ struct ControlCreateSessionResult {
     status: String,
     link: String,
     routes: Option<SessionRouterState>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    report_to: Option<String>,
 }
 
 impl From<NativeSessionSummary> for ControlCreateSessionResult {
@@ -1708,6 +1725,7 @@ impl From<NativeSessionSummary> for ControlCreateSessionResult {
             status: summary.status,
             link,
             routes: summary.router,
+            report_to: summary.report_to,
         }
     }
 }
@@ -1733,6 +1751,8 @@ struct ControlSessionSummary {
     last_error: Option<String>,
     link: String,
     routes: Option<SessionRouterState>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    report_to: Option<String>,
 }
 
 impl From<NativeSessionSummary> for ControlSessionSummary {
@@ -1756,6 +1776,7 @@ impl From<NativeSessionSummary> for ControlSessionSummary {
             last_error: summary.last_error,
             link,
             routes: summary.router,
+            report_to: summary.report_to,
         }
     }
 }
@@ -2148,7 +2169,8 @@ fn build_runtime_link(summary: &NativeSessionSummary) -> String {
 fn control_capabilities() -> Value {
     json!({
         "taskModelSelection": { "version": 1, "providers": ["codex", "agy"] },
-        "cron": { "version": 1, "actions": ["list", "trigger"] }
+        "cron": { "version": 1, "actions": ["list", "trigger"] },
+        "reportBack": { "version": 1 }
     })
 }
 
@@ -2860,10 +2882,16 @@ mod tests {
     fn task_model_capability_and_create_params_contract() {
         assert_eq!(control_capabilities(), json!({
             "taskModelSelection": { "version": 1, "providers": ["codex", "agy"] },
-            "cron": { "version": 1, "actions": ["list", "trigger"] }
+            "cron": { "version": 1, "actions": ["list", "trigger"] },
+            "reportBack": { "version": 1 }
         }));
         let legacy = create_session_params(json!({ "provider": "codex", "prompt": "start" }));
         assert!(legacy.model.is_none());
+        assert!(legacy.report_to.is_none());
+        let reporting = create_session_params(json!({
+            "provider": "agy", "prompt": "start", "reportTo": "native-manager"
+        }));
+        assert_eq!(reporting.report_to.as_deref(), Some("native-manager"));
         let selected = create_session_params(json!({
             "provider": "codex", "prompt": "start", "model": "gpt-6-astra", "effort": "medium"
         }));

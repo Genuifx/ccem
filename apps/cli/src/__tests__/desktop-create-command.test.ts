@@ -121,6 +121,85 @@ describe('desktop create command route boundary', () => {
     expect(output.stderr).toEqual([]);
   });
 
+  const reportBackHealth = { capabilities: { reportBack: { version: 1 } } };
+
+  it('resolves --report-to self from the calling CCEM session on a report-back Desktop', async () => {
+    vi.stubEnv('CCEM_RUNTIME_ID', 'native-manager-1');
+    try {
+      desktopControlMocks.request.mockResolvedValueOnce(reportBackHealth)
+        .mockResolvedValueOnce({ runtimeId: 'worker-1', reportTo: 'native-manager-1' });
+      const output = await runDesktopCreate([
+        '--provider', 'codex', '--cwd', '/tmp/project', '--prompt', 'review', '--report-to', 'self', '--json',
+      ]);
+      const descriptor = desktopControlMocks.resolveDescriptor.mock.results[0].value;
+      expect(desktopControlMocks.request).toHaveBeenNthCalledWith(1, 'ccem.health', undefined, descriptor);
+      expect(desktopControlMocks.request).toHaveBeenNthCalledWith(2, 'ccem.workspace.createSession',
+        expect.objectContaining({ provider: 'codex', reportTo: 'native-manager-1' }), descriptor);
+      expect(output.stderr).toEqual([]);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it('passes an explicit --report-to runtime id through unchanged', async () => {
+    desktopControlMocks.request.mockResolvedValueOnce(reportBackHealth);
+    await runDesktopCreate([
+      '--provider', 'agy', '--cwd', '/tmp/project', '--prompt', 'start', '--report-to', ' native-7_x ',
+    ]);
+    expect(desktopControlMocks.request.mock.calls[1][1]).toMatchObject({ reportTo: 'native-7_x' });
+  });
+
+  it('refuses --report-to when Desktop does not advertise report-back', async () => {
+    desktopControlMocks.request.mockResolvedValueOnce({
+      capabilities: { taskModelSelection: { version: 1, providers: ['agy'] } },
+    });
+    const output = await runDesktopCreate([
+      '--provider', 'agy', '--cwd', '/tmp/project', '--prompt', 'start', '--report-to', 'native-1',
+    ]);
+    expect(desktopControlMocks.request).toHaveBeenCalledOnce();
+    expect(output.stderr.join('\n')).toContain('REPORT_BACK_UNSUPPORTED');
+    expect(process.exitCode).toBe(1);
+  });
+
+  it('checks model and report-back capabilities with one health request', async () => {
+    desktopControlMocks.request.mockResolvedValueOnce({
+      capabilities: { taskModelSelection: { version: 1, providers: ['agy'] }, reportBack: { version: 1 } },
+    }).mockResolvedValueOnce({ runtimeId: 'neon-worker' });
+    await runDesktopCreate([
+      '--provider', 'agy', '--cwd', '/tmp/project', '--prompt', 'start',
+      '--model', 'gemini-4-neon', '--report-to', 'native-1',
+    ]);
+    expect(desktopControlMocks.request).toHaveBeenCalledTimes(2);
+    expect(desktopControlMocks.request.mock.calls[1][1])
+      .toMatchObject({ model: 'gemini-4-neon', reportTo: 'native-1' });
+  });
+
+  it('omits reportTo when the flag is absent', async () => {
+    await runDesktopCreate(['--provider', 'claude', '--cwd', '/tmp/project', '--prompt', 'start']);
+    expect(desktopControlMocks.request.mock.calls[0][1]).not.toHaveProperty('reportTo');
+  });
+
+  for (const [value, env, code] of [
+    ['self', undefined, 'REPORT_TARGET_UNAVAILABLE'],
+    ['self', '  ', 'REPORT_TARGET_UNAVAILABLE'],
+    ['../manager', 'native-1', 'REPORT_TARGET_INVALID'],
+    ['', 'native-1', 'REPORT_TARGET_INVALID'],
+  ] as const) {
+    it(`rejects --report-to ${JSON.stringify(value)} before contacting Desktop`, async () => {
+      vi.stubEnv('CCEM_RUNTIME_ID', env);
+      try {
+        const output = await runDesktopCreate([
+          '--provider', 'agy', '--cwd', '/tmp/project', '--prompt', 'start', '--report-to', value,
+        ]);
+        expect(desktopControlMocks.request).not.toHaveBeenCalled();
+        expect(output.stderr.join('\n')).toContain(code);
+        expect(process.exitCode).toBe(1);
+      } finally {
+        vi.unstubAllEnvs();
+      }
+    });
+  }
+
   it('declines an Antigravity model when Desktop only advertises Codex', async () => {
     desktopControlMocks.request.mockResolvedValueOnce({
       capabilities: { taskModelSelection: { version: 1, providers: ['codex'] } },

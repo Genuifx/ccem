@@ -21,6 +21,8 @@ export interface DesktopCreateSessionInput {
   model?: string | null;
   open?: boolean;
   routes?: Record<string, string>;
+  /** Runtime that receives a receipt whenever one of the new session's turns settles. */
+  reportTo?: string;
 }
 
 export interface DesktopSessionRouterState {
@@ -71,6 +73,28 @@ export function validateDesktopTaskModel(provider: string, model: unknown): stri
   return model;
 }
 
+/**
+ * Resolves `--report-to`. `self` means the CCEM session running this command:
+ * Desktop exports its runtime id to every session as CCEM_RUNTIME_ID.
+ */
+export function resolveDesktopReportTo(
+  value: unknown,
+  env: NodeJS.ProcessEnv = process.env,
+): string | undefined {
+  if (value === undefined || value === null) return undefined;
+  const requested = String(value).trim();
+  const target = requested === 'self' ? env.CCEM_RUNTIME_ID?.trim() : requested;
+  if (!target) {
+    throw new Error(requested === 'self'
+      ? 'REPORT_TARGET_UNAVAILABLE: --report-to self only works inside a CCEM Desktop session (CCEM_RUNTIME_ID is not set).'
+      : "REPORT_TARGET_INVALID: --report-to expects a CCEM runtime id or 'self'.");
+  }
+  if (!/^[A-Za-z0-9_-]{1,200}$/.test(target)) {
+    throw new Error("REPORT_TARGET_INVALID: --report-to expects a CCEM runtime id or 'self'.");
+  }
+  return target;
+}
+
 export function requireTaskModelCapability(health: unknown, provider: string): void {
   const capability = (health as {
     capabilities?: { taskModelSelection?: { version?: unknown; providers?: unknown } };
@@ -78,6 +102,16 @@ export function requireTaskModelCapability(health: unknown, provider: string): v
   if (capability?.version !== 1 || !Array.isArray(capability.providers)
     || !capability.providers.includes(provider)) {
     throw new Error(`MODEL_SELECTION_UNSUPPORTED: this Desktop does not advertise task model selection v1 for ${provider}. No session was created.`);
+  }
+}
+
+/** Older Desktops ignore an unknown `reportTo`; the caller would then wait forever. */
+export function requireReportBackCapability(health: unknown): void {
+  const capability = (health as {
+    capabilities?: { reportBack?: { version?: unknown } };
+  } | null)?.capabilities?.reportBack;
+  if (capability?.version !== 1) {
+    throw new Error('REPORT_BACK_UNSUPPORTED: this Desktop does not advertise report-back v1; update CCEM Desktop to use --report-to. No session was created.');
   }
 }
 

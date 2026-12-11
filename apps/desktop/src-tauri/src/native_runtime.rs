@@ -71,6 +71,7 @@ use tauri_plugin_shell::{
 mod browser_activation;
 mod quota_resume;
 pub use quota_resume::QuotaResume;
+mod report_back;
 mod terminal_handoff;
 mod steering;
 use terminal_handoff::TerminalHandoffPreparation;
@@ -386,6 +387,10 @@ pub struct NativeSessionRecord {
     pub last_error: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub router: Option<SessionRouterRecord>,
+    /// Runtime that receives a receipt whenever one of this session's turns
+    /// settles. Fixed at creation; see `native_runtime/report_back.rs`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub report_to: Option<String>,
 }
 
 /// True while this app still owns the runtime's helper child process.
@@ -446,6 +451,8 @@ pub struct NativeSessionSummary {
     pub last_error: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub router: Option<SessionRouterState>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub report_to: Option<String>,
     /// Foreground lifecycle projection (ids, states and counts only).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lifecycle: Option<NativeLifecycleProjection>,
@@ -504,6 +511,8 @@ pub struct NativeSessionOptions {
     pub model: Option<String>,
     pub router_launch_draft: Option<RouterLaunchDraft>,
     pub router_record: Option<SessionRouterRecord>,
+    /// Runtime that receives this session's turn receipts (validated by the caller).
+    pub report_to: Option<String>,
 }
 
 pub(crate) fn validate_task_model(provider: NativeProvider, model: Option<&str>) -> Result<(), String> {
@@ -2078,6 +2087,7 @@ fn native_process_exists(pid: u32) -> bool {
 
 struct NativeSessionHandle {
     quota_resume: Option<Mutex<quota_resume::QuotaMonitor>>,
+    report_back: Option<Mutex<report_back::ReportMonitor>>,
     generation: u64,
     record: Mutex<NativeSessionRecord>,
     browser_permission: BrowserPermissionAuthority,
@@ -2147,6 +2157,7 @@ impl NativeSessionHandle {
             background_tasks,
             last_error: record.last_error,
             router: record.router.as_ref().map(SessionRouterState::from),
+            report_to: record.report_to,
             lifecycle: None,
         }
     }
@@ -2611,6 +2622,7 @@ impl NativeRuntimeManager {
             pending_handoff_allow_background_task_termination: false,
             last_error: None,
             router: options.router_record.clone(),
+            report_to: options.report_to.clone(),
         };
         self.launch_session_record_with_spawner(runtime_id, record, &options, |runtime_id, handle| {
             self.spawn_helper(app, runtime_id, &options, handle)
@@ -2647,6 +2659,7 @@ impl NativeRuntimeManager {
         };
         let handle = Arc::new(NativeSessionHandle {
             quota_resume: (record.provider == NativeProvider::Agy).then(Default::default),
+            report_back: record.report_to.as_ref().map(|_| Default::default()),
             generation,
             record: Mutex::new(record.clone()),
             browser_permission: BrowserPermissionAuthority::new(effective_native_perm_mode(
@@ -3024,6 +3037,7 @@ impl NativeRuntimeManager {
                         background_tasks: Vec::new(),
                         last_error: record.last_error,
                         router: record.router.as_ref().map(SessionRouterState::from),
+                        report_to: record.report_to,
                         lifecycle: None,
                     }
                 }
@@ -7927,6 +7941,7 @@ impl NativeRuntimeManager {
 
         let handle = Arc::new(NativeSessionHandle {
             quota_resume: (record.provider == NativeProvider::Agy).then(Default::default),
+            report_back: record.report_to.as_ref().map(|_| Default::default()),
             generation: self.allocate_handle_generation(),
             record: Mutex::new(record.clone()),
             browser_permission: BrowserPermissionAuthority::new(effective_native_perm_mode(
@@ -8299,6 +8314,7 @@ impl NativeRuntimeManager {
                                 "Failed to finalize native sidecar error for {runtime}: {exit_error}"
                             );
                         }
+                        manager.schedule_report_back(Some(&app_handle), &runtime, &event_handle);
                         break;
                     }
                     CommandEvent::Terminated(payload) => {
@@ -8316,6 +8332,7 @@ impl NativeRuntimeManager {
                                 "Failed to finalize native sidecar termination for {runtime}: {error}"
                             );
                         }
+                        manager.schedule_report_back(Some(&app_handle), &runtime, &event_handle);
                         break;
                     }
                     _ => {}
@@ -8817,6 +8834,8 @@ impl NativeRuntimeManager {
         if result.is_ok() && handle.quota_resume.is_some() {
             self.schedule_agy_quota_resume(runtime_id, handle)?;
         }
+        // Events appended before a processing error still happened.
+        self.schedule_report_back(app, runtime_id, handle);
         if let Some(preparation) = pending_handoff {
             let manager = Arc::clone(self);
             let app = app.cloned();
@@ -10509,6 +10528,9 @@ impl NativeRuntimeManager {
             if let Some(monitor) = &handle.quota_resume {
                 monitor.lock().map_err(|_| "Failed to lock AGY quota state")?.observe(&record);
             }
+            if let Some(monitor) = &handle.report_back {
+                monitor.lock().map_err(|_| "Failed to lock report-back state")?.observe(&record);
+            }
             if let Err(error) = self.event_log.append(&record) {
                 eprintln!(
                     "Failed to persist native event {}:{}: {}",
@@ -11371,6 +11393,7 @@ impl NativeRuntimeManager {
                 background_tasks: Vec::new(),
                 last_error: record.last_error,
                 router: record.router.as_ref().map(SessionRouterState::from),
+                report_to: record.report_to,
                 lifecycle,
             }))
     }
@@ -11816,6 +11839,7 @@ fn build_runtime_bootstrap_options(
         model: record.model.clone(),
         router_launch_draft: None,
         router_record: record.router.clone(),
+        report_to: record.report_to.clone(),
         fork_from_message_id: None,
     })
 }
@@ -12334,6 +12358,7 @@ mod tests {
         let runtime_id = record.runtime_id.clone();
         Arc::new(NativeSessionHandle {
             quota_resume: (record.provider == super::NativeProvider::Agy).then(Default::default),
+            report_back: record.report_to.as_ref().map(|_| Default::default()),
             generation,
             browser_permission: super::BrowserPermissionAuthority::new(
                 super::effective_native_perm_mode(
@@ -12408,6 +12433,7 @@ mod tests {
             pending_handoff_allow_background_task_termination: false,
             last_error: None,
             router: None,
+            report_to: None,
         };
         let handle = native_session_handle(record.clone());
         let manager = NativeRuntimeManager {
@@ -12718,6 +12744,7 @@ mod tests {
             pending_handoff_allow_background_task_termination: false,
             last_error: None,
             router: None,
+            report_to: None,
         }
     }
 
@@ -14454,6 +14481,7 @@ mod tests {
             model: None,
             router_launch_draft: None,
             router_record: None,
+            report_to: None,
             fork_from_message_id: None,
         }
     }
