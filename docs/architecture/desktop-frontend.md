@@ -14,6 +14,8 @@ Tab-based routing (no React Router). `activeTab` state in `App.tsx`. Non-dashboa
 
 Dashboard, Sessions, Environments, Analytics, Skills, History, CronTasks, ChatApp, ProxyDebug, Settings
 
+Leads (主理人) have no page: `components/lead/LeadRows.tsx` draws one fixed row per lead atop the Workspace sidebar, each with its cartoon avatar (`LeadAvatar.tsx`, catalog in `leadAvatars.ts`) and a settings popover (`LeadPanel.tsx`); double-clicking a row renames the lead in place. The popover's focus-project list is `LeadProjectList.tsx` (offers favorites, then recent projects; helpers in `leadProjects.ts`); the implementer and reviewer model lists are `LeadWorkerModels.tsx`, one `AgentChoiceEditor.tsx` row per model, with Codex models from the `lead_codex_models` command. `leadSidebar.ts` keeps sessions run in any lead's notebook out of the session tree.
+
 ## State Management
 
 Single Zustand store (`src/store/index.ts`) owns the active desktop state. Equality-guarded setters for environments and sessions prevent spurious re-renders.

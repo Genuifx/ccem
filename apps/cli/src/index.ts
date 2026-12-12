@@ -93,8 +93,10 @@ import {
   printJson,
   requestDesktopControl,
   resolveDesktopControlDescriptor,
+  resolveDesktopAskSource,
   resolveDesktopReportTo,
   validateDesktopTaskModel,
+  requireLeadAskCapability,
   requireReportBackCapability,
   requireTaskModelCapability,
   StaleDesktopControlDescriptorError,
@@ -204,7 +206,7 @@ function parseOptionalBoolean(value: unknown): boolean | undefined {
   return undefined;
 }
 
-function collectDesktopRoute(value: string, previous: string[]): string[] {
+function collectRepeated(value: string, previous: string[]): string[] {
   return [...previous, value];
 }
 
@@ -1447,7 +1449,7 @@ desktopCmd
   .option('--effort <level>', 'Codex or Antigravity effort level')
   .option('--model <model>', 'Requested task model (Codex or Antigravity)')
   .option('--open <value>', 'Open the created session in Desktop (true/false)')
-  .option('--route <key=env>', 'Add a session route binding (repeatable)', collectDesktopRoute, [])
+  .option('--route <key=env>', 'Add a session route binding (repeatable)', collectRepeated, [])
   .option('--routes-json <json>', 'Session route bindings as a JSON object')
   .option(
     '--report-to <runtimeId>',
@@ -1515,13 +1517,43 @@ desktopCmd
   .option('--cwd <path>', 'Filter by working directory')
   .option('--provider <provider>', 'Filter by provider')
   .option('--status <status>', 'Filter by status')
+  .option('--report-to <runtimeId>', "Only sessions whose receipts go to this session; 'self' is the calling CCEM session")
   .option('--json', 'Output JSON')
   .action(async function(this: any) {
     const opts = this.opts();
+    const reportTo = resolveDesktopReportTo(opts.reportTo);
     const result = await requestDesktopControl('ccem.workspace.listSessions', {
       cwd: opts.cwd ?? null,
       provider: opts.provider ?? null,
       status: opts.status ?? null,
+      ...(reportTo === undefined ? {} : { reportTo }),
+    });
+    // An older Desktop ignores the filter; the rows still carry reportTo.
+    const sessions = reportTo !== undefined && Array.isArray(result)
+      ? result.filter((session: { reportTo?: unknown }) => session?.reportTo === reportTo)
+      : result;
+    outputDesktopResult(sessions, opts);
+  });
+
+desktopCmd
+  .command('ask')
+  .description('From inside a CCEM session, ask the user for a decision or an answer; it shows on a lead row atop the Desktop workspace sidebar')
+  .requiredOption('--title <text>', 'One line: what the user needs to do')
+  .option('--body <text>', 'Details, e.g. the open decisions with a recommendation and the design card path')
+  .option('--option <text>', 'Quick reply button (repeatable, up to 4)', collectRepeated, [])
+  .option('--json', 'Output JSON')
+  .action(async function(this: any) {
+    const opts = this.opts();
+    const runtimeId = resolveDesktopAskSource();
+    // Pin discovery once so the capability check and the ask hit the same app.
+    const descriptor = resolveDesktopControlDescriptor();
+    const request = (method: string, params?: unknown) => requestDesktopControl(method, params, descriptor);
+    requireLeadAskCapability(await request('ccem.health'));
+    const result = await request('ccem.lead.ask', {
+      runtimeId,
+      title: opts.title,
+      body: opts.body ?? null,
+      options: opts.option,
     });
     outputDesktopResult(result, opts);
   });

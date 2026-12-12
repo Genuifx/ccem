@@ -21,6 +21,7 @@ import { Settings as SettingsPage } from '@/pages/Settings';
 import { useAppStore, type Environment, type LaunchClient } from '@/store';
 import { useTauriCommands } from '@/hooks/useTauriCommands';
 import { useKeyboardShortcuts } from '@/hooks/useKeyboardShortcuts';
+import { useLeadAttention } from '@/hooks/useLeadAttention';
 import { useZoom } from '@/hooks/useZoom';
 import { useWebcontentLifecycle } from '@/hooks/useWebcontentLifecycle';
 import { hasRecoveredWebcontent } from '@/lib/webcontentRecovery';
@@ -198,6 +199,7 @@ function AppContent() {
   ]);
 
   const { ready: startupReady, phase: startupPhase } = useStartup(refreshCriticalData);
+  useLeadAttention(startupReady);
   // A committed startup screen proves renderer liveness even while native
   // recovery is pending. useStartup still gates access to the workspace.
   useWebcontentLifecycle(true);

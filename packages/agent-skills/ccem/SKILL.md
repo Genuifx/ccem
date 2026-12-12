@@ -156,9 +156,28 @@ ccem desktop create --provider agy --cwd /absolute/project/path --prompt "Task t
 - `self` resolves from `CCEM_RUNTIME_ID`, which CCEM sets in every session.
   Outside a CCEM session, pass an explicit runtime id. Receipts are delivered
   only to Claude or Antigravity sessions; the worker can use any provider.
-- The link is fixed at creation and survives restarts. After 30 consecutive
-  receipts with no other prompt, CCEM pauses automatic wake-ups and leaves a
-  note in your session; the next user message resumes them.
+- The link survives restarts; only a lead handover on the Desktop lead
+  page moves it. After 30 consecutive receipts with no other prompt, CCEM
+  pauses automatic wake-ups and leaves a note in your session; the next user
+  message resumes them.
+- `ccem desktop sessions --report-to self --json` lists the sessions whose
+  receipts come to you.
+
+### Ask the user without waiting
+
+When the user has to decide or answer something and may not be watching your
+session, raise it on a lead's row atop the Desktop workspace sidebar (with a
+system notification). A lead's ask shows on its own row; a session's ask shows
+on the row of the lead it reports to, else of the lead focused on the project
+it runs in, else of the first lead:
+
+```bash
+ccem desktop ask --title "One line: what the user needs to do" --body "Details and your recommendation" --option "Approve v2" --option "Not now" --json
+```
+
+- Up to 4 `--option` quick replies. The user's reply arrives in your session
+  as a normal user message; a direct reply in your session counts too.
+- Ask once with everything needed, then end your turn instead of waiting.
 
 ## Cron And Scheduled Work
 
