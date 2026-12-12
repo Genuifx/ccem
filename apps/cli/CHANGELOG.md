@@ -1,5 +1,11 @@
 # ccem
 
+## 2.123.0
+
+### Minor Changes
+
+- feat(desktop): wake the creating session with turn receipts via --report-to
+
 ## 2.122.0
 
 ### Minor Changes
