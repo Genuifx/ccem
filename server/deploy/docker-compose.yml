@@ -1,0 +1,38 @@
+# Self-hosted CCEM relay + H5 behind Caddy (automatic HTTPS).
+#   cp deploy/.env.example deploy/.env   # set RELAY_DOMAIN
+#   docker compose -f deploy/docker-compose.yml --env-file deploy/.env up -d
+#   docker compose -f deploy/docker-compose.yml logs ccem-server | grep -A1 "owner token"
+services:
+  ccem-server:
+    build:
+      context: ../..
+      dockerfile: server/Dockerfile
+    restart: unless-stopped
+    environment:
+      CCEM_RELAY: "1"
+      CCEM_RELAY_PUBLIC_ORIGIN: "https://${RELAY_DOMAIN}"
+      CCEM_TRUST_PROXY: "1"
+    volumes:
+      - relay-data:/data
+    expose:
+      - "3000"
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    depends_on:
+      - ccem-server
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      RELAY_DOMAIN: "${RELAY_DOMAIN}"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+
+volumes:
+  relay-data:
+  caddy-data:
+  caddy-config:

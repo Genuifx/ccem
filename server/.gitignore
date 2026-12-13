@@ -6,3 +6,5 @@ logs/
 # Example files (*.example.json) are intentionally tracked.
 keys.json
 environments.json
+data/
+public/app/

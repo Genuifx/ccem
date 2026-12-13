@@ -12,6 +12,8 @@
   "dependencies": {
     "express": "^5.2.1",
     "helmet": "^7.1.0",
-    "express-rate-limit": "^7.1.5"
+    "express-rate-limit": "^7.1.5",
+    "ws": "^8.23.1",
+    "@ccem/relay-protocol": "workspace:*"
   }
 }

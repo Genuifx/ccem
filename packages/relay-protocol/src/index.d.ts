@@ -136,3 +136,36 @@ export interface PairingOffer {
 export declare const PAIR_FRAGMENT_KEY: 'pair';
 export declare function buildPairingLink(offer: PairingOffer): string;
 export declare function parsePairingLink(input: string, options?: { now?: number }): PairingOffer;
+
+export type DeviceClientStatus = 'idle' | 'connecting' | 'waiting-host' | 'handshaking' | 'ready' | 'closed';
+export interface DeviceCredentials {
+  deviceId: string;
+  deviceSecret: string;
+}
+export declare class RelayRpcError extends Error {
+  code: string | number;
+  data?: unknown;
+}
+export declare class RelayDeviceClient {
+  status: DeviceClientStatus;
+  hostInfo: Record<string, unknown> | null;
+  credentials: DeviceCredentials | null;
+  closeCode?: number;
+  authError?: string;
+  constructor(options: {
+    WebSocket?: unknown;
+    relayOrigin: string;
+    hostId: string;
+    hostPublicKey: string;
+    deviceKey: KeyPair;
+    credentials?: DeviceCredentials | null;
+    invite?: { inviteToken: string; pairingCode: string; label: string } | null;
+    onStatus?: (status: DeviceClientStatus, detail?: unknown) => void;
+    onNotification?: (method: string, params: unknown) => void;
+    onPaired?: (credentials: DeviceCredentials, hostInfo: Record<string, unknown>) => void;
+  });
+  connect(): this;
+  ready(): Promise<Record<string, unknown>>;
+  call<T = unknown>(method: string, params?: Record<string, unknown>, options?: { timeoutMs?: number }): Promise<T>;
+  close(code?: number): void;
+}

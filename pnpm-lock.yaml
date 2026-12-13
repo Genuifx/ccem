@@ -333,6 +333,9 @@ importers:
 
   server:
     dependencies:
+      '@ccem/relay-protocol':
+        specifier: workspace:*
+        version: link:../packages/relay-protocol
       express:
         specifier: ^5.2.1
         version: 5.2.1
@@ -342,6 +345,9 @@ importers:
       helmet:
         specifier: ^7.1.0
         version: 7.2.0
+      ws:
+        specifier: 8.23.1
+        version: 8.23.1
 
 packages:
 
