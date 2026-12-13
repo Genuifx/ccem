@@ -51,6 +51,7 @@ mod pet_window;
 mod prompt_image_store;
 mod proxy_debug;
 mod remote;
+mod relay_host;
 mod remote_bridge;
 mod router;
 mod runtime;
