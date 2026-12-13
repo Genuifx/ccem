@@ -328,6 +328,18 @@ struct ListSessionsParams {
     cwd: Option<String>,
     provider: Option<String>,
     status: Option<String>,
+    /// Only sessions whose receipts go to this runtime (a lead's ledger).
+    report_to: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct LeadAskParams {
+    runtime_id: String,
+    title: String,
+    body: Option<String>,
+    #[serde(default)]
+    options: Vec<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -737,6 +749,20 @@ impl ExternalControlManager {
                 let summary = self.create_session(app.clone(), params)?;
                 Ok(serde_json::to_value(summary).map_err(|error| error.to_string())?)
             }
+            "ccem.lead.ask" => {
+                let params = deserialize_params::<LeadAskParams>(rpc.params)?;
+                let ask = crate::lead::raise_ask(
+                    app,
+                    &self.native_runtime,
+                    crate::lead::AskRequest {
+                        runtime_id: params.runtime_id.trim().to_string(),
+                        title: params.title,
+                        body: params.body,
+                        options: params.options,
+                    },
+                )?;
+                Ok(json!({ "id": ask.id, "status": "open" }))
+            }
             "ccem.router.getSettings" => {
                 let _mutation_guard = self.environment_mutations.lock()?;
                 let settings = config::read_config()?.router;
@@ -958,6 +984,14 @@ impl ExternalControlManager {
             },
         )
         .map(|result| result.runtime_id)
+    }
+
+    /// `ccem desktop create` for in-app callers (the lead): same
+    /// params, same validation, same result shape.
+    pub(crate) fn create_session_value(&self, app: AppHandle, params: Value) -> Result<Value, String> {
+        let params = deserialize_params::<CreateSessionParams>(params)?;
+        let result = self.create_session(app, params)?;
+        serde_json::to_value(result).map_err(|error| error.to_string())
     }
 
     fn create_session(
@@ -2059,6 +2093,16 @@ fn session_matches(session: &NativeSessionSummary, params: &ListSessionsParams) 
             return false;
         }
     }
+    if let Some(report_to) = params
+        .report_to
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+    {
+        if session.report_to.as_deref() != Some(report_to) {
+            return false;
+        }
+    }
     true
 }
 
@@ -2151,7 +2195,7 @@ fn resolve_effective_perm_mode(perm_mode: Option<String>) -> Result<String, Stri
     }
 }
 
-fn build_runtime_link(summary: &NativeSessionSummary) -> String {
+pub(crate) fn build_runtime_link(summary: &NativeSessionSummary) -> String {
     let mut link = format!(
         "ccem://workspace/session?source={}&idKind=runtime&id={}&runtimeId={}&cwd={}&focus=live",
         summary.provider.as_str(),
@@ -2170,7 +2214,8 @@ fn control_capabilities() -> Value {
     json!({
         "taskModelSelection": { "version": 1, "providers": ["codex", "agy"] },
         "cron": { "version": 1, "actions": ["list", "trigger"] },
-        "reportBack": { "version": 1 }
+        "reportBack": { "version": 1 },
+        "lead": { "version": 1, "actions": ["ask"] }
     })
 }
 
@@ -2405,6 +2450,7 @@ fn is_allowed_method_for_build(method: &str, _debug_assertions: bool) -> bool {
             | "ccem.workspace.getRouter"
             | "ccem.workspace.updateRouter"
             | "ccem.workspace.restartDirect"
+            | "ccem.lead.ask"
     )
 }
 
@@ -2717,6 +2763,7 @@ mod tests {
             "ccem.workspace.getRouter",
             "ccem.workspace.updateRouter",
             "ccem.workspace.restartDirect",
+            "ccem.lead.ask",
         ] {
             assert!(is_allowed_method(method), "{} should be allowed", method);
         }
@@ -2883,7 +2930,8 @@ mod tests {
         assert_eq!(control_capabilities(), json!({
             "taskModelSelection": { "version": 1, "providers": ["codex", "agy"] },
             "cron": { "version": 1, "actions": ["list", "trigger"] },
-            "reportBack": { "version": 1 }
+            "reportBack": { "version": 1 },
+            "lead": { "version": 1, "actions": ["ask"] }
         }));
         let legacy = create_session_params(json!({ "provider": "codex", "prompt": "start" }));
         assert!(legacy.model.is_none());

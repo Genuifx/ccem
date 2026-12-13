@@ -1,6 +1,6 @@
 import { memo, useMemo, useState, useCallback, useRef, useEffect, useLayoutEffect } from 'react';
 import { nestSessionsByParent } from './sessionLineage';
-import type { DragEvent, PointerEvent as ReactPointerEvent } from 'react';
+import type { DragEvent, PointerEvent as ReactPointerEvent, ReactNode } from 'react';
 import { Archive, Check, Clock, Columns2, Copy, FolderOpen, FolderTree, Link, Pin, RefreshCw, RotateCcw, X, Plus, ShieldAlert } from '@/lib/lucide-react';
 import { cn } from '@/lib/utils';
 import { ccemMotion, clearMotionProps, gsap, shouldReduceMotion } from '@/lib/gsapMotion';
@@ -65,6 +65,8 @@ import { WorkspaceArchivedSessions } from './WorkspaceArchivedSessions';
 
 interface ProjectTreeProps {
   sessions: HistorySessionItem[];
+  /** Fixed entry rendered under the toolbar, above pinned conversations (the lead). */
+  headerEntry?: ReactNode;
   precomputedProjectNodes?: ProjectNode[];
   environmentByName?: Record<string, Environment>;
   decorationsBySessionKey?: Record<string, WorkspaceSessionDecoration>;
@@ -522,6 +524,7 @@ const EMPTY_PARENT_KEY_MAP: ReadonlyMap<string, string> = new Map();
 
 export const ProjectTree = memo(function ProjectTree({
   sessions,
+  headerEntry,
   precomputedProjectNodes,
   environmentByName = {},
   decorationsBySessionKey = {},
@@ -1947,6 +1950,8 @@ export const ProjectTree = memo(function ProjectTree({
             </TooltipContent>
           </Tooltip>
         </div>
+
+        {headerEntry}
 
         <PinnedSessionsSection
           pinnedSessions={pinnedSessions}

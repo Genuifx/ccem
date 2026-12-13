@@ -31,6 +31,29 @@ export interface Environment {
 export type ArrangeLayout = 'horizontal2' | 'vertical2' | 'grid4' | 'left_main3';
 export type LaunchClient = 'claude' | 'codex' | 'opencode' | 'agy';
 
+/** What a lead's row atop the workspace sidebar needs; its popover loads the full overview. */
+export interface LeadEntry {
+  id: string;
+  /** Empty: called after its avatar. */
+  name: string;
+  avatar: string;
+  runtimeId: string | null;
+  link: string | null;
+  /** Every session of this lead runs here; the sidebar keeps them out of the session tree. */
+  notebookDir: string | null;
+  openAsks: number;
+}
+
+function sameLeadEntry(a: LeadEntry, b: LeadEntry): boolean {
+  return a.id === b.id
+    && a.name === b.name
+    && a.avatar === b.avatar
+    && a.runtimeId === b.runtimeId
+    && a.link === b.link
+    && a.notebookDir === b.notebookDir
+    && a.openAsks === b.openAsks;
+}
+
 /**
  * Lightweight summary published by whichever workspace context (live session,
  * compose, or history) currently owns the review panel. The status-strip entry
@@ -268,6 +291,11 @@ interface AppState {
   setCronRuns: (taskId: string, runs: CronTaskRun[]) => void;
   setLoadingCron: (loading: boolean) => void;
 
+  // Leads: their rows atop the workspace sidebar (fixed entries)
+  leads: LeadEntry[];
+  /** Keeps the current array while nothing changed, so the sidebar does not re-render. */
+  setLeads: (leads: LeadEntry[]) => void;
+
   // UI State
   isLoading: boolean;
   setLoading: (loading: boolean) => void;
@@ -471,6 +499,14 @@ export const useAppStore = create<AppState>((set) => ({
   setCronTasks: (tasks) => set({ cronTasks: tasks }),
   setCronRuns: (taskId, runs) => set((state) => ({ cronRuns: { ...state.cronRuns, [taskId]: runs } })),
   setLoadingCron: (loading) => set({ isLoadingCron: loading }),
+
+  // Leads
+  leads: [],
+  setLeads: (leads) => set((state) => (
+    state.leads.length === leads.length && state.leads.every((lead, index) => sameLeadEntry(lead, leads[index]))
+      ? state
+      : { leads }
+  )),
 
   // UI State
   isLoading: false,

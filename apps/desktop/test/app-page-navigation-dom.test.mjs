@@ -59,7 +59,8 @@ const stubs = {
     const noop = () => {};
     const state = { environments: [], launchClient: 'claude', error: null,
       setEnvironments: noop, setCurrentEnv: noop, setPermissionMode: noop, setDefaultMode: noop,
-      setUsageStats: noop, setContinuousUsageDays: noop, setCompanion: noop, setError: noop };
+      setUsageStats: noop, setContinuousUsageDays: noop, setCompanion: noop, setError: noop,
+      leads: [], setLeads: noop };
     export const useAppStore = (selector) => selector(state);
     useAppStore.getState = () => state;
   `,

@@ -95,6 +95,24 @@ export function resolveDesktopReportTo(
   return target;
 }
 
+/** The calling CCEM session, for `ccem desktop ask`. */
+export function resolveDesktopAskSource(env: NodeJS.ProcessEnv = process.env): string {
+  const runtimeId = env.CCEM_RUNTIME_ID?.trim();
+  if (!runtimeId || !/^[A-Za-z0-9_-]{1,200}$/.test(runtimeId)) {
+    throw new Error('ASK_SOURCE_UNAVAILABLE: `ccem desktop ask` only works inside a CCEM Desktop session (CCEM_RUNTIME_ID is not set). Nothing was sent.');
+  }
+  return runtimeId;
+}
+
+export function requireLeadAskCapability(health: unknown): void {
+  const capability = (health as {
+    capabilities?: { lead?: { version?: unknown; actions?: unknown } };
+  } | null)?.capabilities?.lead;
+  if (capability?.version !== 1 || !Array.isArray(capability.actions) || !capability.actions.includes('ask')) {
+    throw new Error('LEAD_ASK_UNSUPPORTED: this Desktop does not advertise lead ask v1; update CCEM Desktop to use `ccem desktop ask`. Nothing was sent.');
+  }
+}
+
 export function requireTaskModelCapability(health: unknown, provider: string): void {
   const capability = (health as {
     capabilities?: { taskModelSelection?: { version?: unknown; providers?: unknown } };

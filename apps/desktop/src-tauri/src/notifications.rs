@@ -412,6 +412,34 @@ pub fn maybe_notify_session_event<R: Runtime>(
     }
 }
 
+fn build_ask_draft(
+    language: NotificationLanguage,
+    source_label: Option<&str>,
+    ask_title: &str,
+) -> NotificationDraft {
+    let title = match (language, source_label) {
+        (NotificationLanguage::Zh, None) => "主理人找你".to_string(),
+        (NotificationLanguage::En, None) => "Your lead needs you".to_string(),
+        (NotificationLanguage::Zh, Some(label)) => format!("「{label}」找你"),
+        (NotificationLanguage::En, Some(label)) => format!("\"{label}\" needs you"),
+    };
+    NotificationDraft {
+        kind: NotificationKind::ActionRequired,
+        title,
+        body: truncate_text(ask_title, 120),
+    }
+}
+
+/// A session asked for the user via `ccem desktop ask`. `source_label` is
+/// None when the asker is the lead itself.
+pub fn maybe_notify_ask<R: Runtime>(app: &AppHandle<R>, source_label: Option<&str>, ask_title: &str) {
+    let prefs = load_prefs(app);
+    let draft = build_ask_draft(prefs.language, source_label, ask_title);
+    if should_send(&prefs, &draft) {
+        let _ = show_notification(app, &draft);
+    }
+}
+
 pub fn maybe_notify_task_completed<R: Runtime>(app: &AppHandle<R>, context: &NotificationContext) {
     let prefs = load_prefs(app);
     let draft = build_task_completed_draft(context, prefs.language);
@@ -473,6 +501,20 @@ mod tests {
 
     fn context() -> NotificationContext {
         NotificationContext::new("official", "/tmp/demo-project", "Claude")
+    }
+
+    #[test]
+    fn asks_are_action_required_and_name_who_is_asking() {
+        let mut prefs = enabled_prefs();
+        let lead = build_ask_draft(NotificationLanguage::Zh, None, "设计卡 v2 待批");
+        assert_eq!(lead.kind, NotificationKind::ActionRequired);
+        assert_eq!(lead.title, "主理人找你");
+        assert_eq!(lead.body, "设计卡 v2 待批");
+        let worker = build_ask_draft(NotificationLanguage::En, Some("Fix login"), "Need a token");
+        assert_eq!(worker.title, "\"Fix login\" needs you");
+        assert!(should_send(&prefs, &worker));
+        prefs.action_required = false;
+        assert!(!should_send(&prefs, &worker));
     }
 
     #[test]
