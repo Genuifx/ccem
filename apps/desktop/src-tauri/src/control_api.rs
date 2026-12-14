@@ -90,7 +90,10 @@ impl Principal {
             .map(str::to_string)
             .or_else(|| config::read_config().ok().and_then(|cfg| cfg.default_mode))
             .unwrap_or_else(|| "dev".to_string());
-        if requested.eq_ignore_ascii_case("yolo") && !allow_yolo {
+        // Both the launch mode and the runtime override must respect the gate.
+        let runtime = params.runtime_permission_mode.as_deref().map(str::trim).unwrap_or("");
+        let wants_yolo = requested.eq_ignore_ascii_case("yolo") || runtime.eq_ignore_ascii_case("yolo");
+        if wants_yolo && !allow_yolo {
             return Err("YOLO_NOT_ALLOWED: enable yolo for remote devices on the desktop first".into());
         }
         Ok(())
@@ -510,5 +513,28 @@ pub(crate) fn dispatch(
             Ok(json!({ "ok": true }))
         }
         method => Err(format!("Unknown method: {}", method).into()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn params(value: Value) -> CreateSessionParams {
+        deserialize_params(value).expect("create params")
+    }
+
+    #[test]
+    fn mobile_yolo_gate_covers_launch_and_runtime_modes() {
+        let device = |allow_yolo| Principal::MobileDevice { device_id: "d".into(), label: "p".into(), allow_yolo };
+        let yolo = params(json!({ "provider": "claude", "prompt": "x", "permissionMode": "yolo" }));
+        let sneaky = params(json!({ "provider": "claude", "prompt": "x", "permissionMode": "dev", "runtimePermissionMode": "YOLO" }));
+        let safe = params(json!({ "provider": "claude", "prompt": "x", "permissionMode": "safe" }));
+        for p in [&yolo, &sneaky] {
+            assert!(device(false).check_create_session(p).unwrap_err().message.starts_with("YOLO_NOT_ALLOWED"));
+            assert!(device(true).check_create_session(p).is_ok());
+        }
+        assert!(device(false).check_create_session(&safe).is_ok());
+        assert!(Principal::LocalAdmin.check_create_session(&yolo).is_ok());
     }
 }

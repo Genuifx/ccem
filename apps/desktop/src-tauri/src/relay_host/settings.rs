@@ -81,6 +81,18 @@ pub fn normalize_relay_origin(value: &str) -> Result<String, String> {
     Ok(url.origin().ascii_serialization())
 }
 
+/// The owner token travels on the host socket, so plain http is only
+/// accepted for loopback relays (local testing); everything else needs https.
+pub fn require_secure_origin(origin: &str) -> Result<(), String> {
+    let Some(rest) = origin.strip_prefix("http://") else { return Ok(()) };
+    let host = rest.rsplit_once(':').map(|(h, _)| h).unwrap_or(rest);
+    if matches!(host, "127.0.0.1" | "localhost" | "[::1]") {
+        Ok(())
+    } else {
+        Err("RELAY_URL_INSECURE".to_string())
+    }
+}
+
 pub fn websocket_url(origin: &str, path: &str) -> String {
     if let Some(rest) = origin.strip_prefix("https://") {
         format!("wss://{rest}{path}")
@@ -211,6 +223,11 @@ mod tests {
         assert!(normalize_relay_origin("ftp://x").is_err());
         assert!(normalize_relay_origin("relay.example.com").is_err());
         assert_eq!(websocket_url("https://r.example.com", "/v1/host"), "wss://r.example.com/v1/host");
+        assert!(require_secure_origin("https://r.example.com").is_ok());
+        assert!(require_secure_origin("http://127.0.0.1:38617").is_ok());
+        assert!(require_secure_origin("http://localhost:3000").is_ok());
+        assert_eq!(require_secure_origin("http://relay.example.com").unwrap_err(), "RELAY_URL_INSECURE");
+        assert_eq!(require_secure_origin("http://192.168.1.9:3000").unwrap_err(), "RELAY_URL_INSECURE");
     }
 
     #[test]

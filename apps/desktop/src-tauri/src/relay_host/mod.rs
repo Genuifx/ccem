@@ -252,6 +252,7 @@ impl RelayHostManager {
     pub fn configure(self: &Arc<Self>, app: AppHandle, relay_url: &str, owner_token: &str, label: Option<String>) -> Result<RelayStatus, String> {
         let dir = self.require_dir()?;
         let origin = settings::normalize_relay_origin(relay_url)?;
+        settings::require_secure_origin(&origin)?;
         let mut next = self.settings_snapshot().map(Ok).unwrap_or_else(|| settings::load(&dir))?;
         // An empty token reconnects with the stored one (the UI never reads it back).
         let token = match owner_token.trim() {

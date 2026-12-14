@@ -2408,6 +2408,7 @@
     "error_RELAY_PROTOCOL_MISMATCH": "Relay protocol version mismatch",
     "error_RELAY_UNAVAILABLE_IN_DEV_INSTANCE": "Dev instance has no CCEM_RELAY_HOST_DIR",
     "error_RELAY_HANDSHAKE_TIMEOUT": "Handshake timed out",
-    "error_DEVICE_NOT_FOUND": "Device not found"
+    "error_DEVICE_NOT_FOUND": "Device not found",
+    "error_RELAY_URL_INSECURE": "Relay URL must be https:// (http is only allowed for localhost testing)"
   }
 }
