@@ -23,6 +23,9 @@
       "@tauri-apps/api/core": [
         "./src/lib/tauri-stub.ts"
       ],
+      "@tauri-apps/api/webview": [
+        "./src/lib/tauri-webview-stub.ts"
+      ],
       "@/*": [
         "../desktop/src/*"
       ]

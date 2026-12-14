@@ -1,15 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { SentIcon, StopIcon } from '@hugeicons/core-free-icons';
 import type { NativeEventReplayPage } from '@/lib/tauri-ipc';
 import { buildMessagesFromEvents } from '@/components/workspace/workspaceEventTranscript';
 import { extractAttentionState } from '@/components/workspace/workspaceNativeAttention';
 import { ActionCard, type ActionReply } from '../components/ActionCard';
+import { Composer } from '../components/Composer';
 import { Header } from '../components/Header';
-import { Icon } from '../components/Icon';
 import { StateBanner } from '../components/StateBanner';
 import { Transcript } from '../components/Transcript';
 import { Button } from '../components/ui/button';
-import { Textarea } from '../components/ui/input';
 import { applyPage, earlierRange, emptyWindow, initialAfterSeq, type EventWindow } from '../lib/events';
 import { t } from '../lib/i18n';
 import type { HostRecord } from '../lib/storage';
@@ -27,7 +25,6 @@ export function SessionScreen({ host, runtimeId, onBack }: { host: HostRecord; r
   const [window, setWindow] = useState<EventWindow>(emptyWindow);
   const windowRef = useRef(window);
   windowRef.current = window;
-  const [text, setText] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -133,13 +130,17 @@ export function SessionScreen({ host, runtimeId, onBack }: { host: HostRecord; r
     }
   };
 
-  const send = () => run(async () => {
-    const value = text.trim();
-    if (!value) return;
-    await connection.mutate('ccem.workspace.sendInput', { runtimeId, text: value });
-    setText('');
-    stickToBottom.current = true;
-  });
+  // Errors propagate so the composer keeps the draft; the banner shows them.
+  const send = useCallback(async (value: string) => {
+    setError(null);
+    try {
+      await connection.mutate('ccem.workspace.sendInput', { runtimeId, text: value });
+      stickToBottom.current = true;
+    } catch (sendError) {
+      setError((sendError as Error).message);
+      throw sendError;
+    }
+  }, [connection, runtimeId]);
 
   const reply = (action: ActionReply) => run(async () => {
     if (action.kind === 'permission') {
@@ -151,6 +152,7 @@ export function SessionScreen({ host, runtimeId, onBack }: { host: HostRecord; r
   });
 
   const stop = () => run(() => connection.mutate('ccem.workspace.stopSession', { runtimeId }));
+  const stopFromComposer = useCallback(() => stop(), [connection, runtimeId]); // eslint-disable-line react-hooks/exhaustive-deps
 
   return (
     <div className="flex h-full flex-col" data-testid="session-screen">
@@ -158,12 +160,6 @@ export function SessionScreen({ host, runtimeId, onBack }: { host: HostRecord; r
         title={summary?.title || (summary ? basename(summary.projectDir) : '…')}
         subtitle={summary ? `${summary.provider} · ${basename(summary.projectDir)} · ${summary.status}` : undefined}
         onBack={onBack}
-        actions={processing ? (
-          <Button variant="ghost" size="sm" onClick={() => void stop()} disabled={!ready || busy} data-testid="stop-session">
-            <Icon icon={StopIcon} size={16} />
-            {t('stop')}
-          </Button>
-        ) : null}
       />
       <StateBanner state={connection.state} />
       <div
@@ -183,26 +179,12 @@ export function SessionScreen({ host, runtimeId, onBack }: { host: HostRecord; r
       </div>
       {error ? <div className="px-4 pb-1 text-xs text-destructive" data-testid="session-error">{error}</div> : null}
       <ActionCard attention={attention} busy={busy || !ready} onReply={(action) => void reply(action)} />
-      <form
-        className="flex items-end gap-2 border-t border-border bg-background px-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-2"
-        onSubmit={(event) => {
-          event.preventDefault();
-          void send();
-        }}
-      >
-        <Textarea
-          rows={1}
-          value={text}
-          onChange={(event) => setText(event.target.value)}
-          placeholder={t('inputPlaceholder')}
-          disabled={!ready}
-          className="max-h-40"
-          data-testid="composer"
-        />
-        <Button type="submit" size="icon" disabled={!ready || busy || !text.trim()} aria-label={t('send')} data-testid="send">
-          <Icon icon={SentIcon} />
-        </Button>
-      </form>
+      <Composer
+        disabled={!ready}
+        processing={processing}
+        onSend={send}
+        onStop={stopFromComposer}
+      />
     </div>
   );
 }

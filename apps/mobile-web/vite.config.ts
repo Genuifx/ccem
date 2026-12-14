@@ -11,6 +11,7 @@ export default defineConfig({
   resolve: {
     alias: {
       '@tauri-apps/api/core': path.resolve(__dirname, 'src/lib/tauri-stub.ts'),
+      '@tauri-apps/api/webview': path.resolve(__dirname, 'src/lib/tauri-webview-stub.ts'),
       '@': path.resolve(__dirname, '../desktop/src'),
     },
     // Desktop components resolve packages from apps/desktop/node_modules;

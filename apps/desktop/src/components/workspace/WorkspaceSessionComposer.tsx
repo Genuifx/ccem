@@ -192,6 +192,8 @@ interface WorkspaceSessionComposerProps {
   placeholder: string;
   /** Dense layout for split-view panes: short prompt area, tight chrome. */
   compact?: boolean;
+  /** Hide the "+" menu (attachments, session references, plan mode) for text-only hosts such as the remote phone client. */
+  hideQuickMenu?: boolean;
   /** Whether the owning pane is currently visible; disables native drag-drop listeners while hidden. */
   isVisible?: boolean;
   /** Spacious centerpiece proportions for the empty-workspace landing view. */
@@ -799,6 +801,7 @@ function WorkspaceSessionComposer({
   onSubmit,
   placeholder,
   compact = false,
+  hideQuickMenu = false,
   isVisible = true,
   hero = false,
   disabled = false,
@@ -2180,31 +2183,33 @@ function WorkspaceSessionComposer({
                 : cn(hero ? 'mt-2' : 'mt-1.5', 'flex-wrap gap-1.5 data-[compact]:gap-1'),
             )}
           >
-            <ComposerQuickMenu
-              provider={provider}
-              disabled={disabled}
-              supportsImages={capabilities.supportsImages}
-              workingDir={workingDir}
-              currentRuntimeId={currentRuntimeId}
-              sessionReferencesClient={sessionReferencesClient}
-              selectedSessionIds={selectedSessionIds}
-              onAttachFiles={handleAttachFilesFromDialog}
-              onAttachImages={() => imagePickerInputRef.current?.click()}
-              onSelectSessionReference={handleSelectSessionReference}
-              planModeEnabled={planModeEnabled}
-              planButtonVisible={planButtonVisible}
-              planModeHint={planModeHint}
-              planModeKind={capabilities.planModeKind}
-              onPlanModeEnabledChange={onPlanModeEnabledChange}
-              triggerClassName={!compact ? (hero ? '-ml-2' : '-ml-1.5') : undefined}
-              routeDraftRow={routeDraft != null && onRouteDraftChange && isRouteDraftRowVisible(provider) ? (
-                <ComposerRouteDraftRow
-                  draft={routeDraft}
-                  onDraftChange={onRouteDraftChange}
-                  showSeparator={false}
-                />
-              ) : null}
-            />
+            {hideQuickMenu ? null : (
+              <ComposerQuickMenu
+                provider={provider}
+                disabled={disabled}
+                supportsImages={capabilities.supportsImages}
+                workingDir={workingDir}
+                currentRuntimeId={currentRuntimeId}
+                sessionReferencesClient={sessionReferencesClient}
+                selectedSessionIds={selectedSessionIds}
+                onAttachFiles={handleAttachFilesFromDialog}
+                onAttachImages={() => imagePickerInputRef.current?.click()}
+                onSelectSessionReference={handleSelectSessionReference}
+                planModeEnabled={planModeEnabled}
+                planButtonVisible={planButtonVisible}
+                planModeHint={planModeHint}
+                planModeKind={capabilities.planModeKind}
+                onPlanModeEnabledChange={onPlanModeEnabledChange}
+                triggerClassName={!compact ? (hero ? '-ml-2' : '-ml-1.5') : undefined}
+                routeDraftRow={routeDraft != null && onRouteDraftChange && isRouteDraftRowVisible(provider) ? (
+                  <ComposerRouteDraftRow
+                    draft={routeDraft}
+                    onDraftChange={onRouteDraftChange}
+                    showSeparator={false}
+                  />
+                ) : null}
+              />
+            )}
 
             {onLaunchNewSession ? (
               <ComposerEnginePicker

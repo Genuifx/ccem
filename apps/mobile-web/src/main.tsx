@@ -1,5 +1,7 @@
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
+import { TooltipProvider } from '@/components/ui/tooltip';
+import { LocaleProvider } from '@/locales';
 import { App } from './App';
 import './index.css';
 import { registerServiceWorker } from './lib/push';
@@ -14,6 +16,11 @@ scheme.addEventListener('change', applyScheme);
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
-    <App />
+    {/* Shared desktop components (transcript, composer) read these contexts. */}
+    <LocaleProvider>
+      <TooltipProvider delayDuration={300}>
+        <App />
+      </TooltipProvider>
+    </LocaleProvider>
   </StrictMode>,
 );
