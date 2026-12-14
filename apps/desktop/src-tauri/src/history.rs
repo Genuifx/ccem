@@ -5694,11 +5694,7 @@ fn is_noise_display(display: &str) -> bool {
         return is_noise_slash_command(command, args);
     }
 
-    if looks_like_bang_command(trimmed) {
-        return true;
-    }
-
-    false
+    looks_like_bang_command(trimmed)
 }
 
 fn is_low_signal_followup(display: &str) -> bool {

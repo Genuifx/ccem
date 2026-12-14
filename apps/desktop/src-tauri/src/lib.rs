@@ -3274,7 +3274,7 @@ async fn open_files_dialog(
 ) -> Result<Vec<String>, String> {
     use tauri_plugin_dialog::DialogExt;
 
-    if let Some(raw_paths) = std::env::var("CCEM_TEST_FILE_PICKER_PATHS").ok() {
+    if let Ok(raw_paths) = std::env::var("CCEM_TEST_FILE_PICKER_PATHS") {
         let paths = raw_paths
             .lines()
             .map(|value| value.trim().to_string())

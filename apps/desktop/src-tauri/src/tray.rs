@@ -109,7 +109,7 @@ fn tray_native_sessions(manager: &NativeRuntimeManager) -> Vec<TrayNativeSession
     let now = chrono::Utc::now();
     let mut summaries = manager.list_sessions();
     summaries.retain(|summary| tray_session_is_relevant(summary, now));
-    summaries.sort_by(|left, right| right.updated_at.cmp(&left.updated_at));
+    summaries.sort_by_key(|summary| std::cmp::Reverse(summary.updated_at));
     summaries.truncate(TRAY_NATIVE_SESSION_LIMIT);
     // Titles for sessions without a live handle come from the event log; only
     // the few rows the tray shows pay for that read.

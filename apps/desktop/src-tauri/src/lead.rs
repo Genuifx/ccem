@@ -238,7 +238,7 @@ impl LeadState {
         let mut best: Option<(&LeadProfile, usize)> = None;
         for lead in &self.leads {
             for project in &lead.settings.projects {
-                let deeper = best.map_or(true, |(_, len)| project.len() > len);
+                let deeper = best.is_none_or(|(_, len)| project.len() > len);
                 if deeper && project_holds(project, dir) {
                     best = Some((lead, project.len()));
                 }

@@ -65,7 +65,7 @@ fn strip_ansi_sequences(input: &str) -> String {
         if ch == '\x1b' {
             if matches!(chars.peek(), Some('[')) {
                 chars.next();
-                while let Some(next) = chars.next() {
+                for next in chars.by_ref() {
                     if ('@'..='~').contains(&next) {
                         break;
                     }

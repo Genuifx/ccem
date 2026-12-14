@@ -2,16 +2,20 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 
 /**
- * Creates an executable fake `agy` CLI binary that speaks ACP JSON-RPC 2.0 over stdio.
+ * Creates a fake `agy` CLI that speaks ACP JSON-RPC 2.0 over stdio.
  * Behavior is controlled via environment variables (`AGY_FIXTURE_LOG`, `AGY_FIXTURE_SCENARIO`,
  * `AGY_FIXTURE_VERSION`, etc.) so deterministic tests can exercise the compiled
  * `dist/native-runtime-helper.mjs` bundle end-to-end.
+ *
+ * The helper runs `<agy_path> acp [...]` in the session working directory. Returning the
+ * real Node binary with an `acp` script in that directory keeps spawning, argv, environment
+ * and stdio real on Windows as well as Unix: Windows cannot spawn a shebang script
+ * (`spawn EFTYPE`). Callers must use `directory` as the session `working_dir`.
  */
 export async function createAgyExecutableFixture(directory) {
-  const scriptPath = path.join(directory, 'fake-agy.mjs');
-  const source = `#!${process.execPath}
-import fs from 'node:fs';
-import readline from 'node:readline';
+  const source = `const fs = require('node:fs');
+const path = require('node:path');
+const readline = require('node:readline');
 
 const logFile = process.env.AGY_FIXTURE_LOG;
 const scenario = process.env.AGY_FIXTURE_SCENARIO || 'default';
@@ -26,7 +30,8 @@ function record(entry) {
 
 record({
   event: 'spawn',
-  argv: process.argv.slice(2),
+  // Node consumed the \`acp\` subcommand as this script's path; restore the argv agy receives.
+  argv: [path.basename(process.argv[1]), ...process.argv.slice(2)],
   env: {
     HOME: process.env.HOME ?? null,
     HTTPS_PROXY: process.env.HTTPS_PROXY ?? null,
@@ -825,7 +830,7 @@ rl.on('close', () => {
 });
 `;
 
-  await fs.writeFile(scriptPath, source, { mode: 0o755 });
-  await fs.chmod(scriptPath, 0o755);
-  return scriptPath;
+  await fs.writeFile(path.join(directory, 'package.json'), '{"type":"commonjs"}\n');
+  await fs.writeFile(path.join(directory, 'acp'), source);
+  return process.execPath;
 }
