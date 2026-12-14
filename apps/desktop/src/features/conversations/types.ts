@@ -112,6 +112,8 @@ export interface ConversationMessageData {
   annotations?: Array<{ quote: string; note: string }>;
   /** True when the user prompt was submitted remotely through a Hermes bot. */
   fromHermes?: boolean;
+  /** Label of the paired remote device (relay) that submitted the prompt. */
+  remoteOrigin?: string;
 }
 
 export type ConversationMessageList = ConversationMessageData[] & {

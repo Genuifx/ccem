@@ -10215,6 +10215,7 @@ impl NativeRuntimeManager {
             images: event_images,
             annotations,
             canonical_hash,
+            origin: crate::relay_host::prompt_origin(client_message_id),
         }))
     }
 
@@ -14145,6 +14146,7 @@ mod tests {
                     images: None,
                     annotations: None,
                     canonical_hash: None,
+                    origin: None,
                 }
             } else {
                 SessionEventPayload::SystemMessage {
@@ -15774,6 +15776,7 @@ mod tests {
             images,
             annotations,
             canonical_hash,
+            origin: _,
         } = &batch.events[0].payload
         else {
             panic!("expected user prompt event");
@@ -16187,6 +16190,7 @@ mod tests {
             images,
             annotations,
             canonical_hash,
+            origin: _,
         } = &batch.events[0].payload
         else {
             panic!("expected user prompt event");

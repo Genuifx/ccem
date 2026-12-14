@@ -35,7 +35,7 @@ import type {
 // Environment Commands
 // ============================================
 
-export interface TauriCommands {
+export interface TauriCommands extends RelayCommands {
   get_agent_profiles: [void, AgentProfileStatus[]];
   set_codex_isolation: [{ isolated: boolean }, AgentProfileStatus[]];
   login_agent_profile: [{ provider: 'claude' | 'codex' | 'agy' }, void];
@@ -1449,6 +1449,8 @@ export type SessionEventPayload =
       images?: SessionPromptImage[] | null;
       annotations?: SessionPromptAnnotation[] | null;
       canonical_hash?: string | null;
+      /** Label of the paired relay device that sent this prompt. */
+      origin?: string | null;
     }
   | { type: 'system_message'; message: string }
   | {
@@ -1917,4 +1919,48 @@ export interface WorkspaceSessionReferenceContent {
   text: string;
   truncated: boolean;
   text_available: boolean;
+}
+
+// ============================================
+// Self-hosted relay (remote access from phones / browsers)
+// ============================================
+
+export type RelayConnectionState =
+  | 'unavailable'
+  | 'unconfigured'
+  | 'disconnected'
+  | 'connecting'
+  | 'online'
+  | 'reconnecting'
+  | 'superseded'
+  | 'error';
+
+export interface RelayDeviceView {
+  deviceId: string;
+  label: string;
+  createdAt: string;
+  lastSeenAt?: string | null;
+  online: boolean;
+}
+
+export interface RelayStatus {
+  state: RelayConnectionState;
+  error?: string | null;
+  relayUrl?: string | null;
+  hostId?: string | null;
+  hostLabel: string;
+  allowYolo: boolean;
+  pairing?: { link: string; expiresAt: number } | null;
+  devices: RelayDeviceView[];
+}
+
+export interface RelayCommands {
+  relay_get_status: [void, RelayStatus];
+  relay_configure: [{ relayUrl: string; ownerToken: string; label?: string | null }, RelayStatus];
+  relay_disconnect: [void, RelayStatus];
+  relay_create_pairing: [void, RelayStatus];
+  relay_cancel_pairing: [void, RelayStatus];
+  relay_list_devices: [void, RelayDeviceView[]];
+  relay_revoke_device: [{ deviceId: string }, RelayStatus];
+  relay_update_preferences: [{ label?: string | null; allowYolo?: boolean | null }, RelayStatus];
 }

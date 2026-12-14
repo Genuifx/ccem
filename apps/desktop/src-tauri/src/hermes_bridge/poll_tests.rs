@@ -153,6 +153,7 @@ fn prompt(id: Option<&str>) -> SessionEventPayload {
         images: None,
         annotations: None,
         canonical_hash: None,
+        origin: None,
     }
 }
 fn lifecycle(stage: &str) -> SessionEventPayload {

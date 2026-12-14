@@ -4,6 +4,7 @@ import { toast } from 'sonner';
 import {
   AlertCircle,
   Bot,
+  MonitorSmartphone,
   Brain,
   Check,
   ChevronDown,
@@ -2172,6 +2173,12 @@ function WorkspaceMessageBubbleComponent({ message, turnMetrics, prevRole, onFor
                 <div className="mb-2 flex items-center gap-1.5 text-[11px] font-medium text-primary/85" data-hermes-origin-badge>
                   <Bot className="h-3 w-3" />
                   <span>{t('workspace.fromHermesBot')}</span>
+                </div>
+              ) : null}
+              {message.remoteOrigin ? (
+                <div className="mb-2 flex items-center gap-1.5 text-[11px] font-medium text-primary/85" data-remote-origin-badge>
+                  <MonitorSmartphone className="h-3 w-3" />
+                  <span>{t('workspace.fromRemoteDevice').replace('{device}', message.remoteOrigin)}</span>
                 </div>
               ) : null}
               {message.annotations?.length ? (

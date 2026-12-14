@@ -2058,6 +2058,7 @@ mod tests {
                 images: None,
                 annotations: None,
                 canonical_hash: None,
+                origin: None,
             },
         })
         .expect("append blank prompt");
@@ -2093,6 +2094,7 @@ mod tests {
                 images: None,
                 annotations: None,
                 canonical_hash: None,
+                origin: None,
             },
         })
         .expect("append first visible prompt");
@@ -2107,6 +2109,7 @@ mod tests {
                 images: None,
                 annotations: None,
                 canonical_hash: None,
+                origin: None,
             },
         })
         .expect("append later prompt");
@@ -2160,6 +2163,7 @@ mod tests {
                     images: None,
                     annotations: None,
                     canonical_hash: None,
+                    origin: None,
                 },
             })
             .expect("append user prompt from another event log");
@@ -2422,6 +2426,7 @@ mod tests {
                 images: None,
                 annotations: None,
                 canonical_hash: None,
+                origin: None,
             },
         })
         .expect("append prompt");
@@ -2489,6 +2494,7 @@ mod tests {
                 images: None,
                 annotations: None,
                 canonical_hash: None,
+                origin: None,
             },
         })
         .expect("append prompt");

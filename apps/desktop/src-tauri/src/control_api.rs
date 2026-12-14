@@ -1,0 +1,434 @@
+//! Principal-scoped control RPC dispatch shared by the loopback control server
+//! (`external_control`, LocalAdmin) and the relay host (`relay_host`,
+//! MobileDevice). Each principal has its own allowlist; method bodies are
+//! shared so a phone and the CLI see identical semantics.
+
+use crate::config;
+use crate::external_control::{
+    control_capabilities, deserialize_params, rpc_client_message_id, session_matches,
+    ControlReplayBatch, ControlRpcError, ControlSessionSummary, CreateSessionParams,
+    CronTriggerParams, EnvironmentNameParams, EventsParams, ExternalControlManager,
+    ListSessionsParams, OpenSessionParams, RenameEnvironmentParams, RuntimeIdParams,
+    SendInputParams,
+};
+use crate::proxy_debug::ProxyDebugManager;
+use crate::router::{validate_router_config, RouterConfig, RouterManager, UpdateSessionRouterRequest};
+use serde::Deserialize;
+use serde_json::{json, Value};
+use std::collections::{BTreeMap, HashMap};
+use std::sync::Arc;
+use tauri::{AppHandle, Emitter, Manager};
+
+/// Who is calling. LocalAdmin is the loopback CLI/agent bearer token;
+/// MobileDevice is a paired phone/browser reaching us through the relay.
+#[derive(Debug, Clone)]
+pub enum Principal {
+    LocalAdmin,
+    MobileDevice {
+        device_id: String,
+        label: String,
+        allow_yolo: bool,
+    },
+}
+
+/// Methods a paired device may call (plan §6.4). Everything else — env
+/// rename/delete, router settings, openSession, secrets — stays local-only.
+pub const MOBILE_DEVICE_METHODS: &[&str] = &[
+    "ccem.health",
+    "ccem.workspace.listSessions",
+    "ccem.workspace.getSession",
+    "ccem.workspace.getEventPage",
+    "ccem.workspace.listProjects",
+    "ccem.environment.list",
+    "ccem.cron.list",
+    "ccem.workspace.createSession",
+    "ccem.workspace.sendInput",
+    "ccem.workspace.respondPermission",
+    "ccem.workspace.respondPrompt",
+    "ccem.workspace.stopSession",
+    "ccem.cron.trigger",
+];
+
+/// Mutating mobile methods; these require `clientRequestId` for idempotency.
+pub const MOBILE_MUTATING_METHODS: &[&str] = &[
+    "ccem.workspace.createSession",
+    "ccem.workspace.sendInput",
+    "ccem.workspace.respondPermission",
+    "ccem.workspace.respondPrompt",
+    "ccem.workspace.stopSession",
+    "ccem.cron.trigger",
+];
+
+impl Principal {
+    pub fn allows(&self, method: &str) -> bool {
+        match self {
+            Principal::LocalAdmin => crate::external_control::is_allowed_method(method),
+            Principal::MobileDevice { .. } => MOBILE_DEVICE_METHODS.contains(&method),
+        }
+    }
+
+    fn is_mobile(&self) -> bool {
+        matches!(self, Principal::MobileDevice { .. })
+    }
+
+    fn client_message_id(&self, rpc_id: Option<&Value>) -> Option<String> {
+        match self {
+            Principal::LocalAdmin => rpc_client_message_id(rpc_id),
+            Principal::MobileDevice { .. } => None,
+        }
+    }
+
+    fn check_create_session(&self, params: &CreateSessionParams) -> Result<(), ControlRpcError> {
+        let Principal::MobileDevice { allow_yolo, .. } = self else {
+            return Ok(());
+        };
+        let requested = params
+            .permission_mode
+            .as_deref()
+            .map(str::trim)
+            .filter(|mode| !mode.is_empty())
+            .map(str::to_string)
+            .or_else(|| config::read_config().ok().and_then(|cfg| cfg.default_mode))
+            .unwrap_or_else(|| "dev".to_string());
+        if requested.eq_ignore_ascii_case("yolo") && !allow_yolo {
+            return Err("YOLO_NOT_ALLOWED: enable yolo for remote devices on the desktop first".into());
+        }
+        Ok(())
+    }
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct EventPageParams {
+    runtime_id: String,
+    after_seq: Option<u64>,
+    snapshot_newest_seq: Option<u64>,
+    limit: Option<u64>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RespondPermissionParams {
+    runtime_id: String,
+    request_id: String,
+    approved: bool,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RespondPromptParams {
+    runtime_id: String,
+    tool_use_id: String,
+    expected_attention_seq: u64,
+    prompt_type: String,
+    display_text: Option<String>,
+    #[serde(default)]
+    answers: HashMap<String, String>,
+}
+
+const MOBILE_EVENT_PAGE_MAX: u64 = 200;
+
+pub(crate) fn dispatch(
+    manager: &ExternalControlManager,
+    app: &AppHandle,
+    principal: &Principal,
+    method: &str,
+    params: Value,
+    rpc_id: Option<&Value>,
+) -> Result<Value, ControlRpcError> {
+    if !principal.allows(method) {
+        return Err(format!("Method not found: {}", method).into());
+    }
+    match method {
+
+        "ccem.health" => Ok(json!({
+            "ok": true,
+            "pid": std::process::id(),
+            "running": true,
+            "version": env!("CARGO_PKG_VERSION"),
+            "capabilities": control_capabilities(),
+        })),
+        "ccem.cron.notificationTargets" => {
+            let bridge = app.try_state::<Arc<crate::hermes_bridge::HermesBridgeManager>>()
+                .ok_or("hermes_unavailable")?;
+            Ok(bridge.cron_notification_targets()?)
+        }
+        "ccem.cron.list" => {
+            let tasks = crate::cron::list_cron_tasks()?;
+            Ok(serde_json::to_value(tasks).map_err(|error| error.to_string())?)
+        }
+        "ccem.cron.trigger" => {
+            let params = deserialize_params::<CronTriggerParams>(params)?;
+            let id = params.id.trim();
+            if id.is_empty() {
+                return Err("Task id cannot be empty".into());
+            }
+            // Same execution path as the UI "run now" button: resolve the
+            // unified runtime manager from managed state and let
+            // run_cron_task_now spawn the background execution thread.
+            let unified_runtime_manager = app
+                .try_state::<Arc<crate::unified_runtime::UnifiedSessionManager>>()
+                .ok_or("unified_runtime_unavailable")?;
+            let task = crate::cron::run_cron_task_now(
+                app.clone(),
+                unified_runtime_manager.inner().clone(),
+                id,
+            )?;
+            Ok(serde_json::to_value(task).map_err(|error| error.to_string())?)
+        }
+        "ccem.workspace.listSessions" => {
+            let _mutation_guard = manager.environment_mutations.lock()?;
+            let params = deserialize_params::<ListSessionsParams>(params)?;
+            let sessions = manager
+                .native_runtime
+                .list_sessions()
+                .into_iter()
+                .filter(|session| session_matches(session, &params))
+                .map(ControlSessionSummary::from)
+                .collect::<Vec<_>>();
+            Ok(serde_json::to_value(sessions).map_err(|error| error.to_string())?)
+        }
+        "ccem.environment.references" => {
+            let _mutation_guard = manager.environment_mutations.lock()?;
+            let params = deserialize_params::<EnvironmentNameParams>(params)?;
+            let name = params.name.trim();
+            if name.is_empty() {
+                return Err("Environment name cannot be empty".into());
+            }
+            let references = manager.native_runtime.router_environment_references(name)?;
+            Ok(json!({ "references": references }))
+        }
+        "ccem.environment.rename" => {
+            let params = deserialize_params::<RenameEnvironmentParams>(params)?;
+            manager.rename_environment(app, params)
+        }
+        "ccem.environment.delete" => {
+            let params = deserialize_params::<EnvironmentNameParams>(params)?;
+            manager.delete_environment(params)
+        }
+        "ccem.workspace.getSession" => {
+            let _mutation_guard = manager.environment_mutations.lock()?;
+            let params = deserialize_params::<RuntimeIdParams>(params)?;
+            let session = manager
+                .native_runtime
+                .list_sessions()
+                .into_iter()
+                .find(|session| session.runtime_id == params.runtime_id)
+                .map(ControlSessionSummary::from)
+                .ok_or_else(|| format!("Native runtime {} not found", params.runtime_id))?;
+            Ok(serde_json::to_value(session).map_err(|error| error.to_string())?)
+        }
+        "ccem.remote.getEvents" => {
+            let params = deserialize_params::<EventsParams>(params)?;
+            let since = Some(params.since_seq.unwrap_or(0));
+            let batch = manager.native_runtime.replay_event_page(
+                &params.runtime_id,
+                since,
+                None,
+                params.limit.unwrap_or(100),
+            )?;
+            Ok(crate::remote_bridge::project_batch(batch, since))
+        }
+        "ccem.workspace.getEvents" => {
+            let params = deserialize_params::<EventsParams>(params)?;
+            let events = manager.native_runtime.replay_events_limited(
+                &params.runtime_id,
+                params.since_seq,
+                params.limit,
+            )?;
+            Ok(serde_json::to_value(ControlReplayBatch::from(events))
+                .map_err(|error| error.to_string())?)
+        }
+        "ccem.workspace.sendInput" => {
+            let params = deserialize_params::<SendInputParams>(params)?;
+            let client_message_id = params
+                .client_message_id
+                .clone()
+                .or_else(|| principal.client_message_id(rpc_id));
+            let _mutation_guard = manager.environment_mutations.lock()?;
+            manager.native_runtime.send_user_message(
+                app,
+                &params.runtime_id,
+                &params.text,
+                params.display_text.as_deref(),
+                None,
+                None,
+                client_message_id.as_deref(),
+            )?;
+            Ok(json!({ "ok": true }))
+        }
+        "ccem.workspace.openSession" => {
+            let params = deserialize_params::<OpenSessionParams>(params)?;
+            app.emit(
+                "ccem-control-request",
+                json!({
+                    "kind": "openSession",
+                    "link": params.link,
+                }),
+            )
+            .map_err(|error| format!("Failed to emit workspace open request: {}", error))?;
+            if let Some(window) = app.get_window("main") {
+                let _ = window.show();
+                let _ = window.unminimize();
+                let _ = window.set_focus();
+            }
+            Ok(json!({ "ok": true }))
+        }
+        "ccem.workspace.createSession" => {
+            let params = deserialize_params::<CreateSessionParams>(params)?;
+            principal.check_create_session(&params)?;
+            let summary = manager.create_session(app.clone(), params)?;
+            Ok(serde_json::to_value(summary).map_err(|error| error.to_string())?)
+        }
+        "ccem.router.getSettings" => {
+            let _mutation_guard = manager.environment_mutations.lock()?;
+            let settings = config::read_config()?.router;
+            Ok(serde_json::to_value(settings).map_err(|error| error.to_string())?)
+        }
+        "ccem.router.updateSettings" => {
+            let settings = deserialize_params::<RouterConfig>(params)?;
+            let _mutation_guard = manager.environment_mutations.lock()?;
+            validate_router_config(&settings).map_err(|error| error.to_string())?;
+            let proxy = app
+                .try_state::<Arc<ProxyDebugManager>>()
+                .ok_or_else(|| "Router listener manager is unavailable.".to_string())?
+                .inner()
+                .clone();
+            proxy.validate_router_config_change(&settings)?;
+            config::update_ccem_config(|config| {
+                config::validate_router_config_environment_targets(
+                    &settings,
+                    &config.registries,
+                )?;
+                config.router = settings.clone();
+                Ok(())
+            })?;
+            let status = tauri::async_runtime::block_on(proxy.apply_router_config(settings))?;
+            Ok(serde_json::to_value(status).map_err(|error| error.to_string())?)
+        }
+        "ccem.router.status" => {
+            let router = app
+                .try_state::<Arc<RouterManager>>()
+                .ok_or_else(|| "Router manager is unavailable.".to_string())?;
+            Ok(serde_json::to_value(router.status()).map_err(|error| error.to_string())?)
+        }
+        "ccem.workspace.getRouter" => {
+            let _mutation_guard = manager.environment_mutations.lock()?;
+            let params = deserialize_params::<RuntimeIdParams>(params)?;
+            let state = manager
+                .native_runtime
+                .get_session_router(&params.runtime_id)
+                .map_err(|error| {
+                    let data = serde_json::to_value(&error).unwrap_or(Value::Null);
+                    ControlRpcError::with_data(error.to_string(), data)
+                })?;
+            Ok(serde_json::to_value(state).map_err(|error| error.to_string())?)
+        }
+        "ccem.workspace.updateRouter" => {
+            let request = deserialize_params::<UpdateSessionRouterRequest>(params)?;
+            let _mutation_guard = manager.environment_mutations.lock()?;
+            let state = manager
+                .native_runtime
+                .update_session_router(app, request, "externalControl")
+                .map_err(|error| {
+                    let data = serde_json::to_value(&error).unwrap_or(Value::Null);
+                    ControlRpcError::with_data(error.to_string(), data)
+                })?;
+            Ok(serde_json::to_value(state).map_err(|error| error.to_string())?)
+        }
+        "ccem.workspace.restartDirect" => {
+            let params = deserialize_params::<RuntimeIdParams>(params)?;
+            let _mutation_guard = manager.environment_mutations.lock()?;
+            let state = manager
+                .native_runtime
+                .restart_session_direct(app, &params.runtime_id)
+                .map_err(|error| {
+                    let data = serde_json::to_value(&error).unwrap_or(Value::Null);
+                    ControlRpcError::with_data(error.to_string(), data)
+                })?;
+            Ok(serde_json::to_value(state).map_err(|error| error.to_string())?)
+        }
+        "ccem.workspace.getEventPage" => {
+            let params = deserialize_params::<EventPageParams>(params)?;
+            let limit = params.limit.unwrap_or(100).clamp(1, MOBILE_EVENT_PAGE_MAX);
+            let page = manager.native_runtime.replay_event_page(
+                &params.runtime_id,
+                params.after_seq,
+                params.snapshot_newest_seq,
+                limit,
+            )?;
+            Ok(serde_json::to_value(page).map_err(|error| error.to_string())?)
+        }
+        "ccem.workspace.listProjects" => {
+            let mut latest: BTreeMap<String, String> = BTreeMap::new();
+            for session in manager.native_runtime.list_sessions() {
+                let updated = session.updated_at.to_rfc3339();
+                let entry = latest.entry(session.project_dir.clone()).or_default();
+                if *entry < updated {
+                    *entry = updated;
+                }
+            }
+            let mut projects = latest
+                .into_iter()
+                .map(|(path, updated_at)| json!({ "path": path, "updatedAt": updated_at }))
+                .collect::<Vec<_>>();
+            projects.sort_by(|a, b| b["updatedAt"].as_str().cmp(&a["updatedAt"].as_str()));
+            projects.truncate(30);
+            Ok(json!({
+                "projects": projects,
+                "defaultDir": config::get_default_working_dir(),
+            }))
+        }
+        "ccem.environment.list" => {
+            // Names and model labels only. Never base URLs or tokens.
+            let cfg = config::read_config()?;
+            let mut environments = cfg
+                .registries
+                .iter()
+                .map(|(name, env)| {
+                    json!({
+                        "name": name,
+                        "model": env.model.clone().or_else(|| env.default_sonnet_model.clone()),
+                    })
+                })
+                .collect::<Vec<_>>();
+            environments.sort_by(|a, b| a["name"].as_str().cmp(&b["name"].as_str()));
+            Ok(json!({ "environments": environments, "current": cfg.current }))
+        }
+        "ccem.workspace.respondPermission" => {
+            let params = deserialize_params::<RespondPermissionParams>(params)?;
+            let _mutation_guard = manager.environment_mutations.lock()?;
+            manager.native_runtime.respond_to_permission(
+                &params.runtime_id,
+                &params.request_id,
+                params.approved,
+            )?;
+            Ok(json!({ "ok": true }))
+        }
+        "ccem.workspace.respondPrompt" => {
+            let params = deserialize_params::<RespondPromptParams>(params)?;
+            let _mutation_guard = manager.environment_mutations.lock()?;
+            manager.native_runtime.respond_to_prompt(
+                Some(app),
+                &params.runtime_id,
+                &params.tool_use_id,
+                params.expected_attention_seq,
+                &params.prompt_type,
+                params.display_text.as_deref(),
+                &params.answers,
+                None,
+                None,
+            )?;
+            Ok(json!({ "ok": true }))
+        }
+        "ccem.workspace.stopSession" => {
+            let params = deserialize_params::<RuntimeIdParams>(params)?;
+            let source = if principal.is_mobile() { "relayDevice" } else { "externalControl" };
+            manager
+                .native_runtime
+                .stop_session_from(app, &params.runtime_id, Some(source))?;
+            Ok(json!({ "ok": true }))
+        }
+        method => Err(format!("Unknown method: {}", method).into()),
+    }
+}

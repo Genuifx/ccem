@@ -5,10 +5,8 @@ use crate::native_runtime::{
     NativeProvider, NativeRuntimeManager, NativeSessionOptions, NativeSessionSummary,
     RouterLaunchDraft, validate_task_model,
 };
-use crate::proxy_debug::ProxyDebugManager;
 use crate::router::{
-    rename_router_config_environment, router_config_environment_references, validate_router_config,
-    RouterConfig, RouterManager, SessionRouterState, UpdateSessionRouterRequest,
+    rename_router_config_environment, router_config_environment_references, SessionRouterState,
 };
 use crate::session_provenance::{register_launch, SessionProvenanceUpsert, DEFAULT_CONFIG_SOURCE};
 use crate::system_proxy;
@@ -62,8 +60,8 @@ struct PublishedControlDescriptor {
 
 pub struct ExternalControlManager {
     runtime: Mutex<Option<ExternalControlRuntime>>,
-    environment_mutations: Arc<config::EnvironmentMutationCoordinator>,
-    native_runtime: Arc<NativeRuntimeManager>,
+    pub(crate) environment_mutations: Arc<config::EnvironmentMutationCoordinator>,
+    pub(crate) native_runtime: Arc<NativeRuntimeManager>,
     token: String,
 }
 
@@ -75,7 +73,7 @@ struct JsonRpcRequest {
     params: Value,
 }
 
-fn rpc_client_message_id(id: Option<&Value>) -> Option<String> {
+pub(crate) fn rpc_client_message_id(id: Option<&Value>) -> Option<String> {
     let raw = match id? {
         Value::String(value) => value.trim().to_string(),
         Value::Number(value) => value.to_string(),
@@ -89,13 +87,13 @@ fn rpc_client_message_id(id: Option<&Value>) -> Option<String> {
 }
 
 #[derive(Debug)]
-struct ControlRpcError {
-    message: String,
-    data: Option<Value>,
+pub(crate) struct ControlRpcError {
+    pub(crate) message: String,
+    pub(crate) data: Option<Value>,
 }
 
 impl ControlRpcError {
-    fn with_data(message: impl Into<String>, data: Value) -> Self {
+    pub(crate) fn with_data(message: impl Into<String>, data: Value) -> Self {
         Self {
             message: message.into(),
             data: Some(data),
@@ -275,24 +273,24 @@ impl From<&str> for ControlRpcError {
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct CreateSessionParams {
-    provider: String,
+pub(crate) struct CreateSessionParams {
+    pub(crate) provider: String,
     #[serde(alias = "workingDir")]
-    cwd: Option<String>,
-    prompt: String,
-    env_name: Option<String>,
-    permission_mode: Option<String>,
-    runtime_permission_mode: Option<String>,
-    provider_session_id: Option<String>,
-    effort: Option<String>,
-    model: Option<String>,
-    open: Option<bool>,
-    router_launch_draft: Option<RouterLaunchDraft>,
-    routes: Option<HashMap<String, String>>,
-    allowed_envs: Option<Vec<String>>,
-    dynamic_routing: Option<bool>,
+    pub(crate) cwd: Option<String>,
+    pub(crate) prompt: String,
+    pub(crate) env_name: Option<String>,
+    pub(crate) permission_mode: Option<String>,
+    pub(crate) runtime_permission_mode: Option<String>,
+    pub(crate) provider_session_id: Option<String>,
+    pub(crate) effort: Option<String>,
+    pub(crate) model: Option<String>,
+    pub(crate) open: Option<bool>,
+    pub(crate) router_launch_draft: Option<RouterLaunchDraft>,
+    pub(crate) routes: Option<HashMap<String, String>>,
+    pub(crate) allowed_envs: Option<Vec<String>>,
+    pub(crate) dynamic_routing: Option<bool>,
     /// Runtime that receives a receipt whenever one of the new session's turns settles.
-    report_to: Option<String>,
+    pub(crate) report_to: Option<String>,
 }
 
 fn resolve_external_router_launch_draft(
@@ -324,55 +322,55 @@ fn resolve_external_router_launch_draft(
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct ListSessionsParams {
-    cwd: Option<String>,
-    provider: Option<String>,
-    status: Option<String>,
+pub(crate) struct ListSessionsParams {
+    pub(crate) cwd: Option<String>,
+    pub(crate) provider: Option<String>,
+    pub(crate) status: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct RuntimeIdParams {
-    runtime_id: String,
+pub(crate) struct RuntimeIdParams {
+    pub(crate) runtime_id: String,
 }
 
 #[derive(Debug, Deserialize)]
-struct EnvironmentNameParams {
-    name: String,
+pub(crate) struct EnvironmentNameParams {
+    pub(crate) name: String,
 }
 
 #[derive(Debug, Deserialize)]
-struct CronTriggerParams {
-    id: String,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct RenameEnvironmentParams {
-    old_name: String,
-    new_name: String,
+pub(crate) struct CronTriggerParams {
+    pub(crate) id: String,
 }
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct EventsParams {
-    runtime_id: String,
-    since_seq: Option<u64>,
-    limit: Option<u64>,
+pub(crate) struct RenameEnvironmentParams {
+    pub(crate) old_name: String,
+    pub(crate) new_name: String,
 }
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct SendInputParams {
-    runtime_id: String,
-    client_message_id: Option<String>,
-    text: String,
-    display_text: Option<String>,
+pub(crate) struct EventsParams {
+    pub(crate) runtime_id: String,
+    pub(crate) since_seq: Option<u64>,
+    pub(crate) limit: Option<u64>,
 }
 
 #[derive(Debug, Deserialize)]
-struct OpenSessionParams {
-    link: String,
+#[serde(rename_all = "camelCase")]
+pub(crate) struct SendInputParams {
+    pub(crate) runtime_id: String,
+    pub(crate) client_message_id: Option<String>,
+    pub(crate) text: String,
+    pub(crate) display_text: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub(crate) struct OpenSessionParams {
+    pub(crate) link: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -598,218 +596,17 @@ impl ExternalControlManager {
     }
 
     fn handle_rpc(&self, app: &AppHandle, rpc: JsonRpcRequest) -> Result<Value, ControlRpcError> {
-        match rpc.method.as_str() {
-            "ccem.health" => Ok(json!({
-                "ok": true,
-                "pid": std::process::id(),
-                "running": true,
-                "version": env!("CARGO_PKG_VERSION"),
-                "capabilities": control_capabilities(),
-            })),
-            "ccem.cron.notificationTargets" => {
-                let bridge = app.try_state::<Arc<crate::hermes_bridge::HermesBridgeManager>>()
-                    .ok_or("hermes_unavailable")?;
-                Ok(bridge.cron_notification_targets()?)
-            }
-            "ccem.cron.list" => {
-                let tasks = crate::cron::list_cron_tasks()?;
-                Ok(serde_json::to_value(tasks).map_err(|error| error.to_string())?)
-            }
-            "ccem.cron.trigger" => {
-                let params = deserialize_params::<CronTriggerParams>(rpc.params)?;
-                let id = params.id.trim();
-                if id.is_empty() {
-                    return Err("Task id cannot be empty".into());
-                }
-                // Same execution path as the UI "run now" button: resolve the
-                // unified runtime manager from managed state and let
-                // run_cron_task_now spawn the background execution thread.
-                let unified_runtime_manager = app
-                    .try_state::<Arc<crate::unified_runtime::UnifiedSessionManager>>()
-                    .ok_or("unified_runtime_unavailable")?;
-                let task = crate::cron::run_cron_task_now(
-                    app.clone(),
-                    unified_runtime_manager.inner().clone(),
-                    id,
-                )?;
-                Ok(serde_json::to_value(task).map_err(|error| error.to_string())?)
-            }
-            "ccem.workspace.listSessions" => {
-                let _mutation_guard = self.environment_mutations.lock()?;
-                let params = deserialize_params::<ListSessionsParams>(rpc.params)?;
-                let sessions = self
-                    .native_runtime
-                    .list_sessions()
-                    .into_iter()
-                    .filter(|session| session_matches(session, &params))
-                    .map(ControlSessionSummary::from)
-                    .collect::<Vec<_>>();
-                Ok(serde_json::to_value(sessions).map_err(|error| error.to_string())?)
-            }
-            "ccem.environment.references" => {
-                let _mutation_guard = self.environment_mutations.lock()?;
-                let params = deserialize_params::<EnvironmentNameParams>(rpc.params)?;
-                let name = params.name.trim();
-                if name.is_empty() {
-                    return Err("Environment name cannot be empty".into());
-                }
-                let references = self.native_runtime.router_environment_references(name)?;
-                Ok(json!({ "references": references }))
-            }
-            "ccem.environment.rename" => {
-                let params = deserialize_params::<RenameEnvironmentParams>(rpc.params)?;
-                self.rename_environment(app, params)
-            }
-            "ccem.environment.delete" => {
-                let params = deserialize_params::<EnvironmentNameParams>(rpc.params)?;
-                self.delete_environment(params)
-            }
-            "ccem.workspace.getSession" => {
-                let _mutation_guard = self.environment_mutations.lock()?;
-                let params = deserialize_params::<RuntimeIdParams>(rpc.params)?;
-                let session = self
-                    .native_runtime
-                    .list_sessions()
-                    .into_iter()
-                    .find(|session| session.runtime_id == params.runtime_id)
-                    .map(ControlSessionSummary::from)
-                    .ok_or_else(|| format!("Native runtime {} not found", params.runtime_id))?;
-                Ok(serde_json::to_value(session).map_err(|error| error.to_string())?)
-            }
-            "ccem.remote.getEvents" => {
-                let params = deserialize_params::<EventsParams>(rpc.params)?;
-                let since = Some(params.since_seq.unwrap_or(0));
-                let batch = self.native_runtime.replay_event_page(
-                    &params.runtime_id,
-                    since,
-                    None,
-                    params.limit.unwrap_or(100),
-                )?;
-                Ok(crate::remote_bridge::project_batch(batch, since))
-            }
-            "ccem.workspace.getEvents" => {
-                let params = deserialize_params::<EventsParams>(rpc.params)?;
-                let events = self.native_runtime.replay_events_limited(
-                    &params.runtime_id,
-                    params.since_seq,
-                    params.limit,
-                )?;
-                Ok(serde_json::to_value(ControlReplayBatch::from(events))
-                    .map_err(|error| error.to_string())?)
-            }
-            "ccem.workspace.sendInput" => {
-                let params = deserialize_params::<SendInputParams>(rpc.params)?;
-                let client_message_id = params
-                    .client_message_id
-                    .clone()
-                    .or_else(|| rpc_client_message_id(rpc.id.as_ref()));
-                let _mutation_guard = self.environment_mutations.lock()?;
-                self.native_runtime.send_user_message(
-                    app,
-                    &params.runtime_id,
-                    &params.text,
-                    params.display_text.as_deref(),
-                    None,
-                    None,
-                    client_message_id.as_deref(),
-                )?;
-                Ok(json!({ "ok": true }))
-            }
-            "ccem.workspace.openSession" => {
-                let params = deserialize_params::<OpenSessionParams>(rpc.params)?;
-                app.emit(
-                    "ccem-control-request",
-                    json!({
-                        "kind": "openSession",
-                        "link": params.link,
-                    }),
-                )
-                .map_err(|error| format!("Failed to emit workspace open request: {}", error))?;
-                if let Some(window) = app.get_window("main") {
-                    let _ = window.show();
-                    let _ = window.unminimize();
-                    let _ = window.set_focus();
-                }
-                Ok(json!({ "ok": true }))
-            }
-            "ccem.workspace.createSession" => {
-                let params = deserialize_params::<CreateSessionParams>(rpc.params)?;
-                let summary = self.create_session(app.clone(), params)?;
-                Ok(serde_json::to_value(summary).map_err(|error| error.to_string())?)
-            }
-            "ccem.router.getSettings" => {
-                let _mutation_guard = self.environment_mutations.lock()?;
-                let settings = config::read_config()?.router;
-                Ok(serde_json::to_value(settings).map_err(|error| error.to_string())?)
-            }
-            "ccem.router.updateSettings" => {
-                let settings = deserialize_params::<RouterConfig>(rpc.params)?;
-                let _mutation_guard = self.environment_mutations.lock()?;
-                validate_router_config(&settings).map_err(|error| error.to_string())?;
-                let proxy = app
-                    .try_state::<Arc<ProxyDebugManager>>()
-                    .ok_or_else(|| "Router listener manager is unavailable.".to_string())?
-                    .inner()
-                    .clone();
-                proxy.validate_router_config_change(&settings)?;
-                config::update_ccem_config(|config| {
-                    config::validate_router_config_environment_targets(
-                        &settings,
-                        &config.registries,
-                    )?;
-                    config.router = settings.clone();
-                    Ok(())
-                })?;
-                let status = tauri::async_runtime::block_on(proxy.apply_router_config(settings))?;
-                Ok(serde_json::to_value(status).map_err(|error| error.to_string())?)
-            }
-            "ccem.router.status" => {
-                let router = app
-                    .try_state::<Arc<RouterManager>>()
-                    .ok_or_else(|| "Router manager is unavailable.".to_string())?;
-                Ok(serde_json::to_value(router.status()).map_err(|error| error.to_string())?)
-            }
-            "ccem.workspace.getRouter" => {
-                let _mutation_guard = self.environment_mutations.lock()?;
-                let params = deserialize_params::<RuntimeIdParams>(rpc.params)?;
-                let state = self
-                    .native_runtime
-                    .get_session_router(&params.runtime_id)
-                    .map_err(|error| {
-                        let data = serde_json::to_value(&error).unwrap_or(Value::Null);
-                        ControlRpcError::with_data(error.to_string(), data)
-                    })?;
-                Ok(serde_json::to_value(state).map_err(|error| error.to_string())?)
-            }
-            "ccem.workspace.updateRouter" => {
-                let request = deserialize_params::<UpdateSessionRouterRequest>(rpc.params)?;
-                let _mutation_guard = self.environment_mutations.lock()?;
-                let state = self
-                    .native_runtime
-                    .update_session_router(app, request, "externalControl")
-                    .map_err(|error| {
-                        let data = serde_json::to_value(&error).unwrap_or(Value::Null);
-                        ControlRpcError::with_data(error.to_string(), data)
-                    })?;
-                Ok(serde_json::to_value(state).map_err(|error| error.to_string())?)
-            }
-            "ccem.workspace.restartDirect" => {
-                let params = deserialize_params::<RuntimeIdParams>(rpc.params)?;
-                let _mutation_guard = self.environment_mutations.lock()?;
-                let state = self
-                    .native_runtime
-                    .restart_session_direct(app, &params.runtime_id)
-                    .map_err(|error| {
-                        let data = serde_json::to_value(&error).unwrap_or(Value::Null);
-                        ControlRpcError::with_data(error.to_string(), data)
-                    })?;
-                Ok(serde_json::to_value(state).map_err(|error| error.to_string())?)
-            }
-            method => Err(format!("Unknown method: {}", method).into()),
-        }
+        crate::control_api::dispatch(
+            self,
+            app,
+            &crate::control_api::Principal::LocalAdmin,
+            &rpc.method,
+            rpc.params,
+            rpc.id.as_ref(),
+        )
     }
 
-    fn rename_environment(
+    pub(crate) fn rename_environment(
         &self,
         app: &AppHandle,
         params: RenameEnvironmentParams,
@@ -885,7 +682,7 @@ impl ExternalControlManager {
         }))
     }
 
-    fn delete_environment(&self, params: EnvironmentNameParams) -> Result<Value, ControlRpcError> {
+    pub(crate) fn delete_environment(&self, params: EnvironmentNameParams) -> Result<Value, ControlRpcError> {
         let name = params.name.as_str();
         let _mutation_guard = self.environment_mutations.lock().map_err(|_| {
             environment_system_control_error(
@@ -960,7 +757,7 @@ impl ExternalControlManager {
         .map(|result| result.runtime_id)
     }
 
-    fn create_session(
+    pub(crate) fn create_session(
         &self,
         app: AppHandle,
         params: CreateSessionParams,
@@ -1698,7 +1495,7 @@ fn find_snapshot_ref_by_label(snapshot: &Value, needle: &str) -> Option<u32> {
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
-struct ControlCreateSessionResult {
+pub(crate) struct ControlCreateSessionResult {
     /// Requested model, not a provider-confirmed usage claim.
     #[serde(skip_serializing_if = "Option::is_none")]
     model: Option<String>,
@@ -1732,7 +1529,7 @@ impl From<NativeSessionSummary> for ControlCreateSessionResult {
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
-struct ControlSessionSummary {
+pub(crate) struct ControlSessionSummary {
     #[serde(skip_serializing_if = "Option::is_none")]
     model: Option<String>,
     runtime_id: String,
@@ -1783,7 +1580,7 @@ impl From<NativeSessionSummary> for ControlSessionSummary {
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
-struct ControlReplayBatch {
+pub(crate) struct ControlReplayBatch {
     source_available: bool,
     gap_detected: bool,
     truncated: bool,
@@ -2024,11 +1821,11 @@ fn find_header_end(buffer: &[u8]) -> Option<usize> {
     buffer.windows(4).position(|window| window == b"\r\n\r\n")
 }
 
-fn deserialize_params<T: for<'de> Deserialize<'de>>(params: Value) -> Result<T, String> {
+pub(crate) fn deserialize_params<T: for<'de> Deserialize<'de>>(params: Value) -> Result<T, String> {
     serde_json::from_value(params).map_err(|error| format!("Invalid params: {}", error))
 }
 
-fn session_matches(session: &NativeSessionSummary, params: &ListSessionsParams) -> bool {
+pub(crate) fn session_matches(session: &NativeSessionSummary, params: &ListSessionsParams) -> bool {
     if let Some(cwd) = params
         .cwd
         .as_deref()
@@ -2166,7 +1963,7 @@ fn build_runtime_link(summary: &NativeSessionSummary) -> String {
     link
 }
 
-fn control_capabilities() -> Value {
+pub(crate) fn control_capabilities() -> Value {
     json!({
         "taskModelSelection": { "version": 1, "providers": ["codex", "agy"] },
         "cron": { "version": 1, "actions": ["list", "trigger"] },
@@ -2433,6 +2230,7 @@ fn is_loopback_ipv6_literal(literal: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::router::RouterConfig;
 
     fn create_session_params(value: Value) -> CreateSessionParams {
         deserialize_params(value).expect("deserialize create-session params")

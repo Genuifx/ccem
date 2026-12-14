@@ -53,6 +53,7 @@ export interface LocalUserPrompt {
   queuedBehindTurn?: boolean;
   queuedDeliveryState?: NativeQueuedPromptDeliveryState;
   fromHermes?: boolean;
+  remoteOrigin?: string;
 }
 
 interface PendingAssistantTurn {
@@ -111,6 +112,7 @@ function createUserMessage(prompt: LocalUserPrompt): ConversationMessageData {
       isCompactBoundary: false,
       ...(prompt.annotations?.length ? { annotations: prompt.annotations } : {}),
       ...(prompt.fromHermes ? { fromHermes: true } : {}),
+      ...(prompt.remoteOrigin ? { remoteOrigin: prompt.remoteOrigin } : {}),
     };
   }
 
@@ -123,6 +125,7 @@ function createUserMessage(prompt: LocalUserPrompt): ConversationMessageData {
     isCompactBoundary: false,
     ...(prompt.annotations?.length ? { annotations: prompt.annotations } : {}),
     ...(prompt.fromHermes ? { fromHermes: true } : {}),
+    ...(prompt.remoteOrigin ? { remoteOrigin: prompt.remoteOrigin } : {}),
   };
 }
 
@@ -1318,6 +1321,7 @@ function foldTranscriptEvents(
           annotations: event.payload.annotations ?? undefined,
           timestamp: occurredAt,
           fromHermes: Boolean(event.payload.client_message_id?.startsWith('hermes:')),
+          remoteOrigin: event.payload.origin ?? undefined,
         }));
         foldConsumeMatchingPrompt(
           state,

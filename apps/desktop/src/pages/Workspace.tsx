@@ -40,6 +40,7 @@ import {
 import { toast } from 'sonner';
 import { shallow } from 'zustand/shallow';
 import { WorkspaceStatusStrip } from '@/components/workspace/WorkspaceStatusStrip';
+import { RemoteAccessEntry } from '@/components/workspace/RemoteAccessEntry';
 import { ProjectTree } from '@/components/workspace/ProjectTree';
 import { WorkspaceGlobalSearch } from '@/components/workspace/WorkspaceGlobalSearch';
 import { WorkspaceNativeSessionView } from '@/components/workspace/WorkspaceNativeSessionView';
@@ -4702,6 +4703,8 @@ export function Workspace({
     void handleToggleSplitSessionRef.current(session);
   }, []);
 
+  const remoteAccessEntry = useMemo(() => <RemoteAccessEntry />, []);
+
   const handleProjectTreeRefresh = useCallback(() => {
     void Promise.all([
       refreshWorkspaceData({
@@ -4917,6 +4920,7 @@ export function Workspace({
           >
             <ProjectTree
               sessions={sidebarSessions}
+              headerEntry={remoteAccessEntry}
               precomputedProjectNodes={precomputedProjectNodes}
               environmentByName={environmentByName}
               decorationsBySessionKey={decorationsBySessionKey}
