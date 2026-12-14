@@ -6,6 +6,7 @@
 use super::e2ee::{self, compute_host_proof, host_accept_hello, unb64, unb64_fixed, Hello, KeyPair, SecureChannel};
 use super::pairing::PairingCheck;
 use super::settings::websocket_url;
+use super::notifier::{PushNotifier, SessionSnapshot};
 use super::{subscriptions::Subscriptions, ConnectionState, RelayHostManager};
 use crate::control_api::Principal;
 use serde_json::{json, Value};
@@ -44,6 +45,7 @@ pub enum Outbound {
 }
 
 enum Pending {
+    Push,
     Invite(Sender<Result<(String, i64), String>>),
     Commit { conn_id: String, device_id: String, label: String, public_key: String },
     Revoke(String),
@@ -163,6 +165,7 @@ struct Session<'a> {
     conns: HashMap<String, DeviceConn>,
     pending: HashMap<String, Pending>,
     subscriptions: Subscriptions,
+    notifier: PushNotifier,
     next_req: u64,
     last_received: Instant,
     last_ping: Instant,
@@ -181,6 +184,7 @@ impl<'a> Session<'a> {
             conns: HashMap::new(),
             pending: HashMap::new(),
             subscriptions: Subscriptions::default(),
+            notifier: PushNotifier::default(),
             next_req: 1,
             last_received: Instant::now(),
             last_ping: Instant::now(),
@@ -310,6 +314,9 @@ impl<'a> Session<'a> {
             if let Err(end) = self.pump_subscriptions() {
                 return end;
             }
+            if let Err(end) = self.pump_push() {
+                return end;
+            }
             if self.last_received.elapsed() > DEAD_PEER_TIMEOUT {
                 return SessionEnd::Retry("RELAY_TIMEOUT".into());
             }
@@ -389,6 +396,7 @@ impl<'a> Session<'a> {
         let Some(pending) = frame["reqId"].as_str().and_then(|id| self.pending.remove(id)) else { return Ok(()) };
         let ok = frame["ok"].as_bool().unwrap_or(frame["t"] == "invite-created");
         match pending {
+            Pending::Push => Ok(()),
             Pending::Invite(reply) => {
                 let token = frame["token"].as_str().map(str::to_string);
                 let expires = frame["expiresAt"].as_i64();
@@ -534,6 +542,55 @@ impl<'a> Session<'a> {
                 self.close_conn(conn_id, CLOSE_BAD_CREDENTIALS)
             }
         }
+    }
+
+    /// Wake paired devices that are not connected right now when a session
+    /// needs attention, completes or fails. Connected devices already see it.
+    fn pump_push(&mut self) -> Result<(), SessionEnd> {
+        let now = Instant::now();
+        if !self.notifier.due(now) {
+            return Ok(());
+        }
+        let Some(native) = self.manager.native_runtime() else { return Ok(()) };
+        let snapshots = native
+            .list_sessions()
+            .into_iter()
+            .filter(|s| s.is_active)
+            .map(|s| SessionSnapshot {
+                attention_kind: native.attention_summary(&s.runtime_id).ok().and_then(|a| a.attention_kind()),
+                has_error: s.last_error.is_some(),
+                status: s.status,
+                runtime_id: s.runtime_id,
+            })
+            .collect();
+        let categories = self.notifier.observe(snapshots, now);
+        if categories.is_empty() {
+            return Ok(());
+        }
+        let connected = self.conns.values().filter(|c| c.authed).map(|c| c.device_id.clone()).collect::<Vec<_>>();
+        let targets = self
+            .manager
+            .active_device_ids()
+            .into_iter()
+            .filter(|id| !connected.contains(id))
+            .collect::<Vec<_>>();
+        if targets.is_empty() {
+            return Ok(());
+        }
+        let host_label = self.manager.host_label();
+        // One push per category per tick is enough to wake the phone.
+        let mut seen = Vec::new();
+        for category in categories {
+            if seen.contains(&category) {
+                continue;
+            }
+            seen.push(category);
+            self.request(
+                json!({ "t": "push", "deviceIds": targets, "category": category.as_str(), "hostLabel": host_label }),
+                Pending::Push,
+            )?;
+        }
+        Ok(())
     }
 
     fn pump_subscriptions(&mut self) -> Result<(), SessionEnd> {

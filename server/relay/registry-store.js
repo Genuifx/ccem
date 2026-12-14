@@ -45,6 +45,13 @@ export const createRegistryStore = ({ filePath, now = () => Date.now() }) => {
       device.lastSeenAt = now();
       save();
     },
+    setPushSubscription(deviceId, subscription) {
+      const device = state.devices[deviceId];
+      if (!device) return false;
+      device.pushSubscription = subscription;
+      save();
+      return true;
+    },
     /** Returns true when the device belonged to hostId and is now revoked. */
     revokeDevice(hostId, deviceId) {
       const device = state.devices[deviceId];
@@ -52,6 +59,7 @@ export const createRegistryStore = ({ filePath, now = () => Date.now() }) => {
       if (!device.revokedAt) {
         device.revokedAt = now();
         device.secretHash = null;
+        device.pushSubscription = null;
         save();
       }
       return true;

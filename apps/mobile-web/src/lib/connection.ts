@@ -71,6 +71,15 @@ export class HostConnection {
     });
   }
 
+  get pushKey() {
+    return this.client?.pushKey ?? null;
+  }
+
+  async setPushSubscription(subscription: { endpoint: string; keys: { p256dh: string; auth: string } } | null) {
+    if (!this.client || this.state !== 'ready') throw new RelayRpcError('NOT_READY', this.state);
+    return this.client.setPushSubscription(subscription);
+  }
+
   async call<T = unknown>(method: string, params: Record<string, unknown> = {}): Promise<T> {
     if (!this.client || this.state !== 'ready') throw new RelayRpcError('NOT_READY', this.state);
     return this.client.call<T>(method, params);

@@ -10,7 +10,7 @@ import { createRelay } from '../relay/index.js';
 
 export const OWNER_TOKEN = 'owner-token-for-tests-0123456789';
 
-export const startRelay = async ({ dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ccem-relay-')), limits = {}, port = 0 } = {}) => {
+export const startRelay = async ({ dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ccem-relay-')), limits = {}, port = 0, pushSend } = {}) => {
   const logs = [];
   const logger = (level, ip, message) => logs.push(`${level} ${ip} ${message}`);
   const app = createApp({ secret: 's_test', logger });
@@ -18,7 +18,7 @@ export const startRelay = async ({ dataDir = fs.mkdtempSync(path.join(os.tmpdir(
   server.listen(port, '127.0.0.1');
   await once(server, 'listening');
   const origin = `http://127.0.0.1:${server.address().port}`;
-  const relay = createRelay({ ownerToken: OWNER_TOKEN, publicOrigin: origin, dataDir, logger, limits });
+  const relay = createRelay({ ownerToken: OWNER_TOKEN, publicOrigin: origin, dataDir, logger, limits, pushSend });
   server.on('upgrade', (req, socket, head) => {
     if (!relay.handleUpgrade(req, socket, head)) socket.destroy();
   });

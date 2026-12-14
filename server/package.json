@@ -11,11 +11,12 @@
     "build": "node scripts/copy-app.mjs"
   },
   "dependencies": {
+    "@ccem/relay-protocol": "workspace:*",
     "express": "^5.2.1",
-    "helmet": "^7.1.0",
     "express-rate-limit": "^7.1.5",
-    "ws": "^8.23.1",
-    "@ccem/relay-protocol": "workspace:*"
+    "helmet": "^7.1.0",
+    "web-push": "^4.0.0",
+    "ws": "^8.23.1"
   },
   "devDependencies": {
     "@ccem/mobile-web": "workspace:*"

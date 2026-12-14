@@ -7,6 +7,7 @@ import { CLIENT_PATH, CLOSE_CODES, HOST_PATH, hostIdFromPublicKey, normalizeRela
 import { handleClientSocket } from './client-socket.js';
 import { checkHostUpgrade, handleHostSocket } from './host-socket.js';
 import { createInviteBook } from './invites.js';
+import { createPushService } from './push.js';
 import { DEFAULT_LIMITS, createWindowLimiter } from './limits.js';
 import { createRegistryStore } from './registry-store.js';
 import { createRouter } from './router.js';
@@ -58,6 +59,7 @@ export const createRelay = ({
   trustProxy = false,
   limits: limitOverrides = {},
   push = null,
+  pushSend = undefined,
 }) => {
   const limits = { ...DEFAULT_LIMITS, ...limitOverrides };
   const origin = normalizeRelayOrigin(publicOrigin);
@@ -77,6 +79,10 @@ export const createRelay = ({
     registry: createRegistryStore({ filePath: path.join(dataDir, STATE_FILE) }),
     invites: createInviteBook({ ttlMs: limits.inviteTtlMs, maxAttempts: limits.inviteMaxAttempts }),
   };
+  if (push === null) {
+    relay.pushService = createPushService({ dataDir, publicOrigin: origin, registry: relay.registry, logger, send: pushSend });
+    relay.push = (hostId, frame) => relay.pushService.push(hostId, frame);
+  }
   const allowHandshake = createWindowLimiter({ max: limits.handshakesPerMinutePerIp, windowMs: 60_000 });
   const wss = new WebSocketServer({ noServer: true, maxPayload: limits.maxFrameBytes + 1024 });
 

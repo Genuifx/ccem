@@ -169,4 +169,7 @@ export declare class RelayDeviceClient {
   ready(): Promise<Record<string, unknown>>;
   call<T = unknown>(method: string, params?: Record<string, unknown>, options?: { timeoutMs?: number }): Promise<T>;
   close(code?: number): void;
+  /** VAPID public key advertised by the relay on resume (null when push is off). */
+  pushKey: string | null;
+  setPushSubscription(subscription: { endpoint: string; keys: { p256dh: string; auth: string } } | null): Promise<boolean>;
 }

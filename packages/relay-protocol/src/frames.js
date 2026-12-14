@@ -33,9 +33,9 @@ export const HOST_TO_RELAY = Object.freeze([
   'proof', 'data', 'close', 'invite-create', 'pair-commit', 'device-revoke', 'push', 'ping', 'pong',
 ]);
 /** client → relay */
-export const CLIENT_TO_RELAY = Object.freeze(['auth', 'data', 'ping', 'pong']);
+export const CLIENT_TO_RELAY = Object.freeze(['auth', 'data', 'push-subscribe', 'ping', 'pong']);
 /** relay → client */
-export const RELAY_TO_CLIENT = Object.freeze(['auth-ok', 'data', 'presence', 'ping', 'pong']);
+export const RELAY_TO_CLIENT = Object.freeze(['auth-ok', 'data', 'presence', 'push-subscribed', 'ping', 'pong']);
 
 const byteLength = (text) => (typeof Buffer !== 'undefined' ? Buffer.byteLength(text, 'utf8') : new TextEncoder().encode(text).length);
 

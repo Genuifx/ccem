@@ -52,6 +52,8 @@ export class RelayDeviceClient {
     this.nextId = 1;
     this.calls = new Map();
     this.readyWaiters = [];
+    this.pushWaiters = [];
+    this.pushKey = null;
   }
 
   connect() {
@@ -87,6 +89,14 @@ export class RelayDeviceClient {
       }, timeoutMs);
       this.calls.set(id, { resolve, reject, timer });
       this.sendSealed({ jsonrpc: '2.0', id, method, params });
+    });
+  }
+
+  /** Register (or clear with null) this device's Web Push subscription at the relay. */
+  setPushSubscription(subscription) {
+    return new Promise((resolve) => {
+      this.pushWaiters.push(resolve);
+      this.sendRaw({ t: 'push-subscribe', subscription });
     });
   }
 
@@ -134,7 +144,11 @@ export class RelayDeviceClient {
       return this.close(CLOSE_CODES.PROTOCOL_ERROR);
     }
     switch (frame.t) {
+      case 'push-subscribed':
+        this.pushWaiters.splice(0).forEach((resolve) => resolve(Boolean(frame.ok)));
+        return;
       case 'auth-ok':
+        if (typeof frame.pushKey === 'string') this.pushKey = frame.pushKey;
         if (frame.deviceId && frame.deviceSecret) {
           this.pendingAuthCredentials = { deviceId: frame.deviceId, deviceSecret: frame.deviceSecret };
         }

@@ -43,6 +43,9 @@ Relay → host: `open{connId,deviceId,kind:"invite"|"resume"}`, `data{connId,d}`
 `closed{connId,code}`, `invite-created{reqId,token,expiresAt}`,
 `result{reqId,ok,code?}`, `ping`, `pong`.
 
+The relay sends `hello-ack` before any `open` for devices that were already
+waiting, because hosts ignore everything but the handshake until then.
+
 Host → relay: `data{connId,d}`, `close{connId,code}`, `invite-create{reqId}`,
 `pair-commit{reqId,connId,deviceId}`, `device-revoke{reqId,deviceId}`,
 `push{reqId,deviceIds,category,hostLabel}`, `ping`, `pong`.
@@ -60,6 +63,16 @@ Browsers cannot set headers, so the first frame authenticates (5 s deadline).
 
 Then `data{d}` flows both ways; the relay adds `presence{hostOnline}` when the
 host comes or goes. Credentials never appear in URLs.
+
+Web Push (P4): resume `auth-ok` carries `pushKey` (the relay's VAPID public
+key). A device registers or clears its browser subscription with
+`{"t":"push-subscribe","subscription":{endpoint,keys:{p256dh,auth}}|null}` and
+gets `push-subscribed{ok}`; endpoints must be https. The host asks for a push
+with `push{reqId,deviceIds,category:"attention"|"completed"|"failed",hostLabel}`
+only for paired devices that are not connected; the relay sends
+`{category,hostLabel}` (RFC 8291 encrypted, VAPID signed) and drops
+subscriptions the push service reports gone (404/410). No session content is
+ever part of a push.
 
 ## Close codes
 
@@ -124,7 +137,14 @@ MobileDevice allowlist (v1):
 - write: `ccem.workspace.createSession`, `ccem.workspace.sendInput`,
   `ccem.workspace.respondPermission`, `ccem.workspace.respondPrompt`,
   `ccem.workspace.stopSession`, `ccem.cron.trigger`
-- subscribe (P4): `ccem.events.subscribe`, `ccem.events.unsubscribe`
+- subscribe (P4): `ccem.events.subscribe{runtimeId,afterSeq}` /
+  `ccem.events.unsubscribe{runtimeId}`; the host pushes
+  `ccem.events{runtimeId,afterSeq,page}` notifications (same page shape and
+  cursor as `getEventPage`), at most 4 subscriptions per connection, all
+  dropped when the connection closes.
+
+Device `listSessions` returns `{sessions,total}`, newest first, capped by
+`limit` (default 50, max 200), each with `title` and `attentionKind`.
 
 Everything else (environment rename/delete, router settings, openSession,
 secrets, config writes) is rejected with `-32601`.

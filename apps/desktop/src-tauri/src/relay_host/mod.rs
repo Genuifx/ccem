@@ -7,6 +7,7 @@
 
 mod connection;
 pub mod devices;
+mod notifier;
 pub mod e2ee;
 pub mod pairing;
 mod rpc;
@@ -358,6 +359,14 @@ impl RelayHostManager {
     pub(crate) fn add_device(&self, device_id: &str, label: &str, public_key: &str) -> Result<(), String> {
         let mut guard = self.devices.lock().unwrap();
         guard.as_mut().ok_or("RELAY_UNAVAILABLE_IN_DEV_INSTANCE")?.add(device_id, label, public_key)
+    }
+
+    pub(crate) fn active_device_ids(&self) -> Vec<String> {
+        self.devices
+            .lock()
+            .ok()
+            .and_then(|g| g.as_ref().map(|s| s.active().into_iter().map(|d| d.device_id).collect()))
+            .unwrap_or_default()
     }
 
     pub(crate) fn device_public_key(&self, device_id: &str) -> Option<String> {

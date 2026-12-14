@@ -8,6 +8,7 @@ import {
   parseFrame,
   randomToken,
 } from '@ccem/relay-protocol';
+import { validateSubscription } from './push.js';
 import { hashSecret } from './registry-store.js';
 import { createPeer } from './router.js';
 
@@ -51,7 +52,7 @@ export const handleClientSocket = (relay, ws, { ip }) => {
       if (!safeEqualHex(device.secretHash, hashSecret(frame.deviceSecret))) return reject(CLOSE_CODES.BAD_CREDENTIALS, 'bad_secret');
       registry.touchDevice(frame.deviceId);
       conn = { peer, connId, hostId, deviceId: frame.deviceId, kind: 'resume', pending: false, attached: false };
-      peer.send({ t: 'auth-ok', hostOnline: router.isHostOnline(hostId) });
+      peer.send({ t: 'auth-ok', hostOnline: router.isHostOnline(hostId), pushKey: relay.pushService?.publicKey ?? null });
     } else {
       return reject(CLOSE_CODES.PROTOCOL_ERROR, 'bad_mode');
     }
@@ -67,6 +68,13 @@ export const handleClientSocket = (relay, ws, { ip }) => {
     if (!conn) return onAuth(frame);
     if (frame.t === 'data') return void router.toHost(conn, frame.d);
     if (frame.t === 'ping') return void peer.send({ t: 'pong' });
+    if (frame.t === 'push-subscribe') {
+      const result = validateSubscription(frame.subscription);
+      if (conn.pending || !result.ok) return void peer.send({ t: 'push-subscribed', ok: false });
+      registry.setPushSubscription(conn.deviceId, result.subscription);
+      logger('OK', ip, `relay push ${result.subscription ? 'subscribed' : 'unsubscribed'} | deviceId=${conn.deviceId}`);
+      return void peer.send({ t: 'push-subscribed', ok: true });
+    }
   });
 
   ws.on('close', (code) => {

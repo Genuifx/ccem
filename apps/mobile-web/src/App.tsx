@@ -40,8 +40,17 @@ export function App() {
       if (list.length === 1 && !pairing) navigate({ name: 'sessions', hostId: list[0]!.hostId }, true);
     });
     const onPop = (event: PopStateEvent) => setView((event.state as View | null) ?? { name: 'hosts' });
+    // A pairing link opened in an already-open tab only changes the hash.
+    const onHash = () => {
+      const next = takePairingOffer();
+      if (next.offer || next.error) setPairing(next);
+    };
     addEventListener('popstate', onPop);
-    return () => removeEventListener('popstate', onPop);
+    addEventListener('hashchange', onHash);
+    return () => {
+      removeEventListener('popstate', onPop);
+      removeEventListener('hashchange', onHash);
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
