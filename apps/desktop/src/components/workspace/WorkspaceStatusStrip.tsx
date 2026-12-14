@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import {
   Check,
   Settings2,
@@ -73,6 +73,8 @@ interface WorkspaceStatusStripProps {
   onToggleSidebar?: () => void;
   /** Shown only while the list is collapsed, so starting a session never needs the list. */
   onNewSession?: () => void;
+  /** Remote-access capsule (self-hosted relay), placed beside search. Pass a stable element. */
+  remoteAccessEntry?: ReactNode;
 }
 
 // Density follows the strip's own content width (sidebar / side panel / window all
@@ -112,6 +114,7 @@ function WorkspaceStatusStrip({
   sidebarCollapsed = false,
   onToggleSidebar,
   onNewSession,
+  remoteAccessEntry,
 }: WorkspaceStatusStripProps) {
   const { t } = useLocale();
   const { currentEnv, environments, enabledEnvironments } = useAppStore(
@@ -357,6 +360,8 @@ function WorkspaceStatusStrip({
           </>
         ) : null}
       </button>
+
+      {remoteAccessEntry}
 
       {/* Review audit entry — far-right, context-aware; hidden in split view */}
       {hideReview ? null : <button

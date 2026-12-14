@@ -4912,6 +4912,7 @@ export function Workspace({
             sidebarCollapsed={workspaceSidebarCollapsed}
             onToggleSidebar={handleToggleSidebar}
             onNewSession={handleProjectTreeNewSession}
+            remoteAccessEntry={remoteAccessEntry}
           />
 
           <div
@@ -4920,7 +4921,6 @@ export function Workspace({
           >
             <ProjectTree
               sessions={sidebarSessions}
-              headerEntry={remoteAccessEntry}
               precomputedProjectNodes={precomputedProjectNodes}
               environmentByName={environmentByName}
               decorationsBySessionKey={decorationsBySessionKey}

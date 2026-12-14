@@ -75,6 +75,7 @@ export function RemoteAccessEntry() {
   if (!status) return null;
 
   const state = status.state;
+  const onlineCount = status.devices.filter((device) => device.online).length;
   const configured = Boolean(status.relayUrl);
   const showForm = state === 'unconfigured' || state === 'disconnected' || (state === 'error' && !status.pairing);
   const live = state === 'online' || state === 'connecting' || state === 'reconnecting' || state === 'superseded';
@@ -93,24 +94,36 @@ export function RemoteAccessEntry() {
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
+        {/* Top-bar capsule: icon + state dot; widens to show the count of connected phones. */}
         <button
           type="button"
           data-testid="remote-access-entry"
-          className="mx-2 mb-1 flex h-8 w-[calc(100%-1rem)] items-center gap-2 rounded-md px-2 text-left text-[13px] text-muted-foreground transition-colors hover:bg-foreground/[0.05] hover:text-foreground"
-        >
-          <MonitorSmartphone className="h-4 w-4 shrink-0" />
-          <span className="min-w-0 flex-1 truncate">{t('remoteAccess.title')}</span>
-          {status.devices.some((device) => device.online) && (
-            <span className="text-[11px] tabular-nums">{status.devices.filter((device) => device.online).length}</span>
+          title={t('remoteAccess.title')}
+          aria-label={t('remoteAccess.title')}
+          className={cn(
+            'group relative inline-flex h-8 min-h-[2rem] shrink-0 items-center justify-center gap-1.5 rounded-full',
+            onlineCount > 0 ? 'px-3' : 'w-8 min-w-[2rem] px-0',
+            'status-chip-glass cursor-pointer hover:scale-[1.02] active:scale-[0.98]',
+            open && 'ring-1 ring-inset ring-primary/40',
           )}
-          <span
-            data-testid="remote-access-status-dot"
-            data-state={state}
-            className={cn('h-2 w-2 shrink-0 rounded-full', DOT_CLASS[state])}
-          />
+        >
+          <span className="relative flex h-3.5 w-3.5 items-center justify-center">
+            <MonitorSmartphone
+              className={cn(
+                'h-3.5 w-3.5 transition-transform duration-200 group-hover:scale-110',
+                state === 'online' ? 'text-foreground' : 'text-muted-foreground',
+              )}
+            />
+            <span
+              data-testid="remote-access-status-dot"
+              data-state={state}
+              className={cn('absolute -right-0.5 -top-0.5 h-1.5 w-1.5 rounded-full ring-1 ring-background', DOT_CLASS[state])}
+            />
+          </span>
+          {onlineCount > 0 && <span className="text-[12px] tabular-nums">{onlineCount}</span>}
         </button>
       </PopoverTrigger>
-      <PopoverContent side="right" align="start" className="w-80 space-y-3 p-3" data-testid="remote-access-popover">
+      <PopoverContent side="bottom" align="end" className="w-80 space-y-3 p-3" data-testid="remote-access-popover">
         <div className="flex items-center gap-2">
           <span className={cn('h-2 w-2 rounded-full', DOT_CLASS[state])} />
           <span className="text-sm font-medium">{t(`remoteAccess.state_${state}`)}</span>
