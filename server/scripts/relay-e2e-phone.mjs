@@ -84,8 +84,8 @@ try {
   step('paired', { deviceId: credentials?.deviceId, hostLabel: hostInfo.hostLabel, hostVersion: hostInfo.hostVersion });
 
   await call('ccem.health');
-  const sessions = await call('ccem.workspace.listSessions');
-  step('sessions-listed', { count: sessions.length });
+  const listed = await call('ccem.workspace.listSessions', { limit: 20 });
+  step('sessions-listed', { returned: listed.sessions.length, total: listed.total, titled: listed.sessions.filter((s) => s.title).length });
   const environments = await call('ccem.environment.list');
   const leaked = JSON.stringify(environments).match(/ANTHROPIC|base_?url|auth_?token|sk-/i);
   step('environments-listed', { names: environments.environments.map((e) => e.name), leakedSecretField: Boolean(leaked) });

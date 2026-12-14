@@ -6,6 +6,7 @@ import { createDeviceHello, deviceCompleteHandshake } from './e2ee.js';
 import { PROTOCOL_VERSION } from './limits.js';
 
 const DEFAULT_CALL_TIMEOUT_MS = 30_000;
+const HANDSHAKE_TIMEOUT_MS = 15_000;
 
 export class RelayRpcError extends Error {
   constructor(code, message, data) {
@@ -117,6 +118,11 @@ export class RelayDeviceClient {
     this.pendingHandshake = pending;
     this.channel = null;
     this.setStatus('handshaking');
+    clearTimeout(this.handshakeTimer);
+    // A lost frame must never wedge the device: give up and let the caller reconnect.
+    this.handshakeTimer = setTimeout(() => {
+      if (this.status === 'handshaking') this.close(CLOSE_CODES.PEER_GONE);
+    }, HANDSHAKE_TIMEOUT_MS);
     this.sendRaw({ t: 'data', d: hello });
   }
 
@@ -165,6 +171,7 @@ export class RelayDeviceClient {
           this.onPaired(this.credentials, message);
         }
         this.hostInfo = message;
+        clearTimeout(this.handshakeTimer);
         this.setStatus('ready', message);
         this.readyWaiters.splice(0).forEach(({ resolve }) => resolve(message));
         return;
@@ -193,6 +200,7 @@ export class RelayDeviceClient {
 
   finish(code, reason) {
     if (this.status === 'closed') return;
+    clearTimeout(this.handshakeTimer);
     this.closeCode = code;
     this.setStatus('closed', { code, reason, authError: this.authError });
     const error = this.closeError();

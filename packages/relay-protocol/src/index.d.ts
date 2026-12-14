@@ -145,6 +145,7 @@ export interface DeviceCredentials {
 export declare class RelayRpcError extends Error {
   code: string | number;
   data?: unknown;
+  constructor(code: string | number, message: string, data?: unknown);
 }
 export declare class RelayDeviceClient {
   status: DeviceClientStatus;

@@ -109,6 +109,7 @@ test('workspace discovery binds pnpm output to every configured lockfile importe
     '.',
     'apps/cli',
     'apps/desktop',
+    'apps/mobile-web',
     'packages/core',
     'packages/native-runtime-helper',
     'packages/relay-protocol',
@@ -125,7 +126,7 @@ test('workspace discovery binds pnpm output to every configured lockfile importe
         },
       },
     ], repoDir, expectedWorkspacePaths),
-    /missing: \., apps\/cli, packages\/core, packages\/native-runtime-helper, packages\/relay-protocol, server/u,
+    /missing: \., apps\/cli, apps\/mobile-web, packages\/core, packages\/native-runtime-helper, packages\/relay-protocol, server/u,
   );
 });
 

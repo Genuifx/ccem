@@ -1,0 +1,12 @@
+{
+  "name": "CCEM 远程",
+  "short_name": "CCEM",
+  "start_url": "/app/",
+  "scope": "/app/",
+  "display": "standalone",
+  "background_color": "#f9f8f6",
+  "theme_color": "#f9f8f6",
+  "icons": [
+    { "src": "/app/icon.png", "sizes": "1024x1024", "type": "image/png", "purpose": "any" }
+  ]
+}

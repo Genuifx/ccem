@@ -1,0 +1,46 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --background: 40 20% 98%;
+  --foreground: 30 8% 12%;
+  --card: 0 0% 100%;
+  --card-foreground: 30 8% 12%;
+  --muted: 40 12% 94%;
+  --muted-foreground: 30 5% 45%;
+  --border: 35 10% 88%;
+  --input: 35 10% 85%;
+  --ring: 212 90% 55%;
+  --primary: 212 90% 52%;
+  --primary-foreground: 0 0% 100%;
+  --destructive: 0 72% 51%;
+  --destructive-foreground: 0 0% 100%;
+  --success: 145 63% 40%;
+  --warning: 38 92% 50%;
+  color-scheme: light dark;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --background: 30 6% 8%;
+    --foreground: 40 15% 92%;
+    --card: 30 6% 11%;
+    --card-foreground: 40 15% 92%;
+    --muted: 30 6% 15%;
+    --muted-foreground: 35 6% 62%;
+    --border: 30 6% 20%;
+    --input: 30 6% 24%;
+  }
+}
+
+html, body, #root {
+  height: 100%;
+}
+
+body {
+  @apply bg-background text-foreground antialiased;
+  font-family: -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Segoe UI', Roboto, sans-serif;
+  -webkit-tap-highlight-color: transparent;
+  overscroll-behavior-y: none;
+}

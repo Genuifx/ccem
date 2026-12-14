@@ -40,9 +40,11 @@ export const handleHostSocket = (relay, ws, { hostId, publicKey, publicKeyBytes,
     }
     entry.proven = true;
     registry.upsertHost(hostId, { publicKey, label });
+    // hello-ack must precede any `open` for devices already waiting: hosts
+    // ignore everything but the handshake until they see it.
+    peer.send({ t: 'hello-ack', hostId });
     router.registerHost(entry);
     relay.heartbeat.track(peer);
-    peer.send({ t: 'hello-ack', hostId });
     logger('OK', ip, `relay host online | hostId=${hostId}`);
   };
 

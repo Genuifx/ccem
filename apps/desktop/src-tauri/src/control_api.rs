@@ -127,6 +127,83 @@ struct RespondPromptParams {
 }
 
 const MOBILE_EVENT_PAGE_MAX: u64 = 200;
+const MOBILE_SESSION_LIST_DEFAULT: usize = 50;
+const MOBILE_SESSION_LIST_MAX: usize = 200;
+
+#[derive(Debug, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+struct MobileListParams {
+    limit: Option<usize>,
+}
+
+/// First user prompt of a runtime, as a fallback title. Cached per runtime:
+/// it never changes, and phones refresh the list every few seconds.
+fn first_prompt_title(manager: &ExternalControlManager, runtime_id: &str) -> Option<String> {
+    static CACHE: std::sync::LazyLock<std::sync::Mutex<HashMap<String, Option<String>>>> =
+        std::sync::LazyLock::new(|| std::sync::Mutex::new(HashMap::new()));
+    if let Some(hit) = CACHE.lock().ok()?.get(runtime_id) {
+        return hit.clone();
+    }
+    let page = manager.native_runtime.replay_event_page(runtime_id, Some(0), None, 8).ok()?;
+    let title = page.events.iter().find_map(|event| match &event.payload {
+        crate::event_bus::SessionEventPayload::UserPrompt { text, .. } => {
+            let line = text.lines().find(|l| !l.trim().is_empty())?.trim().to_string();
+            Some(line)
+        }
+        _ => None,
+    });
+    let settled = title.is_some() || page.events.len() >= 8;
+    if let (true, Ok(mut cache)) = (settled, CACHE.lock()) {
+        if cache.len() > 2000 {
+            cache.clear();
+        }
+        cache.insert(runtime_id.to_string(), title.clone());
+    }
+    title
+}
+
+/// Devices get the newest sessions first, capped (a desktop can hold hundreds
+/// of runtimes, far too much for every phone refresh), with a short title and
+/// the same attention kind the desktop sidebar shows.
+fn mobile_list_sessions(manager: &ExternalControlManager, params: Value) -> Result<Value, ControlRpcError> {
+    let _mutation_guard = manager.environment_mutations.lock()?;
+    let filter = deserialize_params::<ListSessionsParams>(params.clone())?;
+    let limit = deserialize_params::<MobileListParams>(params)
+        .unwrap_or_default()
+        .limit
+        .unwrap_or(MOBILE_SESSION_LIST_DEFAULT)
+        .clamp(1, MOBILE_SESSION_LIST_MAX);
+    let mut sessions = manager
+        .native_runtime
+        .list_sessions()
+        .into_iter()
+        .filter(|session| session_matches(session, &filter))
+        .collect::<Vec<_>>();
+    let total = sessions.len();
+    sessions.sort_by(|a, b| b.updated_at.cmp(&a.updated_at));
+    sessions.truncate(limit);
+    let items = sessions
+        .into_iter()
+        .map(|session| {
+            let title = session
+                .display_title
+                .clone()
+                .filter(|t| !t.trim().is_empty())
+                .or_else(|| session.initial_user_prompt.clone().filter(|t| !t.trim().is_empty()))
+                .or_else(|| first_prompt_title(manager, &session.runtime_id))
+                .map(|t| t.trim().chars().take(80).collect::<String>());
+            let attention = (session.is_active && crate::workspace_decorations::should_replay_decoration_events(&session.status))
+                .then(|| manager.native_runtime.attention_summary(&session.runtime_id).ok())
+                .flatten()
+                .and_then(|summary| summary.attention_kind());
+            let mut value = serde_json::to_value(ControlSessionSummary::from(session)).unwrap_or(Value::Null);
+            value["title"] = json!(title);
+            value["attentionKind"] = json!(attention);
+            value
+        })
+        .collect::<Vec<_>>();
+    Ok(json!({ "sessions": items, "total": total }))
+}
 
 pub(crate) fn dispatch(
     manager: &ExternalControlManager,
@@ -138,6 +215,9 @@ pub(crate) fn dispatch(
 ) -> Result<Value, ControlRpcError> {
     if !principal.allows(method) {
         return Err(format!("Method not found: {}", method).into());
+    }
+    if principal.is_mobile() && method == "ccem.workspace.listSessions" {
+        return mobile_list_sessions(manager, params);
     }
     match method {
 

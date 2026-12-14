@@ -197,3 +197,23 @@ test('device waits for an offline host and connects when it comes online', withR
   waiting.close();
   back.close();
 }));
+
+test('hello-ack reaches a reconnecting host before any open for waiting devices', withRelay(async (env) => {
+  const hostKey = generateKeyPair();
+  const host = await connectFakeHost({ relayOrigin: env.origin, ownerToken: OWNER_TOKEN, hostKey });
+  const phone = await pairDevice({ relayEnv: env, host });
+  const devices = host.devices;
+  const dropped = waitForClose(phone);
+  host.close();
+  await dropped;
+  const statuses = [];
+  const waiting = deviceClient({ relayOrigin: env.origin, hostId: host.hostId, hostPublicKey: host.hostPublicKey, credentials: phone.credentials, deviceKey: phone.deviceKey, onStatus: (s) => statuses.push(s) }).connect();
+  while (!statuses.includes('waiting-host')) await new Promise((resolve) => setTimeout(resolve, 10));
+  const back = await connectFakeHost({ relayOrigin: env.origin, ownerToken: OWNER_TOKEN, hostKey });
+  for (const [id, device] of devices) back.devices.set(id, device);
+  await waiting.ready();
+  const order = back.frames.map((f) => f.t).filter((t) => t === 'hello-ack' || t === 'open');
+  assert.deepEqual(order.slice(0, 2), ['hello-ack', 'open']);
+  waiting.close();
+  back.close();
+}));
