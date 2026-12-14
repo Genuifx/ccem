@@ -2,16 +2,20 @@ import path from 'node:path';
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 
-// `@` points at the desktop renderer so the H5 reuses the exact same pure
-// transcript reducer (workspaceEventTranscript.ts and its type-only deps).
+// `@` points at the desktop renderer so the H5 reuses the exact same
+// transcript reducer and transcript components as the PC app.
 // H5 code itself only uses relative imports.
 export default defineConfig({
   base: '/app/',
   plugins: [react()],
   resolve: {
     alias: {
+      '@tauri-apps/api/core': path.resolve(__dirname, 'src/lib/tauri-stub.ts'),
       '@': path.resolve(__dirname, '../desktop/src'),
     },
+    // Desktop components resolve packages from apps/desktop/node_modules;
+    // a second React copy would break hooks.
+    dedupe: ['react', 'react-dom'],
   },
   server: {
     port: 5174,
