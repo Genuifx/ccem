@@ -428,3 +428,68 @@ test('fresh local activity is not hidden by an independently sampled inactive de
 
   assert.deepEqual([...priorities], ['claude:stale']);
 });
+
+test('default expanded projects focus on the active workspace or warm recent projects', async () => {
+  const { computeDefaultExpandedProjects } = await importWorkspaceProjectTreeModel();
+  const anchor = Date.parse('2026-07-17T12:00:00.000Z');
+  const day = 86_400_000;
+  const projectNodes = [
+    { project: '/repo/a', projectName: 'a', latestTimestamp: anchor, sessions: [] },
+    { project: '/repo/b', projectName: 'b', latestTimestamp: anchor - 2 * day, sessions: [] },
+    { project: '/repo/cold', projectName: 'cold', latestTimestamp: anchor - 40 * day, sessions: [] },
+  ];
+
+  // When a focused workspace is known, expand only that focused project.
+  assert.deepEqual(
+    [...computeDefaultExpandedProjects({ projectNodes, focusedProject: '/repo/b' })],
+    ['/repo/b'],
+  );
+
+  // Selected project takes precedence over focused workspace.
+  assert.deepEqual(
+    [...computeDefaultExpandedProjects({
+      projectNodes,
+      focusedProject: '/repo/b',
+      selectedProject: '/repo/cold',
+    })],
+    ['/repo/cold'],
+  );
+
+  // Without explicit focus, expand newest + warm second project (within 7 days),
+  // leaving cold projects collapsed.
+  assert.deepEqual(
+    [...computeDefaultExpandedProjects({ projectNodes })],
+    ['/repo/a', '/repo/b'],
+  );
+
+  const coldSecondNodes = [
+    { project: '/repo/a', projectName: 'a', latestTimestamp: anchor, sessions: [] },
+    { project: '/repo/cold', projectName: 'cold', latestTimestamp: anchor - 14 * day, sessions: [] },
+  ];
+  assert.deepEqual(
+    [...computeDefaultExpandedProjects({ projectNodes: coldSecondNodes })],
+    ['/repo/a'],
+  );
+});
+
+test('older recent bucket auto-collapses only when recent buckets already carry 6+ sessions', async () => {
+  const { shouldAutoCollapseOlderBucket } = await importWorkspaceProjectTreeModel();
+  const makeSession = (id) => historySession({ id, source: 'claude' });
+
+  const sparseBuckets = [
+    { id: 'today', sessions: [makeSession('t1'), makeSession('t2')] },
+    { id: 'week', sessions: [makeSession('w1'), makeSession('w2')] },
+    { id: 'older', sessions: [makeSession('o1'), makeSession('o2')] },
+  ];
+  assert.equal(shouldAutoCollapseOlderBucket(sparseBuckets, null), false);
+
+  const denseBuckets = [
+    { id: 'today', sessions: [makeSession('t1'), makeSession('t2'), makeSession('t3')] },
+    { id: 'week', sessions: [makeSession('w1'), makeSession('w2'), makeSession('w3')] },
+    { id: 'older', sessions: [makeSession('o1'), makeSession('o2')] },
+  ];
+  assert.equal(shouldAutoCollapseOlderBucket(denseBuckets, null), true);
+
+  // Selecting a session inside "older" keeps the bucket open.
+  assert.equal(shouldAutoCollapseOlderBucket(denseBuckets, 'claude:o1'), false);
+});

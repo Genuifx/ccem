@@ -353,3 +353,71 @@ export function sortProjectNodesByOrder(nodes: ProjectNode[], projectOrder: stri
     return right.latestTimestamp - left.latestTimestamp;
   });
 }
+
+export const BACKGROUND_SIDEBAR_GROUP_IDS: ReadonlySet<SidebarGroupId> = new Set([
+  'agent',
+  'scheduled',
+  'temporary',
+]);
+
+export function isBackgroundSidebarGroup(groupId?: SidebarGroupId): boolean {
+  return groupId !== undefined && BACKGROUND_SIDEBAR_GROUP_IDS.has(groupId);
+}
+
+export const COLD_PROJECT_RECENCY_WINDOW_MS = 7 * 86_400_000;
+
+export function computeDefaultExpandedProjects(options: {
+  projectNodes: readonly ProjectNode[];
+  focusedProject?: string | null;
+  selectedProject?: string | null;
+}): Set<string> {
+  const { projectNodes, focusedProject, selectedProject } = options;
+  if (projectNodes.length === 0) {
+    return new Set();
+  }
+  const knownProjects = new Set(projectNodes.map((node) => node.project));
+  const primaryFocus = (selectedProject && knownProjects.has(selectedProject))
+    ? selectedProject
+    : (focusedProject && knownProjects.has(focusedProject))
+      ? focusedProject
+      : null;
+
+  if (primaryFocus) {
+    return new Set([primaryFocus]);
+  }
+
+  // Fallback when no workspace focus is supplied: expand the newest project,
+  // plus at most one second project if it was active within 7 days of the newest.
+  const expanded = new Set<string>([projectNodes[0].project]);
+  const anchorTimestamp = projectNodes[0].latestTimestamp;
+  if (
+    projectNodes.length > 1
+    && anchorTimestamp - projectNodes[1].latestTimestamp <= COLD_PROJECT_RECENCY_WINDOW_MS
+  ) {
+    expanded.add(projectNodes[1].project);
+  }
+  return expanded;
+}
+
+export const RECENT_OLDER_AUTO_COLLAPSE_THRESHOLD = 6;
+
+export function shouldAutoCollapseOlderBucket(
+  buckets: ReadonlyArray<RecentSessionBucket>,
+  selectedKey: string | null,
+  keyOf: (session: HistorySessionItem) => string = projectSessionKey,
+): boolean {
+  const olderBucket = buckets.find((bucket) => bucket.id === 'older');
+  if (!olderBucket || olderBucket.sessions.length === 0) {
+    return false;
+  }
+  const recentCount = buckets
+    .filter((bucket) => bucket.id !== 'older')
+    .reduce((sum, bucket) => sum + bucket.sessions.length, 0);
+  if (recentCount < RECENT_OLDER_AUTO_COLLAPSE_THRESHOLD) {
+    return false;
+  }
+  if (selectedKey && olderBucket.sessions.some((session) => keyOf(session) === selectedKey)) {
+    return false;
+  }
+  return true;
+}

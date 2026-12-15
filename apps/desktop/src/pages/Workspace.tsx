@@ -4966,6 +4966,7 @@ export function Workspace({
             <ProjectTree
               sessions={treeSessions}
               headerEntry={leadSidebar}
+              focusedProjectPath={skillsWorkingDir}
               precomputedProjectNodes={precomputedProjectNodes}
               environmentByName={environmentByName}
               decorationsBySessionKey={decorationsBySessionKey}
