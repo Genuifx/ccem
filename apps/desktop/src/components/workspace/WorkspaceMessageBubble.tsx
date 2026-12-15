@@ -1567,6 +1567,11 @@ function imageBlockStoragePath(block: ConversationContentBlock): string {
       : '';
 }
 
+// Touch screens have no hover, so copy/image actions stay visible there.
+const TOUCH_ONLY_POINTER = typeof window !== 'undefined'
+  && typeof window.matchMedia === 'function'
+  && window.matchMedia('(hover: none)').matches;
+
 function useImageBlockSrc(block: ConversationContentBlock): {
   src: string | null;
   loading: boolean;
@@ -2152,7 +2157,7 @@ function WorkspaceMessageBubbleComponent({ message, turnMetrics, prevRole, onFor
   const hasMainContent = renderedContent && !(Array.isArray(renderedContent) && renderedContent.length === 0);
   const hasAttachmentSummaries = attachmentSummaries.length > 0;
   const hasImages = imageBlocks.length > 0;
-  const showMessageActions = isActionHovering || isActionFocusWithin;
+  const showMessageActions = TOUCH_ONLY_POINTER || isActionHovering || isActionFocusWithin;
 
   if (!hasMainContent && !hasImages && !hasAttachmentSummaries && teammateMessages.length === 0) {
     return null;

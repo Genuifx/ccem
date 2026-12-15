@@ -24,8 +24,15 @@ export const defaultDeviceLabel = () => {
   return '浏览器';
 };
 
+const PAIR_TIMEOUT_MS = 20_000;
+
 export const pairWithOffer = (offer: PairingOffer, label: string) => new Promise<HostRecord>((resolve, reject) => {
   const deviceKey = generateKeyPair();
+  // A blocked or unreachable socket may never report "closed": don't spin forever.
+  const timer = setTimeout(() => {
+    client.close();
+    reject(new Error('TIMEOUT'));
+  }, PAIR_TIMEOUT_MS);
   const client = new RelayDeviceClient({
     relayOrigin: offer.relayOrigin,
     hostId: offer.hostId,
@@ -44,6 +51,7 @@ export const pairWithOffer = (offer: PairingOffer, label: string) => new Promise
         deviceLabel: label,
         pairedAt: Date.now(),
       };
+      clearTimeout(timer);
       await saveHost(record);
       await requestPersistence();
       client.close();
@@ -51,6 +59,7 @@ export const pairWithOffer = (offer: PairingOffer, label: string) => new Promise
     },
     onStatus: (status, detail) => {
       if (status === 'closed') {
+        clearTimeout(timer);
         const info = detail as { code?: number; authError?: string };
         reject(new Error(info?.authError || `CLOSED_${info?.code ?? ''}`));
       }

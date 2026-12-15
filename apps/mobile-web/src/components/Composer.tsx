@@ -1,4 +1,6 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useState, type ReactNode } from 'react';
+import type { SessionPromptAnnotation } from '@/lib/tauri-ipc';
+import type { WorkspaceAnnotation } from '@/components/workspace/workspaceAnnotationModel';
 import { WorkspaceSessionComposer } from '@/components/workspace/WorkspaceSessionComposer';
 import {
   buildComposerPromptPreview,
@@ -49,32 +51,48 @@ export function Composer({
   permMode,
   onSend,
   onStop,
+  controls,
+  annotations,
+  workingDir,
 }: {
   disabled: boolean;
   processing: boolean;
   provider: string;
   permMode: string;
-  onSend: (text: string, images: ComposerImagePayload[], displayText?: string) => Promise<void>;
+  onSend: (text: string, images: ComposerImagePayload[], displayText?: string, annotations?: SessionPromptAnnotation[]) => Promise<void>;
   onStop: () => Promise<void>;
+  /** Environment / permission / effort menus (the desktop's ComposerControls). */
+  controls?: ReactNode;
+  annotations?: {
+    pending: WorkspaceAnnotation[];
+    update: (id: string, note: string) => boolean;
+    remove: (id: string) => void;
+    clear: () => void;
+    markSent: (submitted: WorkspaceAnnotation[]) => void;
+    restore: (submitted: WorkspaceAnnotation[]) => boolean;
+  };
+  workingDir?: string;
 }) {
   const { t } = useLocale();
   const [value, setValue] = useState('');
   const [stopping, setStopping] = useState(false);
   const [planMode, setPlanMode] = useState(false);
-  const hasInput = value.trim().length > 0;
+  const hasAnnotations = (annotations?.pending.length ?? 0) > 0;
+  const hasInput = value.trim().length > 0 || hasAnnotations;
   const showStop = processing && !hasInput;
 
   const submit = useCallback(async (payload: ComposerSubmitPayload): Promise<ComposerSubmitResult> => {
     const prompt = buildComposerPromptText(payload.text, payload.attachments).trim();
     const rawImages = extractComposerImagePayloads(payload.attachments);
-    if (!prompt && rawImages.length === 0) return false;
+    const notes = payload.annotations?.length ? payload.annotations : undefined;
+    if (!prompt && rawImages.length === 0 && !notes) return false;
     try {
       const images = await shrinkImagesForRelay(rawImages);
       const text = planMode && prompt ? applyPlanMode(prompt, provider, permMode) : prompt;
       // Like the desktop pane: the transcript shows what was typed plus an
       // attachment summary; the plan instruction and file list go to the model only.
       const display = buildComposerPromptPreview(payload.displayText ?? payload.text, payload.attachments);
-      await onSend(text, images, display !== text ? display : undefined);
+      await onSend(text, images, display !== text ? display : undefined, notes);
       return true;
     } catch {
       // The screen surfaces the error; returning false keeps the draft.
@@ -112,6 +130,14 @@ export function Composer({
         onPrimaryAction={showStop ? () => void stop() : undefined}
         escInterruptAvailable={processing}
         onEscInterrupt={() => void stop()}
+        controls={controls}
+        workingDir={workingDir}
+        annotations={annotations?.pending}
+        onUpdateAnnotation={annotations?.update}
+        onRemoveAnnotation={annotations?.remove}
+        onClearAnnotations={annotations?.clear}
+        onAnnotationsSent={annotations?.markSent}
+        onAnnotationsRestore={annotations?.restore}
       />
     </div>
   );

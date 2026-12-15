@@ -72,7 +72,7 @@ location /app/ {
 CCEM_RELAY=1 CCEM_RELAY_PUBLIC_ORIGIN=https://relay.example.com CCEM_TRUST_PROXY=1 pm2 restart ecosystem.config.cjs --update-env
 ```
 
-H5 静态资源：`pnpm --filter @ccem/mobile-web build && cp -R apps/mobile-web/dist server/public/app`。
+H5 静态资源：`pnpm --filter @ccem/mobile-web build && rsync -a --delete apps/mobile-web/dist/ server/public/app/`。
 
 ## 大陆服务器提示
 

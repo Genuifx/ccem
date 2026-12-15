@@ -14,7 +14,7 @@ export const Transcript = memo(function Transcript({ messages, processing }: { m
     return next;
   }, [messages]);
   return (
-    <div className="px-3 py-3" data-testid="transcript">
+    <div data-testid="transcript">
       <WorkspaceTranscriptList messages={stable} isAwaitingResponse={processing} />
     </div>
   );

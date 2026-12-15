@@ -19,6 +19,9 @@ export interface RemoteSession {
   attentionKind?: string | null;
   permMode: string;
   envName: string;
+  runtimePermMode?: string | null;
+  effort?: string | null;
+  model?: string | null;
 }
 
 const POLL_MS = 3000;

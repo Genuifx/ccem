@@ -16,6 +16,14 @@ import { setRemoteInvoke } from '../lib/tauri-stub';
 import { basename } from '../lib/utils';
 import { isProcessing, type RemoteSession } from './SessionListScreen';
 import type { ComposerImagePayload } from '@/components/workspace/composerAttachments';
+import { WorkspaceTranscriptSelection } from '@/components/workspace/WorkspaceAnnotations';
+import { useWorkspaceAnnotations } from '@/components/workspace/useWorkspaceAnnotations';
+import { WorkspaceFileLinkContext, type WorkspaceFileLinkTarget } from '@/components/workspace/WorkspaceFileLinkContext';
+import type { SessionPromptAnnotation } from '@/lib/tauri-ipc';
+import { toast } from 'sonner';
+import { LiveSessionControls, useEnvironmentCatalog } from '../components/SessionControls';
+import { ImageViewer } from '../components/ImageViewer';
+import { isImagePath } from '../lib/tauri-stub';
 
 const PAGE_LIMIT = 200;
 const POLL_FALLBACK_MS = 1000;
@@ -30,7 +38,11 @@ export function SessionScreen({ host, runtimeId, onBack }: { host: HostRecord; r
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
+  const contentRef = useRef<HTMLDivElement>(null);
   const stickToBottom = useRef(true);
+  const annotations = useWorkspaceAnnotations(`live:${runtimeId}`);
+  const catalog = useEnvironmentCatalog(connection);
+  const [viewing, setViewing] = useState<string | null>(null);
 
   const ready = connection.state === 'ready';
 
@@ -40,9 +52,10 @@ export function SessionScreen({ host, runtimeId, onBack }: { host: HostRecord; r
     setRemoteInvoke({
       call: (method, params) => connection.call(method, params),
       mutate: (method, params) => connection.mutate(method, params),
+      runtimeId,
     });
     return () => setRemoteInvoke(null);
-  }, [connection, ready]);
+  }, [connection, ready, runtimeId]);
 
   const fetchForward = useCallback(async () => {
     for (let guard = 0; guard < 20; guard += 1) {
@@ -98,13 +111,26 @@ export function SessionScreen({ host, runtimeId, onBack }: { host: HostRecord; r
     };
   }, [connection, fetchForward, ready, runtimeId]);
 
+  const loadSummary = useCallback(
+    () => connection.call<RemoteSession>('ccem.workspace.getSession', { runtimeId }).then(setSummary).catch(() => {}),
+    [connection, runtimeId],
+  );
   useEffect(() => {
     if (!ready) return undefined;
-    const load = () => connection.call<RemoteSession>('ccem.workspace.getSession', { runtimeId }).then(setSummary).catch(() => {});
-    void load();
-    const timer = setInterval(load, SUMMARY_MS);
+    void loadSummary();
+    const timer = setInterval(() => void loadSummary(), SUMMARY_MS);
     return () => clearInterval(timer);
-  }, [connection, ready, runtimeId]);
+  }, [loadSummary, ready]);
+
+  // Local file links in replies: images open here, other files live on the Mac.
+  const projectDir = summary?.projectDir;
+  const fileLinks = useMemo<WorkspaceFileLinkTarget | null>(() => (projectDir ? {
+    workingDir: projectDir,
+    openFile: (path) => {
+      if (isImagePath(path)) setViewing(path);
+      else toast(t('fileOnDesktop'), { description: path });
+    },
+  } : null), [projectDir]);
 
   const messages = useMemo(() => buildMessagesFromEvents([], [], window.events), [window.events]);
   const attention = useMemo(() => extractAttentionState(window.events), [window.events]);
@@ -143,7 +169,7 @@ export function SessionScreen({ host, runtimeId, onBack }: { host: HostRecord; r
   };
 
   // Errors propagate so the composer keeps the draft; the banner shows them.
-  const send = useCallback(async (value: string, images: ComposerImagePayload[], displayText?: string) => {
+  const send = useCallback(async (value: string, images: ComposerImagePayload[], displayText?: string, notes?: SessionPromptAnnotation[]) => {
     setError(null);
     try {
       await connection.mutate('ccem.workspace.sendInput', {
@@ -151,6 +177,7 @@ export function SessionScreen({ host, runtimeId, onBack }: { host: HostRecord; r
         text: value,
         ...(displayText ? { displayText } : {}),
         ...(images.length > 0 ? { images } : {}),
+        ...(notes?.length ? { annotations: notes } : {}),
       });
       stickToBottom.current = true;
     } catch (sendError) {
@@ -192,7 +219,22 @@ export function SessionScreen({ host, runtimeId, onBack }: { host: HostRecord; r
             <Button variant="ghost" size="sm" onClick={() => void loadEarlier()} disabled={!ready}>{t('loadEarlier')}</Button>
           </div>
         ) : null}
-        <Transcript messages={messages} processing={processing && !attention.permissions.length && !attention.prompts.length} />
+        <WorkspaceFileLinkContext.Provider value={fileLinks}>
+          <div ref={contentRef} className="relative px-5 py-3" data-workspace-transcript-column="true">
+            <WorkspaceTranscriptSelection
+              rootRef={scrollRef}
+              contentRef={contentRef}
+              scopeKey={`live:${runtimeId}`}
+              canCreate={ready}
+              canAdd={annotations.canAddAnnotation}
+              annotations={annotations.annotations}
+              onAdd={annotations.addAnnotation}
+              onUpdate={annotations.updateAnnotation}
+              onRemove={annotations.removeAnnotation}
+            />
+            <Transcript messages={messages} processing={processing && !attention.permissions.length && !attention.prompts.length} />
+          </div>
+        </WorkspaceFileLinkContext.Provider>
       </div>
       {error ? <div className="px-4 pb-1 text-xs text-destructive" data-testid="session-error">{error}</div> : null}
       <ActionCard attention={attention} busy={busy || !ready} onReply={(action) => void reply(action)} />
@@ -203,7 +245,26 @@ export function SessionScreen({ host, runtimeId, onBack }: { host: HostRecord; r
         permMode={summary?.permMode ?? ''}
         onSend={send}
         onStop={stopFromComposer}
+        workingDir={summary?.projectDir}
+        controls={summary ? (
+          <LiveSessionControls
+            connection={connection}
+            runtimeId={runtimeId}
+            settings={summary}
+            catalog={catalog}
+            onChanged={() => void loadSummary()}
+          />
+        ) : undefined}
+        annotations={{
+          pending: annotations.pendingAnnotations,
+          update: annotations.updateAnnotation,
+          remove: annotations.removeAnnotation,
+          clear: annotations.clearPendingAnnotations,
+          markSent: annotations.markAllSent,
+          restore: annotations.restoreAnnotations,
+        }}
       />
+      {viewing ? <ImageViewer path={viewing} onClose={() => setViewing(null)} /> : null}
     </div>
   );
 }

@@ -205,7 +205,7 @@ export function WorkspaceAnnotationStyleToggle({
             title={option.label}
             onClick={() => onStyleChange(option.value)}
             className={cn(
-              'h-5 rounded-full px-2 text-[10px] font-medium transition-colors',
+              'h-5 shrink-0 whitespace-nowrap rounded-full px-2 text-[10px] font-medium transition-colors',
               active
                 ? 'bg-primary/15 text-primary'
                 : 'text-muted-foreground hover:bg-muted/60 hover:text-foreground',

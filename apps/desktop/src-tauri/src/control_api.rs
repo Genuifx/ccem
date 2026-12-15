@@ -49,6 +49,9 @@ pub const MOBILE_DEVICE_METHODS: &[&str] = &[
     "ccem.cron.trigger",
     "ccem.workspace.readPromptImage",
     "ccem.workspace.uploadFile",
+    "ccem.workspace.readWorkspaceImage",
+    "ccem.workspace.updateSettings",
+    "ccem.agy.listModels",
 ];
 
 /// Mutating mobile methods; these require `clientRequestId` for idempotency.
@@ -60,6 +63,7 @@ pub const MOBILE_MUTATING_METHODS: &[&str] = &[
     "ccem.workspace.stopSession",
     "ccem.cron.trigger",
     "ccem.workspace.uploadFile",
+    "ccem.workspace.updateSettings",
 ];
 
 impl Principal {
@@ -232,6 +236,17 @@ pub(crate) fn dispatch(
     if method == "ccem.workspace.readPromptImage" {
         return read_prompt_image_chunk(params).map_err(Into::into);
     }
+    if method == "ccem.workspace.readWorkspaceImage" {
+        return read_workspace_image_chunk(manager, params).map_err(Into::into);
+    }
+    if method == "ccem.agy.listModels" {
+        // Model ids and effort levels only; the composer's model menu.
+        let catalog = crate::agy_models::list_agy_models(false)?;
+        return Ok(serde_json::to_value(catalog).map_err(|error| error.to_string())?);
+    }
+    if method == "ccem.workspace.updateSettings" {
+        return update_session_settings(manager, app, principal, params);
+    }
     match method {
 
         "ccem.health" => Ok(json!({
@@ -346,7 +361,7 @@ pub(crate) fn dispatch(
                 &params.text,
                 params.display_text.as_deref(),
                 images.as_ref(),
-                None,
+                params.annotations.as_ref().filter(|items| !items.is_empty()),
                 client_message_id.as_deref(),
             )?;
             Ok(json!({ "ok": true }))
@@ -483,11 +498,18 @@ pub(crate) fn dispatch(
                     json!({
                         "name": name,
                         "model": env.model.clone().or_else(|| env.default_sonnet_model.clone()),
+                        // Model ids feed the composer's environment menu labels.
+                        "runtimeModel": env.model,
+                        "defaultOpusModel": env.default_opus_model,
+                        "defaultSonnetModel": env.default_sonnet_model,
+                        "defaultHaikuModel": env.default_haiku_model,
+                        "subagentModel": env.subagent_model,
                     })
                 })
                 .collect::<Vec<_>>();
             environments.sort_by(|a, b| a["name"].as_str().cmp(&b["name"].as_str()));
-            Ok(json!({ "environments": environments, "current": cfg.current }))
+            let enabled = config::read_settings().ok().and_then(|settings| settings.enabled_environments);
+            Ok(json!({ "environments": environments, "current": cfg.current, "enabledEnvironments": enabled }))
         }
         "ccem.workspace.respondPermission" => {
             let params = deserialize_params::<RespondPermissionParams>(params)?;
@@ -538,6 +560,9 @@ struct SendInputParams {
     /// sends through `send_native_session_input`.
     #[serde(default)]
     images: Option<Vec<PromptImage>>,
+    /// Transcript quotes with notes, as the desktop composer sends them.
+    #[serde(default)]
+    annotations: Option<Vec<crate::event_bus::SessionPromptAnnotation>>,
 }
 
 const MAX_CONTROL_PROMPT_IMAGES: usize = 4;
@@ -585,20 +610,94 @@ fn read_prompt_image_chunk_from(
     store: &crate::prompt_image_store::PromptImageStore,
     params: Value,
 ) -> Result<Value, String> {
+    let params = deserialize_params::<ReadPromptImageParams>(params)?;
+    let (path, media_type) = store.resolve_image_file(&params.storage_path, &params.media_type)?;
+    read_file_chunk(&path, &media_type, params.offset)
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct UpdateSettingsParams {
+    runtime_id: String,
+    env_name: Option<String>,
+    perm_mode: Option<String>,
+    effort: Option<String>,
+    model: Option<String>,
+}
+
+/// The composer's env / permission / effort / model menus. Same path as the
+/// desktop `update_native_session_settings` command, behind the yolo gate.
+fn update_session_settings(
+    manager: &ExternalControlManager,
+    app: &AppHandle,
+    principal: &Principal,
+    params: Value,
+) -> Result<Value, ControlRpcError> {
+    let params = deserialize_params::<UpdateSettingsParams>(params)?;
+    if let Principal::MobileDevice { allow_yolo: false, .. } = principal {
+        if params.perm_mode.as_deref().map(str::trim).is_some_and(|mode| mode.eq_ignore_ascii_case("yolo")) {
+            return Err("YOLO_NOT_ALLOWED: enable yolo for remote devices on the desktop first".into());
+        }
+    }
+    let clean = |value: Option<String>| value.map(|v| v.trim().to_string()).filter(|v| !v.is_empty());
+    crate::update_native_session_settings_blocking(
+        app.clone(),
+        manager.native_runtime.clone(),
+        manager.environment_mutations.clone(),
+        params.runtime_id,
+        clean(params.env_name),
+        clean(params.perm_mode),
+        clean(params.effort),
+        clean(params.model),
+        Some(false),
+    )?;
+    Ok(json!({ "ok": true }))
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ReadWorkspaceImageParams {
+    runtime_id: String,
+    path: String,
+    #[serde(default)]
+    offset: u64,
+}
+
+/// Images an agent links from its reply (`![](file:///…png)`), confined to the
+/// session's own project directory like the desktop media preview.
+fn read_workspace_image_chunk(manager: &ExternalControlManager, params: Value) -> Result<Value, String> {
+    let params = deserialize_params::<ReadWorkspaceImageParams>(params)?;
+    let project_dir = manager
+        .native_runtime
+        .list_sessions()
+        .into_iter()
+        .find(|session| session.runtime_id == params.runtime_id)
+        .map(|session| session.project_dir)
+        .ok_or_else(|| format!("Native runtime {} not found", params.runtime_id))?;
+    read_workspace_image_chunk_in(&project_dir, &params.path, params.offset)
+}
+
+fn read_workspace_image_chunk_in(project_dir: &str, path: &str, offset: u64) -> Result<Value, String> {
+    let Some(("image", media_type)) = crate::media_kind_for_extension(path) else {
+        return Err("Not an image file".to_string());
+    };
+    let resolved = crate::resolve_workspace_media_path(project_dir, path)?;
+    read_file_chunk(&resolved, media_type, offset)
+}
+
+fn read_file_chunk(path: &std::path::Path, media_type: &str, offset: u64) -> Result<Value, String> {
     use base64::{engine::general_purpose::STANDARD, Engine as _};
     use std::io::{Read, Seek, SeekFrom};
 
-    let params = deserialize_params::<ReadPromptImageParams>(params)?;
-    let (path, media_type) = store.resolve_image_file(&params.storage_path, &params.media_type)?;
-    let mut file = std::fs::File::open(&path).map_err(|error| format!("Failed to open prompt image: {error}"))?;
+    let mut file = std::fs::File::open(path).map_err(|error| format!("Failed to open image: {error}"))?;
     let total = file.metadata().map_err(|error| error.to_string())?.len();
     if total > MAX_REMOTE_PROMPT_IMAGE_BYTES {
-        return Err("Prompt image is too large to send to a remote device".to_string());
+        return Err("Image is too large to send to a remote device".to_string());
     }
-    if params.offset > total {
+    if offset > total {
         return Err("Offset is past the end of the image".to_string());
     }
-    file.seek(SeekFrom::Start(params.offset)).map_err(|error| error.to_string())?;
+    file.seek(SeekFrom::Start(offset)).map_err(|error| error.to_string())?;
     let mut chunk = Vec::with_capacity(PROMPT_IMAGE_CHUNK_BYTES);
     file.take(PROMPT_IMAGE_CHUNK_BYTES as u64)
         .read_to_end(&mut chunk)
@@ -606,7 +705,7 @@ fn read_prompt_image_chunk_from(
     Ok(json!({
         "mediaType": media_type,
         "totalBytes": total,
-        "offset": params.offset,
+        "offset": offset,
         "data": STANDARD.encode(&chunk),
     }))
 }
@@ -614,6 +713,26 @@ fn read_prompt_image_chunk_from(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn workspace_images_stay_inside_the_project() {
+        use base64::{engine::general_purpose::STANDARD, Engine as _};
+        let root = tempfile::tempdir().unwrap();
+        let project = root.path().join("project");
+        std::fs::create_dir_all(project.join("shots")).unwrap();
+        std::fs::write(project.join("shots/a.png"), b"png-bytes").unwrap();
+        std::fs::write(root.path().join("outside.png"), b"secret").unwrap();
+        std::fs::write(project.join("notes.txt"), b"text").unwrap();
+        let dir = project.to_str().unwrap();
+
+        let chunk = read_workspace_image_chunk_in(dir, &project.join("shots/a.png").to_string_lossy(), 0).unwrap();
+        assert_eq!(chunk["mediaType"], "image/png");
+        assert_eq!(STANDARD.decode(chunk["data"].as_str().unwrap()).unwrap(), b"png-bytes");
+        assert!(read_workspace_image_chunk_in(dir, "shots/a.png", 0).is_ok());
+        assert!(read_workspace_image_chunk_in(dir, "../outside.png", 0).is_err());
+        assert!(read_workspace_image_chunk_in(dir, &root.path().join("outside.png").to_string_lossy(), 0).is_err());
+        assert!(read_workspace_image_chunk_in(dir, "notes.txt", 0).is_err());
+    }
 
     #[test]
     fn read_prompt_image_streams_chunks_and_stays_in_store() {

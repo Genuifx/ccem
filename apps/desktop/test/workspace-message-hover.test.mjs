@@ -229,7 +229,9 @@ test('workspace message actions are revealed by explicit transcript content hove
   );
 
   assert.match(component, /const \[isActionHovering,\s*setIsActionHovering\] = useState\(false\);/);
-  assert.match(component, /const showMessageActions = isActionHovering \|\| isActionFocusWithin;/);
+  // Touch screens (no hover) keep the actions visible; pointers still hover.
+  assert.match(component, /const showMessageActions = TOUCH_ONLY_POINTER \|\| isActionHovering \|\| isActionFocusWithin;/);
+  assert.match(component, /matchMedia\('\(hover: none\)'\)\.matches/);
 
   assert.match(
     component,

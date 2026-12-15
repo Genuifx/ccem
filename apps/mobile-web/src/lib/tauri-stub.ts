@@ -9,13 +9,31 @@ interface RemoteInvoke {
   call: RemoteCall;
   /** Idempotent mutation (adds a clientRequestId). */
   mutate: RemoteCall;
+  /** The open session; workspace file reads are confined to its project. */
+  runtimeId: string;
 }
 
 let remote: RemoteInvoke | null = null;
+const waiters = new Set<() => void>();
 
 /** The open session screen registers its relay connection here. */
 export function setRemoteInvoke(next: RemoteInvoke | null) {
   remote = next;
+  if (next) {
+    waiters.forEach((wake) => wake());
+    waiters.clear();
+  }
+}
+
+// Transcript images can mount before (or while) the relay connects; wait a
+// little instead of failing them for good.
+function connected(timeoutMs = 15000): Promise<RemoteInvoke | null> {
+  if (remote) return Promise.resolve(remote);
+  return new Promise((resolve) => {
+    const wake = () => { clearTimeout(timer); resolve(remote); };
+    const timer = setTimeout(() => { waiters.delete(wake); resolve(remote); }, timeoutMs);
+    waiters.add(wake);
+  });
 }
 
 // Must match relay_host/uploads.rs MAX_CHUNK_BYTES: phone → Mac frames are
@@ -58,6 +76,19 @@ async function uploadFile(client: RemoteInvoke, file: File): Promise<string> {
   }
 }
 
+/** Send composer images to the Mac as files (new sessions take paths, not inline images). */
+export async function uploadImagesAsFiles(images: Array<{ mediaType: string; base64Data: string }>): Promise<string[]> {
+  const client = await connected();
+  if (!client) throw new Error('offline');
+  const paths: string[] = [];
+  for (const [index, image] of images.entries()) {
+    const bytes = Uint8Array.from(atob(image.base64Data), (char) => char.charCodeAt(0));
+    const ext = image.mediaType.split('/')[1]?.replace('jpeg', 'jpg') || 'png';
+    paths.push(await uploadFile(client, new File([bytes], `image-${index + 1}.${ext}`, { type: image.mediaType })));
+  }
+  return paths;
+}
+
 /** `open_files_dialog` on the phone: pick local files, upload, return Mac paths. */
 async function openPhoneFilesDialog(client: RemoteInvoke): Promise<string[]> {
   const files = await pickPhoneFiles();
@@ -90,12 +121,17 @@ interface ImageChunk {
 // Stored images are immutable (named by content hash), so cache per path.
 const imageCache = new Map<string, Promise<string>>();
 
-async function readPromptImage(call: RemoteCall, storagePath: string, mediaType: string): Promise<string> {
+const IMAGE_EXT = /\.(png|jpe?g|gif|webp|bmp|svg|ico|avif)$/i;
+
+export const isImagePath = (path: string) => IMAGE_EXT.test(path);
+
+/** Reassemble a chunked image read into a data URL. */
+async function readImageChunks(read: (offset: number) => Promise<ImageChunk>, mediaType: string): Promise<string> {
   const parts: string[] = [];
   let offset = 0;
   let resolvedType = mediaType;
   for (;;) {
-    const chunk = await call<ImageChunk>('ccem.workspace.readPromptImage', { storagePath, mediaType, offset });
+    const chunk = await read(offset);
     resolvedType = chunk.mediaType;
     parts.push(atob(chunk.data));
     offset += parts[parts.length - 1]!.length;
@@ -104,21 +140,47 @@ async function readPromptImage(call: RemoteCall, storagePath: string, mediaType:
   return `data:${resolvedType};base64,${btoa(parts.join(''))}`;
 }
 
+function cached(key: string, load: () => Promise<string>): Promise<string> {
+  let pending = imageCache.get(key);
+  if (!pending) {
+    pending = load();
+    imageCache.set(key, pending);
+    pending.catch(() => imageCache.delete(key));
+  }
+  return pending;
+}
+
+/** Images an agent links from its reply, read from the session's project on the Mac. */
+export async function readWorkspaceImage(path: string): Promise<string> {
+  const client = await connected();
+  if (!client) throw new Error('offline');
+  const { call, runtimeId } = client;
+  return cached(`ws:${runtimeId}:${path}`, () => readImageChunks(
+    (offset) => call<ImageChunk>('ccem.workspace.readWorkspaceImage', { runtimeId, path, offset }),
+    'image/png',
+  ));
+}
+
 export async function invoke<T = unknown>(command: string, args?: unknown): Promise<T> {
   if (command === 'open_files_dialog' && remote) {
     return openPhoneFilesDialog(remote) as Promise<T>;
   }
+  if (command === 'read_prompt_image_attachment' || command === 'get_workspace_media_preview') await connected();
   const remoteCall = remote?.call;
   if (command === 'read_prompt_image_attachment' && remoteCall) {
     const { storagePath, mediaType } = (args ?? {}) as { storagePath?: string; mediaType?: string };
     if (storagePath && mediaType) {
-      let pending = imageCache.get(storagePath);
-      if (!pending) {
-        pending = readPromptImage(remoteCall, storagePath, mediaType);
-        imageCache.set(storagePath, pending);
-        pending.catch(() => imageCache.delete(storagePath));
-      }
-      return pending as Promise<T>;
+      return cached(storagePath, () => readImageChunks(
+        (offset) => remoteCall<ImageChunk>('ccem.workspace.readPromptImage', { storagePath, mediaType, offset }),
+        mediaType,
+      )) as Promise<T>;
+    }
+  }
+  if (command === 'get_workspace_media_preview' && remote) {
+    const { filePath } = (args ?? {}) as { filePath?: string };
+    if (filePath && isImagePath(filePath)) {
+      const dataUrl = await readWorkspaceImage(filePath);
+      return { path: filePath, kind: 'image', media_type: dataUrl.slice(5, dataUrl.indexOf(';')), data_url: dataUrl, byte_size: 0, error: null } as T;
     }
   }
   throw new Error(`${command} is not available on the remote client`);

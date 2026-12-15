@@ -9,13 +9,15 @@ export default defineConfig({
   base: '/app/',
   plugins: [react()],
   resolve: {
-    alias: {
-      '@tauri-apps/api/core': path.resolve(__dirname, 'src/lib/tauri-stub.ts'),
-      '@tauri-apps/api/webview': path.resolve(__dirname, 'src/lib/tauri-webview-stub.ts'),
-      '@': path.resolve(__dirname, '../desktop/src'),
+    alias: [
+      { find: '@tauri-apps/api/core', replacement: path.resolve(__dirname, 'src/lib/tauri-stub.ts') },
+      { find: '@tauri-apps/api/webview', replacement: path.resolve(__dirname, 'src/lib/tauri-webview-stub.ts') },
+      // No hover on a phone; must precede the generic `@` alias.
+      { find: /^@\/components\/ui\/tooltip$/, replacement: path.resolve(__dirname, 'src/lib/tooltip-stub.tsx') },
+      { find: '@', replacement: path.resolve(__dirname, '../desktop/src') },
       // One toast store shared with the desktop components the H5 renders.
-      sonner: path.resolve(__dirname, '../desktop/node_modules/sonner'),
-    },
+      { find: 'sonner', replacement: path.resolve(__dirname, '../desktop/node_modules/sonner') },
+    ],
     // Desktop components resolve packages from apps/desktop/node_modules;
     // a second React copy would break hooks.
     dedupe: ['react', 'react-dom'],
