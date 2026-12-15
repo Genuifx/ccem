@@ -1,10 +1,29 @@
 import { useCallback, useState } from 'react';
 import { WorkspaceSessionComposer } from '@/components/workspace/WorkspaceSessionComposer';
-import type { ComposerSubmitPayload } from '@/components/workspace/composerAttachments';
+import {
+  buildComposerPromptText,
+  extractComposerImagePayloads,
+  type ComposerImagePayload,
+  type ComposerSubmitPayload,
+} from '@/components/workspace/composerAttachments';
+import type { WorkspaceComposerProvider } from '@/components/workspace/composerCapabilities';
 import type { ComposerSubmitResult } from '@/components/workspace/composerSubmissionResult';
 import { ArrowUp, LoaderCircle, Square } from '@/lib/lucide-react';
 import { useLocale } from '@/locales';
 import { cn } from '@/lib/utils';
+import { shrinkImagesForRelay } from '../lib/relayImages';
+
+// Mirrors the desktop pane's plan-mode dispatch (WorkspaceNativeSessionView.buildDispatchText).
+export function applyPlanMode(text: string, provider: string, permMode: string): string {
+  if (provider === 'codex') return text.startsWith('/plan') ? text : `/plan ${text}`;
+  if (permMode === 'plan') return text;
+  return [
+    'Stay in planning mode for this reply.',
+    'Outline the plan only and wait for confirmation before executing changes.',
+    '',
+    text,
+  ].join('\n');
+}
 
 // Same icon the desktop split pane shows while a turn runs and the box is empty.
 function ProcessingActionIcon({ stopping }: { stopping: boolean }) {
@@ -17,38 +36,47 @@ function ProcessingActionIcon({ stopping }: { stopping: boolean }) {
 }
 
 /**
- * The desktop split-view composer (`compact`), driven over the relay. The
- * remote protocol only carries text, so the "+" menu (attachments, session
- * references, plan mode) is hidden and skills/@file search are not wired.
+ * The desktop split-view composer (`compact`), driven over the relay. The "+"
+ * menu keeps what a phone can do (photos, plan mode); host-only rows (the Mac's
+ * file dialog, session references) are hidden and skills/@file search are not wired.
  */
 export function Composer({
   disabled,
   processing,
+  provider,
+  permMode,
   onSend,
   onStop,
 }: {
   disabled: boolean;
   processing: boolean;
-  onSend: (text: string) => Promise<void>;
+  provider: string;
+  permMode: string;
+  onSend: (text: string, images: ComposerImagePayload[], displayText?: string) => Promise<void>;
   onStop: () => Promise<void>;
 }) {
   const { t } = useLocale();
   const [value, setValue] = useState('');
   const [stopping, setStopping] = useState(false);
+  const [planMode, setPlanMode] = useState(false);
   const hasInput = value.trim().length > 0;
   const showStop = processing && !hasInput;
 
   const submit = useCallback(async (payload: ComposerSubmitPayload): Promise<ComposerSubmitResult> => {
-    const text = payload.text.trim();
-    if (!text) return false;
+    const prompt = buildComposerPromptText(payload.text, payload.attachments).trim();
+    const rawImages = extractComposerImagePayloads(payload.attachments);
+    if (!prompt && rawImages.length === 0) return false;
     try {
-      await onSend(text);
+      const images = await shrinkImagesForRelay(rawImages);
+      const text = planMode && prompt ? applyPlanMode(prompt, provider, permMode) : prompt;
+      // The transcript shows what was typed; only the model sees the plan instruction.
+      await onSend(text, images, text !== prompt ? prompt : undefined);
       return true;
     } catch {
       // The screen surfaces the error; returning false keeps the draft.
       return false;
     }
-  }, [onSend]);
+  }, [onSend, permMode, planMode, provider]);
 
   const stop = useCallback(async () => {
     setStopping(true);
@@ -63,7 +91,10 @@ export function Composer({
     <div className="pb-[env(safe-area-inset-bottom)]" data-testid="composer">
       <WorkspaceSessionComposer
         compact
-        hideQuickMenu
+        hideHostQuickActions
+        provider={(provider === 'codex' || provider === 'agy' ? provider : 'claude') as WorkspaceComposerProvider}
+        planModeEnabled={planMode}
+        onPlanModeEnabledChange={setPlanMode}
         value={value}
         onValueChange={setValue}
         onSubmit={submit}

@@ -14,6 +14,7 @@ import type { HostRecord } from '../lib/storage';
 import { useHost } from '../lib/useHost';
 import { basename } from '../lib/utils';
 import { isProcessing, type RemoteSession } from './SessionListScreen';
+import type { ComposerImagePayload } from '@/components/workspace/composerAttachments';
 
 const PAGE_LIMIT = 200;
 const POLL_FALLBACK_MS = 1000;
@@ -131,10 +132,15 @@ export function SessionScreen({ host, runtimeId, onBack }: { host: HostRecord; r
   };
 
   // Errors propagate so the composer keeps the draft; the banner shows them.
-  const send = useCallback(async (value: string) => {
+  const send = useCallback(async (value: string, images: ComposerImagePayload[], displayText?: string) => {
     setError(null);
     try {
-      await connection.mutate('ccem.workspace.sendInput', { runtimeId, text: value });
+      await connection.mutate('ccem.workspace.sendInput', {
+        runtimeId,
+        text: value,
+        ...(displayText ? { displayText } : {}),
+        ...(images.length > 0 ? { images } : {}),
+      });
       stickToBottom.current = true;
     } catch (sendError) {
       setError((sendError as Error).message);
@@ -182,6 +188,8 @@ export function SessionScreen({ host, runtimeId, onBack }: { host: HostRecord; r
       <Composer
         disabled={!ready}
         processing={processing}
+        provider={summary?.provider ?? 'claude'}
+        permMode={summary?.permMode ?? ''}
         onSend={send}
         onStop={stopFromComposer}
       />

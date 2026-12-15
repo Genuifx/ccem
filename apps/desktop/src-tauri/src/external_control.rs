@@ -360,15 +360,6 @@ pub(crate) struct EventsParams {
 }
 
 #[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub(crate) struct SendInputParams {
-    pub(crate) runtime_id: String,
-    pub(crate) client_message_id: Option<String>,
-    pub(crate) text: String,
-    pub(crate) display_text: Option<String>,
-}
-
-#[derive(Debug, Deserialize)]
 pub(crate) struct OpenSessionParams {
     pub(crate) link: String,
 }

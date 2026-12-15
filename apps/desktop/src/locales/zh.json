@@ -2378,7 +2378,7 @@
     "tokenKeep": "留空则沿用已保存的令牌",
     "connect": "连接",
     "disconnect": "断开",
-    "hostLabel": "主机名",
+    "hostLabel": "本机名称",
     "addDevice": "添加设备",
     "scanHint": "用手机相机扫码，10 分钟内有效",
     "copyLink": "复制链接",
@@ -2409,6 +2409,7 @@
     "error_RELAY_UNAVAILABLE_IN_DEV_INSTANCE": "开发实例未设置 CCEM_RELAY_HOST_DIR",
     "error_RELAY_HANDSHAKE_TIMEOUT": "握手超时",
     "error_DEVICE_NOT_FOUND": "设备不存在",
-    "error_RELAY_URL_INSECURE": "Relay 地址必须是 https://（仅本机测试允许 http）"
+    "error_RELAY_URL_INSECURE": "Relay 地址必须是 https://（仅本机测试允许 http）",
+    "changeServer": "更改"
   }
 }

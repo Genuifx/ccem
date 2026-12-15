@@ -161,6 +161,8 @@ export interface ComposerQuickMenuProps {
   onPlanModeEnabledChange?: (enabled: boolean) => void;
   routeDraftRow?: ReactNode;
   triggerClassName?: string;
+  /** Hide "attach files" and "reference session", which need the host machine. */
+  hideHostActions?: boolean;
 }
 
 export function ComposerQuickMenu({
@@ -181,6 +183,7 @@ export function ComposerQuickMenu({
   onPlanModeEnabledChange,
   routeDraftRow,
   triggerClassName,
+  hideHostActions = false,
 }: ComposerQuickMenuProps) {
   const { t } = useLocale();
   const [open, setOpen] = useState(false);
@@ -301,6 +304,7 @@ export function ComposerQuickMenu({
       >
         {view === 'menu' ? (
           <>
+            {hideHostActions ? null : (
             <button
               type="button"
               data-testid="composer-quick-attach-files"
@@ -323,6 +327,7 @@ export function ComposerQuickMenu({
                 {t('workspace.composerAttachFiles')}
               </span>
             </button>
+            )}
 
             {supportsImages ? (
               <button
@@ -349,7 +354,7 @@ export function ComposerQuickMenu({
               </button>
             ) : null}
 
-            {canReferenceSessions ? (
+            {hideHostActions ? null : canReferenceSessions ? (
               referenceButton
             ) : (
               <Tooltip>

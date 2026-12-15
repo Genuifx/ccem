@@ -9,8 +9,8 @@ use crate::external_control::{
     ControlReplayBatch, ControlRpcError, ControlSessionSummary, CreateSessionParams,
     CronTriggerParams, EnvironmentNameParams, EventsParams, ExternalControlManager,
     ListSessionsParams, OpenSessionParams, RenameEnvironmentParams, RuntimeIdParams,
-    SendInputParams,
 };
+use crate::native_runtime::PromptImage;
 use crate::proxy_debug::ProxyDebugManager;
 use crate::router::{validate_router_config, RouterConfig, RouterManager, UpdateSessionRouterRequest};
 use serde::Deserialize;
@@ -324,6 +324,7 @@ pub(crate) fn dispatch(
         }
         "ccem.workspace.sendInput" => {
             let params = deserialize_params::<SendInputParams>(params)?;
+            let images = validate_prompt_images(params.images)?;
             let client_message_id = params
                 .client_message_id
                 .clone()
@@ -334,7 +335,7 @@ pub(crate) fn dispatch(
                 &params.runtime_id,
                 &params.text,
                 params.display_text.as_deref(),
-                None,
+                images.as_ref(),
                 None,
                 client_message_id.as_deref(),
             )?;
@@ -516,9 +517,60 @@ pub(crate) fn dispatch(
     }
 }
 
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SendInputParams {
+    runtime_id: String,
+    client_message_id: Option<String>,
+    text: String,
+    display_text: Option<String>,
+    /// Optional inline images (phone photos). Same shape the desktop composer
+    /// sends through `send_native_session_input`.
+    #[serde(default)]
+    images: Option<Vec<PromptImage>>,
+}
+
+const MAX_CONTROL_PROMPT_IMAGES: usize = 4;
+const CONTROL_IMAGE_MEDIA_TYPES: [&str; 4] = ["image/png", "image/jpeg", "image/gif", "image/webp"];
+
+fn validate_prompt_images(images: Option<Vec<PromptImage>>) -> Result<Option<Vec<PromptImage>>, String> {
+    let Some(images) = images.filter(|images| !images.is_empty()) else {
+        return Ok(None);
+    };
+    if images.len() > MAX_CONTROL_PROMPT_IMAGES {
+        return Err(format!("At most {MAX_CONTROL_PROMPT_IMAGES} images per message"));
+    }
+    for image in &images {
+        if !CONTROL_IMAGE_MEDIA_TYPES.contains(&image.media_type.as_str()) {
+            return Err(format!("Unsupported image type: {}", image.media_type));
+        }
+        if image.base64_data.trim().is_empty() {
+            return Err("Image data is empty".to_string());
+        }
+    }
+    Ok(Some(images))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn send_input_images_are_optional_and_validated() {
+        let img = |media: &str, data: &str| PromptImage {
+            media_type: media.into(),
+            base64_data: data.into(),
+            placeholder: None,
+        };
+        assert!(validate_prompt_images(None).unwrap().is_none());
+        assert!(validate_prompt_images(Some(vec![])).unwrap().is_none());
+        assert_eq!(validate_prompt_images(Some(vec![img("image/jpeg", "abc")])).unwrap().unwrap().len(), 1);
+        assert!(validate_prompt_images(Some(vec![img("image/svg+xml", "abc")])).is_err());
+        assert!(validate_prompt_images(Some(vec![img("image/png", " ")])).is_err());
+        assert!(validate_prompt_images(Some(vec![img("image/png", "a"); 5])).is_err());
+        let parsed: SendInputParams = deserialize_params(json!({ "runtimeId": "r", "text": "hi" })).unwrap();
+        assert!(parsed.images.is_none());
+    }
 
     fn params(value: Value) -> CreateSessionParams {
         deserialize_params(value).expect("create params")
