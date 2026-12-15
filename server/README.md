@@ -29,7 +29,7 @@ docker compose -f deploy/docker-compose.yml --env-file deploy/.env up -d --build
 docker compose -f deploy/docker-compose.yml logs ccem-server | grep -A1 "owner token"
 ```
 
-Caddy 自动申请证书。之后在桌面端 Workspace 侧边栏顶部的「远程访问」里填 `https://relay.example.com` 和上面的令牌即可。
+Caddy 自动申请证书。之后点桌面端 Workspace 顶栏的远程访问胶囊，填 `https://relay.example.com` 和上面的令牌即可。
 
 忘了令牌：`docker compose -f deploy/docker-compose.yml exec ccem-server cat /data/owner-token`。
 轮换令牌：删除该文件后重启容器，然后在桌面端重新填写。已配对的手机不受影响。
@@ -43,7 +43,8 @@ cd ccem && pnpm install
 CCEM_RELAY=1 CCEM_RELAY_PUBLIC_ORIGIN=https://<隧道域名> PORT=3000 pnpm --filter ccem-server start
 ```
 
-- **Tailscale Funnel**：`tailscale funnel 3000`，`CCEM_RELAY_PUBLIC_ORIGIN` 填 `https://<机器名>.<tailnet>.ts.net`。
+- **Tailscale Serve（只在自己的 tailnet 内可访问，单人自用推荐）**：`tailscale serve --bg 3000`，`CCEM_RELAY_PUBLIC_ORIGIN` 填 `https://<机器名>.<tailnet>.ts.net`。手机要装 Tailscale 并保持连接；relay 不暴露到公网。
+- **Tailscale Funnel**：`tailscale funnel 3000`，地址同上，但会**公开到互联网**，只在手机无法常驻 Tailscale 时使用。
 - **Cloudflare Tunnel**：`cloudflared tunnel --url http://127.0.0.1:3000`（或命名隧道绑定自己的域名）。WebSocket 默认可用；relay 每 20s 发应用层心跳，低于 Cloudflare 的 100s 空闲超时。
 
 隧道在本机终止 TLS 时设 `CCEM_TRUST_PROXY=1`。
