@@ -47,6 +47,7 @@ pub const MOBILE_DEVICE_METHODS: &[&str] = &[
     "ccem.workspace.respondPrompt",
     "ccem.workspace.stopSession",
     "ccem.cron.trigger",
+    "ccem.workspace.readPromptImage",
 ];
 
 /// Mutating mobile methods; these require `clientRequestId` for idempotency.
@@ -221,6 +222,9 @@ pub(crate) fn dispatch(
     }
     if principal.is_mobile() && method == "ccem.workspace.listSessions" {
         return mobile_list_sessions(manager, params);
+    }
+    if method == "ccem.workspace.readPromptImage" {
+        return read_prompt_image_chunk(params).map_err(Into::into);
     }
     match method {
 
@@ -551,9 +555,80 @@ fn validate_prompt_images(images: Option<Vec<PromptImage>>) -> Result<Option<Vec
     Ok(Some(images))
 }
 
+/// Raw bytes per chunk: base64 (x1.33) inside an encrypted, re-encoded relay
+/// frame (x1.33 again) must stay under the 1 MiB frame cap.
+const PROMPT_IMAGE_CHUNK_BYTES: usize = 480 * 1024;
+const MAX_REMOTE_PROMPT_IMAGE_BYTES: u64 = 20 * 1024 * 1024;
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ReadPromptImageParams {
+    storage_path: String,
+    media_type: String,
+    #[serde(default)]
+    offset: u64,
+}
+
+/// Read a stored transcript image in chunks so a phone can render images that
+/// are larger than one relay frame. Paths are confined to the attachment store.
+fn read_prompt_image_chunk(params: Value) -> Result<Value, String> {
+    read_prompt_image_chunk_from(&crate::prompt_image_store::PromptImageStore::default(), params)
+}
+
+fn read_prompt_image_chunk_from(
+    store: &crate::prompt_image_store::PromptImageStore,
+    params: Value,
+) -> Result<Value, String> {
+    use base64::{engine::general_purpose::STANDARD, Engine as _};
+    use std::io::{Read, Seek, SeekFrom};
+
+    let params = deserialize_params::<ReadPromptImageParams>(params)?;
+    let (path, media_type) = store.resolve_image_file(&params.storage_path, &params.media_type)?;
+    let mut file = std::fs::File::open(&path).map_err(|error| format!("Failed to open prompt image: {error}"))?;
+    let total = file.metadata().map_err(|error| error.to_string())?.len();
+    if total > MAX_REMOTE_PROMPT_IMAGE_BYTES {
+        return Err("Prompt image is too large to send to a remote device".to_string());
+    }
+    if params.offset > total {
+        return Err("Offset is past the end of the image".to_string());
+    }
+    file.seek(SeekFrom::Start(params.offset)).map_err(|error| error.to_string())?;
+    let mut chunk = Vec::with_capacity(PROMPT_IMAGE_CHUNK_BYTES);
+    file.take(PROMPT_IMAGE_CHUNK_BYTES as u64)
+        .read_to_end(&mut chunk)
+        .map_err(|error| error.to_string())?;
+    Ok(json!({
+        "mediaType": media_type,
+        "totalBytes": total,
+        "offset": params.offset,
+        "data": STANDARD.encode(&chunk),
+    }))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn read_prompt_image_streams_chunks_and_stays_in_store() {
+        use base64::{engine::general_purpose::STANDARD, Engine as _};
+        let root = std::env::temp_dir().join(format!("ccem-img-chunk-{}", std::process::id()));
+        let store = crate::prompt_image_store::PromptImageStore::new(root.clone());
+        let bytes: Vec<u8> = (0..(PROMPT_IMAGE_CHUNK_BYTES + 1000)).map(|i| (i % 251) as u8).collect();
+        let stored = store.store_base64_image("image/png", &STANDARD.encode(&bytes)).unwrap();
+        let first = read_prompt_image_chunk_from(&store, json!({ "storagePath": stored.storage_path, "mediaType": "image/png" })).unwrap();
+        assert_eq!(first["totalBytes"], json!(bytes.len()));
+        let first_len = STANDARD.decode(first["data"].as_str().unwrap()).unwrap().len();
+        assert_eq!(first_len, PROMPT_IMAGE_CHUNK_BYTES);
+        let second = read_prompt_image_chunk_from(&store, json!({ "storagePath": stored.storage_path, "mediaType": "image/png", "offset": first_len })).unwrap();
+        let mut joined = STANDARD.decode(first["data"].as_str().unwrap()).unwrap();
+        joined.extend(STANDARD.decode(second["data"].as_str().unwrap()).unwrap());
+        assert_eq!(joined, bytes);
+        assert!(read_prompt_image_chunk_from(&store, json!({ "storagePath": "../secret.png", "mediaType": "image/png" })).is_err());
+        assert!(read_prompt_image_chunk_from(&store, json!({ "storagePath": "/etc/hosts", "mediaType": "image/png" })).is_err());
+        assert!(Principal::MobileDevice { device_id: "d".into(), label: "p".into(), allow_yolo: false }.allows("ccem.workspace.readPromptImage"));
+        let _ = std::fs::remove_dir_all(root);
+    }
 
     #[test]
     fn send_input_images_are_optional_and_validated() {

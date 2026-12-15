@@ -12,6 +12,7 @@ import { applyPage, earlierRange, emptyWindow, initialAfterSeq, type EventWindow
 import { t } from '../lib/i18n';
 import type { HostRecord } from '../lib/storage';
 import { useHost } from '../lib/useHost';
+import { setRemoteInvoke } from '../lib/tauri-stub';
 import { basename } from '../lib/utils';
 import { isProcessing, type RemoteSession } from './SessionListScreen';
 import type { ComposerImagePayload } from '@/components/workspace/composerAttachments';
@@ -32,6 +33,13 @@ export function SessionScreen({ host, runtimeId, onBack }: { host: HostRecord; r
   const stickToBottom = useRef(true);
 
   const ready = connection.state === 'ready';
+
+  // Lets desktop transcript components load stored images through the relay.
+  useEffect(() => {
+    if (!ready) return undefined;
+    setRemoteInvoke((method, params) => connection.call(method, params));
+    return () => setRemoteInvoke(null);
+  }, [connection, ready]);
 
   const fetchForward = useCallback(async () => {
     for (let guard = 0; guard < 20; guard += 1) {

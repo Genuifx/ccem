@@ -84,6 +84,13 @@ impl PromptImageStore {
         Ok(format!("data:{};base64,{}", media_type, encoded))
     }
 
+    /// Validated on-disk path plus normalized media type, for callers that
+    /// stream the file instead of reading it whole.
+    pub fn resolve_image_file(&self, storage_path: &str, media_type: &str) -> Result<(PathBuf, String), String> {
+        let media_type = normalize_image_media_type(media_type)?;
+        Ok((self.resolve_storage_path(storage_path)?, media_type))
+    }
+
     fn resolve_storage_path(&self, storage_path: &str) -> Result<PathBuf, String> {
         let trimmed = storage_path.trim();
         if trimmed.is_empty() {
