@@ -1,6 +1,7 @@
 import { useCallback, useState } from 'react';
 import { WorkspaceSessionComposer } from '@/components/workspace/WorkspaceSessionComposer';
 import {
+  buildComposerPromptPreview,
   buildComposerPromptText,
   extractComposerImagePayloads,
   type ComposerImagePayload,
@@ -37,8 +38,9 @@ function ProcessingActionIcon({ stopping }: { stopping: boolean }) {
 
 /**
  * The desktop split-view composer (`compact`), driven over the relay. The "+"
- * menu keeps what a phone can do (photos, plan mode); host-only rows (the Mac's
- * file dialog, session references) are hidden and skills/@file search are not wired.
+ * menu keeps what a phone can do: files (uploaded to the Mac by the invoke
+ * stub), photos and plan mode. Session references are hidden; skills/@file
+ * search are not wired.
  */
 export function Composer({
   disabled,
@@ -69,8 +71,10 @@ export function Composer({
     try {
       const images = await shrinkImagesForRelay(rawImages);
       const text = planMode && prompt ? applyPlanMode(prompt, provider, permMode) : prompt;
-      // The transcript shows what was typed; only the model sees the plan instruction.
-      await onSend(text, images, text !== prompt ? prompt : undefined);
+      // Like the desktop pane: the transcript shows what was typed plus an
+      // attachment summary; the plan instruction and file list go to the model only.
+      const display = buildComposerPromptPreview(payload.displayText ?? payload.text, payload.attachments);
+      await onSend(text, images, display !== text ? display : undefined);
       return true;
     } catch {
       // The screen surfaces the error; returning false keeps the draft.
@@ -91,7 +95,7 @@ export function Composer({
     <div className="pb-[env(safe-area-inset-bottom)]" data-testid="composer">
       <WorkspaceSessionComposer
         compact
-        hideHostQuickActions
+        hidePickSessionAction
         provider={(provider === 'codex' || provider === 'agy' ? provider : 'claude') as WorkspaceComposerProvider}
         planModeEnabled={planMode}
         onPlanModeEnabledChange={setPlanMode}

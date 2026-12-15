@@ -14,6 +14,7 @@ mod rpc;
 pub use rpc::prompt_origin;
 pub mod settings;
 mod subscriptions;
+pub mod uploads;
 
 use crate::native_runtime::NativeRuntimeManager;
 use connection::Outbound;

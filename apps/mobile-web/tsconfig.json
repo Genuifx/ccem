@@ -26,6 +26,9 @@
       "@tauri-apps/api/webview": [
         "./src/lib/tauri-webview-stub.ts"
       ],
+      "sonner": [
+        "../desktop/node_modules/sonner"
+      ],
       "@/*": [
         "../desktop/src/*"
       ]

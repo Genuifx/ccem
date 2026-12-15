@@ -48,6 +48,7 @@ pub const MOBILE_DEVICE_METHODS: &[&str] = &[
     "ccem.workspace.stopSession",
     "ccem.cron.trigger",
     "ccem.workspace.readPromptImage",
+    "ccem.workspace.uploadFile",
 ];
 
 /// Mutating mobile methods; these require `clientRequestId` for idempotency.
@@ -58,6 +59,7 @@ pub const MOBILE_MUTATING_METHODS: &[&str] = &[
     "ccem.workspace.respondPrompt",
     "ccem.workspace.stopSession",
     "ccem.cron.trigger",
+    "ccem.workspace.uploadFile",
 ];
 
 impl Principal {
@@ -222,6 +224,10 @@ pub(crate) fn dispatch(
     }
     if principal.is_mobile() && method == "ccem.workspace.listSessions" {
         return mobile_list_sessions(manager, params);
+    }
+    if method == "ccem.workspace.uploadFile" {
+        let root = crate::relay_host::uploads::default_upload_root();
+        return crate::relay_host::uploads::write_chunk(&root, params).map_err(Into::into);
     }
     if method == "ccem.workspace.readPromptImage" {
         return read_prompt_image_chunk(params).map_err(Into::into);

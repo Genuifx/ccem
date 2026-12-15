@@ -37,7 +37,10 @@ export function SessionScreen({ host, runtimeId, onBack }: { host: HostRecord; r
   // Lets desktop transcript components load stored images through the relay.
   useEffect(() => {
     if (!ready) return undefined;
-    setRemoteInvoke((method, params) => connection.call(method, params));
+    setRemoteInvoke({
+      call: (method, params) => connection.call(method, params),
+      mutate: (method, params) => connection.mutate(method, params),
+    });
     return () => setRemoteInvoke(null);
   }, [connection, ready]);
 

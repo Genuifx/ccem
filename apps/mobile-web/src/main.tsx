@@ -1,5 +1,6 @@
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
+import { Toaster } from 'sonner';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { LocaleProvider } from '@/locales';
 import { App } from './App';
@@ -20,6 +21,7 @@ createRoot(document.getElementById('root')!).render(
     <LocaleProvider>
       <TooltipProvider delayDuration={300}>
         <App />
+        <Toaster position="top-center" richColors />
       </TooltipProvider>
     </LocaleProvider>
   </StrictMode>,

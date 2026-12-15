@@ -192,8 +192,8 @@ interface WorkspaceSessionComposerProps {
   placeholder: string;
   /** Dense layout for split-view panes: short prompt area, tight chrome. */
   compact?: boolean;
-  /** Remote clients (the phone) cannot open the host's file dialog or read its sessions; drop those "+" rows. */
-  hideHostQuickActions?: boolean;
+  /** Remote clients (the phone) cannot list the host's sessions; drop "reference session" from "+". */
+  hidePickSessionAction?: boolean;
   /** Whether the owning pane is currently visible; disables native drag-drop listeners while hidden. */
   isVisible?: boolean;
   /** Spacious centerpiece proportions for the empty-workspace landing view. */
@@ -801,7 +801,7 @@ function WorkspaceSessionComposer({
   onSubmit,
   placeholder,
   compact = false,
-  hideHostQuickActions = false,
+  hidePickSessionAction = false,
   isVisible = true,
   hero = false,
   disabled = false,
@@ -2186,7 +2186,7 @@ function WorkspaceSessionComposer({
             )}
           >
             <ComposerQuickMenu
-                hideHostActions={hideHostQuickActions}
+                hidePickSessionAction={hidePickSessionAction}
                 provider={provider}
                 disabled={disabled}
                 supportsImages={capabilities.supportsImages}

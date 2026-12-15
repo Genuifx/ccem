@@ -13,6 +13,8 @@ export default defineConfig({
       '@tauri-apps/api/core': path.resolve(__dirname, 'src/lib/tauri-stub.ts'),
       '@tauri-apps/api/webview': path.resolve(__dirname, 'src/lib/tauri-webview-stub.ts'),
       '@': path.resolve(__dirname, '../desktop/src'),
+      // One toast store shared with the desktop components the H5 renders.
+      sonner: path.resolve(__dirname, '../desktop/node_modules/sonner'),
     },
     // Desktop components resolve packages from apps/desktop/node_modules;
     // a second React copy would break hooks.

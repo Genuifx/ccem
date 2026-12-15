@@ -1,11 +1,11 @@
 import type { ComposerImagePayload } from '@/components/workspace/composerAttachments';
 
 /**
- * A relay frame is capped at 1 MiB and the encrypted JSON is base64url-encoded
- * again on the wire (~1.33x), so all image base64 in one message must stay
- * well under ~700 KB. Phone photos are 3–6 MB, so they are always re-encoded.
+ * The Mac accepts sealed phone → Mac frames up to 720 KiB, and the sealed JSON
+ * is base64url-encoded (~1.33x), so all image base64 in one message must stay
+ * under ~520 KB. Phone photos are 3–6 MB, so they are always re-encoded.
  */
-export const RELAY_IMAGE_BUDGET_CHARS = 640_000;
+export const RELAY_IMAGE_BUDGET_CHARS = 480_000;
 const MAX_EDGE = 1568; // Claude's recommended long edge; larger gains nothing.
 const QUALITIES = [0.82, 0.7, 0.58, 0.46];
 
