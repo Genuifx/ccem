@@ -8,5 +8,5 @@
   "access": "public",
   "baseBranch": "main",
   "updateInternalDependencies": "patch",
-  "ignore": ["@ccem/desktop"]
+  "ignore": ["@ccem/desktop", "ccem-server"]
 }
