@@ -49,6 +49,11 @@ export function parseAgyTranscriptModel(
   return { model: trimmed };
 }
 
+/** Mirrors `is_blocked_agy_model` in agy_models.rs: Claude via Antigravity risks an account ban. */
+export function isBlockedAgyModel(id: string, name?: string | null): boolean {
+  return /claude/i.test(id) || /claude/i.test(name ?? '');
+}
+
 export function resolveAgyModelsForControl(options: {
   catalog?: readonly AgyModelCatalogItem[];
   liveConfigOptions?: RuntimeConfigOptionsState | null;
@@ -61,7 +66,11 @@ export function resolveAgyModelsForControl(options: {
     const liveEfforts = live.supports_effort
       ? live.efforts.map((choice) => choice.value).filter((value) => AGY_EFFORT_VALUES.has(value))
       : [];
-    return live.models.map((choice) => {
+    // A session already on a blocked model keeps its label; nothing new can pick one.
+    const offered = live.models.filter((choice) => (
+      choice.value === live.current_model || !isBlockedAgyModel(choice.value, choice.name)
+    ));
+    return offered.map((choice) => {
       const catalogItem = catalogById.get(choice.value);
       const isCurrent = live.current_model === choice.value;
       const efforts = isCurrent
