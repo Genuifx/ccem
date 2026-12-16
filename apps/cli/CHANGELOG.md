@@ -1,5 +1,11 @@
 # ccem
 
+## 2.125.0
+
+### Minor Changes
+
+- feat(relay): self-hosted relay with an end-to-end encrypted phone web app, Web Push and proxy support
+
 ## 2.124.0
 
 ### Minor Changes
