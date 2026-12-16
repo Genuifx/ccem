@@ -527,6 +527,9 @@ pub(crate) fn validate_task_model(provider: NativeProvider, model: Option<&str>)
     {
         return Err("MODEL_INVALID: expected a model identifier (1-256 ASCII characters, starting with a letter or digit; no whitespace).".into());
     }
+    if provider == NativeProvider::Agy && crate::agy_models::is_blocked_agy_model(model) {
+        return Err("MODEL_BLOCKED: Claude models are not run through Antigravity; pick a Gemini model or a Claude environment.".into());
+    }
     Ok(())
 }
 
@@ -12099,6 +12102,9 @@ mod tests {
         );
         assert!(super::validate_task_model(NativeProvider::Agy, Some("gemini-2.5-pro")).is_ok());
         assert!(super::validate_task_model(NativeProvider::Agy, Some("bad model")).is_err());
+        assert!(super::validate_task_model(NativeProvider::Agy, Some("claude-opus-5-5"))
+            .unwrap_err()
+            .starts_with("MODEL_BLOCKED"));
 
         let env_vars = HashMap::new();
         let command = HelperInputCommand::Init {

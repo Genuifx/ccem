@@ -11,6 +11,7 @@ interface SessionTreeItemIconProps {
   environment?: Environment;
   decoration?: WorkspaceSessionDecoration;
   isSelected?: boolean;
+  isActive?: boolean;
   className?: string;
 }
 
@@ -101,19 +102,19 @@ const SourceIdentityIcon = memo(function SourceIdentityIcon({
   className?: string;
 }) {
   if (client === 'codex') {
-    return <Codex.Color size="1rem" className={className} />;
+    return <Codex.Color size="0.875rem" className={className} />;
   }
   if (client === 'agy') {
-    return <Antigravity.Color size="1rem" className={className} />;
+    return <Antigravity.Color size="0.875rem" className={className} />;
   }
   if (client === 'opencode') {
-    return <OpenCode size="1rem" className={className} />;
+    return <OpenCode size="0.875rem" className={className} />;
   }
-  return <Claude.Color size="1rem" className={className} />;
+  return <Claude.Color size="0.875rem" className={className} />;
 });
 
-const TREE_ICON_FRAME_CLASS = 'inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-md';
-const TREE_ICON_GLYPH_CLASS = 'h-4 w-4 shrink-0';
+const TREE_ICON_FRAME_CLASS = 'inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-[5px]';
+const TREE_ICON_GLYPH_CLASS = 'h-3.5 w-3.5 shrink-0';
 
 const ProviderIdentityIcon = memo(function ProviderIdentityIcon({
   hint,
@@ -130,7 +131,7 @@ const ProviderIdentityIcon = memo(function ProviderIdentityIcon({
   if (normalized.includes('deepseek')) return <DeepSeek className={TREE_ICON_GLYPH_CLASS} color="#4D6BFE" />;
   if (normalized.includes('minimax') || normalized.includes('abab')) return <Minimax className={TREE_ICON_GLYPH_CLASS} color="#F23F5D" />;
   if (normalized.includes('moonshot') || normalized.includes('kimi')) return <Moonshot className={TREE_ICON_GLYPH_CLASS} color="#16191E" />;
-  if (normalized.includes('mimo') || normalized.includes('xiaomimimo')) return <XiaomiMiMo.Avatar className={TREE_ICON_GLYPH_CLASS} size={16} shape="square" />;
+  if (normalized.includes('mimo') || normalized.includes('xiaomimimo')) return <XiaomiMiMo.Avatar className={TREE_ICON_GLYPH_CLASS} size={14} shape="square" />;
   if (normalized.includes('qwen') || normalized.includes('qwq') || normalized.includes('dashscope') || normalized.includes('tongyi')) return <Qwen className={TREE_ICON_GLYPH_CLASS} color="#615CED" />;
   if (normalized.includes('glm') || normalized.includes('zhipu') || normalized.includes('chatglm')) return <Zhipu className={TREE_ICON_GLYPH_CLASS} color="#3859FF" />;
   if (normalized.includes('gemini') || normalized.includes('google')) return <Gemini className={TREE_ICON_GLYPH_CLASS} color="#4285F4" />;
@@ -143,6 +144,7 @@ export const SessionTreeItemIcon = memo(function SessionTreeItemIcon({
   environment,
   decoration,
   isSelected = false,
+  isActive = false,
   className,
 }: SessionTreeItemIconProps) {
   if (decoration?.visualState === 'attention') {
@@ -160,26 +162,30 @@ export const SessionTreeItemIcon = memo(function SessionTreeItemIcon({
         <LoaderCircle
           className={cn(
             TREE_ICON_GLYPH_CLASS,
-            'animate-spin',
-            isSelected ? 'text-primary' : 'text-muted-foreground'
+            'animate-spin text-primary'
           )}
         />
       </span>
     );
   }
 
+  const emphasized = isSelected || isActive;
+  const idleToneClass = emphasized
+    ? 'opacity-90'
+    : 'grayscale opacity-45 transition-[opacity,filter] duration-150 group-hover/session:opacity-70';
+
   const client = resolveSessionClient(session, decoration);
   const providerHint = resolveEnvironmentIconHint(environment);
   if (client !== 'codex' && client !== 'agy' && providerHint) {
     return (
-      <span className={cn(TREE_ICON_FRAME_CLASS, className)}>
+      <span className={cn(TREE_ICON_FRAME_CLASS, idleToneClass, className)}>
         <ProviderIdentityIcon hint={providerHint} />
       </span>
     );
   }
 
   return (
-    <span className={cn(TREE_ICON_FRAME_CLASS, className)}>
+    <span className={cn(TREE_ICON_FRAME_CLASS, idleToneClass, className)}>
       <SourceIdentityIcon client={client} className={TREE_ICON_GLYPH_CLASS} />
     </span>
   );

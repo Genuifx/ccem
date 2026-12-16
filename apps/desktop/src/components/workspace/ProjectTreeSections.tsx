@@ -3,10 +3,12 @@ import type { ReactNode } from 'react';
 import {
   Archive,
   Bot,
+  ChevronRight,
   ChevronsUp,
   FlaskConical,
   FolderClosed,
   FolderOpen,
+  Layers3,
   MessageSquare,
   RefreshCw,
   RotateCcw,
@@ -25,7 +27,12 @@ import {
   ContextMenuTrigger,
 } from '@/components/ui/context-menu';
 import type { HistorySessionItem } from '@/features/conversations/types';
-import type { ProjectNode, RecentSessionBucket, SidebarGroupId } from './workspaceProjectTreeModel';
+import {
+  isBackgroundSidebarGroup,
+  type ProjectNode,
+  type RecentSessionBucket,
+  type SidebarGroupId,
+} from './workspaceProjectTreeModel';
 import type { BulkArchiveCandidates } from './sessionArchive';
 
 export const PROJECT_TREE_PAGE_SIZE = 6;
@@ -104,16 +111,16 @@ export const PinnedSessionsSection = memo(function PinnedSessionsSection({
   }
 
   return (
-    <div className="px-0.5 pt-1">
-      <div className="flex h-5 items-center justify-between px-2">
-        <span className="text-[10px] font-semibold uppercase tracking-[0.08em] text-muted-foreground">
+    <div className="px-1 pt-0.5">
+      <div className="flex h-6 items-center justify-between px-2">
+        <span className="text-[11px] font-semibold text-muted-foreground/85">
           {t('workspace.pinnedSessions')}
         </span>
-        <span className="rounded-full bg-muted/70 px-1.5 py-0.5 text-[9px] font-medium tabular-nums text-muted-foreground">
+        <span className="text-[10px] tabular-nums text-muted-foreground/55">
           {pinnedSessions.length}
         </span>
       </div>
-      <div className="mt-1 pr-0.5">
+      <div className="mt-0.5 pr-0.5">
         {pinnedSessions.map((session) => renderSessionRow(session, { pinnedSection: true }))}
       </div>
     </div>
@@ -130,12 +137,16 @@ const RECENT_BUCKET_LABEL_KEYS = {
 
 export const RecentSessionsSection = memo(function RecentSessionsSection({
   buckets,
+  collapsedBucketIds,
+  onToggleBucket,
   onLoadMoreBucket,
   onCollapseBucket,
   renderSessionRow,
   t,
 }: {
   buckets: Array<RecentSessionBucket & { totalCount: number }>;
+  collapsedBucketIds?: ReadonlySet<RecentSessionBucket['id']>;
+  onToggleBucket?: (bucketId: RecentSessionBucket['id']) => void;
   onLoadMoreBucket: (bucketId: RecentSessionBucket['id']) => void;
   onCollapseBucket: (bucketId: RecentSessionBucket['id']) => void;
   renderSessionRow: RenderSessionRow;
@@ -144,48 +155,64 @@ export const RecentSessionsSection = memo(function RecentSessionsSection({
   return (
     <div>
       {buckets.map((bucket) => {
+        const isCollapsed = collapsedBucketIds?.has(bucket.id) ?? false;
         const hasMore = bucket.totalCount > bucket.sessions.length;
         const canCollapse = bucket.sessions.length > RECENT_BUCKET_PAGE_SIZE;
         return (
-          <div key={bucket.id} data-recent-bucket={bucket.id} className="px-0.5 pt-1">
-            <div className="flex h-5 items-center justify-between px-2">
-              <span className="text-[10px] font-semibold uppercase tracking-[0.08em] text-muted-foreground">
+          <div key={bucket.id} data-recent-bucket={bucket.id} className="mt-3.5 first:mt-0.5 px-1">
+            <button
+              type="button"
+              onClick={() => onToggleBucket?.(bucket.id)}
+              aria-expanded={!isCollapsed}
+              className="group/bucket flex h-6 w-full items-center gap-1.5 rounded-md px-2 text-left transition-colors duration-150 hover:bg-muted/45"
+            >
+              <ChevronRight
+                className={cn(
+                  'h-3 w-3 shrink-0 text-muted-foreground/50 transition-transform duration-150 group-hover/bucket:text-foreground/75',
+                  !isCollapsed && 'rotate-90',
+                )}
+              />
+              <span className="text-[11px] font-semibold text-muted-foreground/85 group-hover/bucket:text-foreground">
                 {t(RECENT_BUCKET_LABEL_KEYS[bucket.id])}
               </span>
-              <span className="rounded-full bg-muted/70 px-1.5 py-0.5 text-[9px] font-medium tabular-nums text-muted-foreground">
+              <span className="ml-auto text-[10px] tabular-nums text-muted-foreground/55">
                 {bucket.totalCount}
               </span>
-            </div>
-            <div className="mt-1 pr-0.5">
-              {bucket.sessions.map((session) => renderSessionRow(session, { recentSection: true }))}
-            </div>
-            {(hasMore || canCollapse) && (
-              <div className="flex items-center gap-3 pl-2 pr-2 py-1.5 text-[11px]">
-                {canCollapse && (
-                  <button
-                    type="button"
-                    onClick={() => onCollapseBucket(bucket.id)}
-                    className="inline-flex items-center gap-1 text-muted-foreground hover:text-foreground transition-colors"
-                  >
-                    <ChevronsUp className="h-3 w-3" />
-                    {t('workspace.collapseList')}
-                  </button>
+            </button>
+            {!isCollapsed && (
+              <>
+                <div className="mt-0.5 pr-0.5">
+                  {bucket.sessions.map((session) => renderSessionRow(session, { recentSection: true }))}
+                </div>
+                {(hasMore || canCollapse) && (
+                  <div className="flex items-center gap-3 pl-2.5 pr-2 py-1.5 text-[11px]">
+                    {canCollapse && (
+                      <button
+                        type="button"
+                        onClick={() => onCollapseBucket(bucket.id)}
+                        className="inline-flex items-center gap-1 text-muted-foreground hover:text-foreground transition-colors"
+                      >
+                        <ChevronsUp className="h-3 w-3" />
+                        {t('workspace.collapseList')}
+                      </button>
+                    )}
+                    {hasMore && (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => onLoadMoreBucket(bucket.id)}
+                          className="inline-flex items-center text-muted-foreground hover:text-foreground transition-colors"
+                        >
+                          {t('workspace.loadMore')}
+                        </button>
+                        <span className="ml-auto text-[10px] tabular-nums text-muted-foreground/50">
+                          {bucket.sessions.length}/{bucket.totalCount}
+                        </span>
+                      </>
+                    )}
+                  </div>
                 )}
-                {hasMore && (
-                  <>
-                    <button
-                      type="button"
-                      onClick={() => onLoadMoreBucket(bucket.id)}
-                      className="inline-flex items-center text-muted-foreground hover:text-foreground transition-colors"
-                    >
-                      {t('workspace.loadMore')}
-                    </button>
-                    <span className="ml-auto text-[10px] tabular-nums text-muted-foreground/50">
-                      {bucket.sessions.length}/{bucket.totalCount}
-                    </span>
-                  </>
-                )}
-              </div>
+              </>
             )}
           </div>
         );
@@ -196,6 +223,7 @@ export const RecentSessionsSection = memo(function RecentSessionsSection({
 
 export const ProjectTreeContent = memo(function ProjectTreeContent({
   effectiveExpanded,
+  focusedProject,
   getProjectOverrideKey,
   getVisibleCount,
   getVisibleSessions,
@@ -208,8 +236,12 @@ export const ProjectTreeContent = memo(function ProjectTreeContent({
   projectNodes,
   recentBuckets,
   recentTotalCount,
+  collapsedRecentBucketIds,
+  onToggleRecentBucket,
   onLoadMoreRecentBucket,
   onCollapseRecentBucket,
+  backgroundGroupsExpanded,
+  onToggleBackgroundGroups,
   renderSessionRow,
   toggleProject,
   collapseList,
@@ -217,6 +249,7 @@ export const ProjectTreeContent = memo(function ProjectTreeContent({
   t,
 }: {
   effectiveExpanded: Set<string>;
+  focusedProject?: string | null;
   getProjectOverrideKey: (project: string) => string | undefined;
   getVisibleCount: (project: string) => number;
   getVisibleSessions: (node: ProjectNode) => HistorySessionItem[];
@@ -231,8 +264,12 @@ export const ProjectTreeContent = memo(function ProjectTreeContent({
   /** When defined, the tree renders time-bucketed flat groups instead of project groups. */
   recentBuckets?: Array<RecentSessionBucket & { totalCount: number }>;
   recentTotalCount?: number;
+  collapsedRecentBucketIds?: ReadonlySet<RecentSessionBucket['id']>;
+  onToggleRecentBucket?: (bucketId: RecentSessionBucket['id']) => void;
   onLoadMoreRecentBucket?: (bucketId: RecentSessionBucket['id']) => void;
   onCollapseRecentBucket?: (bucketId: RecentSessionBucket['id']) => void;
+  backgroundGroupsExpanded: boolean;
+  onToggleBackgroundGroups: () => void;
   renderSessionRow: RenderSessionRow;
   toggleProject: (project: string) => void;
   collapseList: (project: string) => void;
@@ -242,6 +279,9 @@ export const ProjectTreeContent = memo(function ProjectTreeContent({
   const isRecentMode = recentBuckets !== undefined;
   const hasPrimaryContent = isRecentMode ? (recentTotalCount ?? 0) > 0 : projectNodes.length > 0;
   const hasContent = hasPrimaryContent || groupNodes.length > 0;
+  const directGroupNodes = groupNodes.filter((node) => !isBackgroundSidebarGroup(node.groupId));
+  const backgroundGroupNodes = groupNodes.filter((node) => isBackgroundSidebarGroup(node.groupId));
+  const backgroundTotalCount = backgroundGroupNodes.reduce((sum, node) => sum + node.sessions.length, 0);
 
   const renderProjectNode = (
     node: ProjectNode,
@@ -256,6 +296,8 @@ export const ProjectTreeContent = memo(function ProjectTreeContent({
     const GroupIcon = groupId ? GROUP_ICONS[groupId] : null;
     const overrideKey = groupId ? undefined : getProjectOverrideKey(node.project);
     const createPath = groupId ? undefined : node.createPath;
+    const isFocused = !groupId && focusedProject === node.project;
+    const showHeaderCount = Boolean(groupId) || !isExpanded;
 
     // Projects and groups share one header vocabulary; the icon and the
     // divider above the groups carry the difference. Side-stripe borders and
@@ -263,30 +305,42 @@ export const ProjectTreeContent = memo(function ProjectTreeContent({
     const header = (
       <div
         className={cn(
-          'group/project relative mx-1 flex items-center gap-2 rounded-md px-3 py-2 transition-colors duration-150',
-          'hover:bg-muted/60',
-          isExpanded && 'bg-muted/40'
+          'group/project relative mx-1.5 flex items-center gap-2 rounded-md px-2 py-1.5 transition-colors duration-150',
+          'hover:bg-muted/50',
         )}
       >
         <button
           type="button"
+          data-project-toggle="true"
           onClick={() => toggleProject(node.project)}
           aria-expanded={isExpanded}
           title={createPath}
           className="flex min-w-0 flex-1 items-center gap-2 text-left"
         >
           {GroupIcon ? (
-            <GroupIcon className="h-4 w-4 shrink-0 text-muted-foreground" />
+            <GroupIcon className="h-4 w-4 shrink-0 text-muted-foreground/80" />
           ) : isExpanded ? (
-            <FolderOpen className="h-4 w-4 shrink-0 text-primary" />
+            <FolderOpen className={cn('h-4 w-4 shrink-0', isFocused ? 'text-primary' : 'text-foreground/80')} />
           ) : (
-            <FolderClosed className="h-4 w-4 shrink-0 text-muted-foreground" />
+            <FolderClosed className={cn('h-4 w-4 shrink-0', isFocused ? 'text-primary/85' : 'text-muted-foreground/75 group-hover/project:text-foreground/85')} />
           )}
-          <span className="min-w-0 flex-1 truncate text-sm font-medium text-foreground">
+          <span
+            className={cn(
+              'min-w-0 flex-1 truncate text-[13px] font-semibold tracking-[-0.01em] transition-colors duration-150',
+              isExpanded || isFocused
+                ? 'text-foreground'
+                : 'text-foreground/80 group-hover/project:text-foreground',
+            )}
+          >
             {groupId ? groupLabel(groupId) : node.projectName}
           </span>
-          {groupId && (
-            <span className="shrink-0 text-[10px] tabular-nums text-muted-foreground">
+          {showHeaderCount && (
+            <span
+              className={cn(
+                'shrink-0 text-[10px] tabular-nums text-muted-foreground/55 transition-opacity duration-150',
+                createPath && onCreateForProject && 'group-hover/project:opacity-0',
+              )}
+            >
               {node.sessions.length}
             </span>
           )}
@@ -302,7 +356,7 @@ export const ProjectTreeContent = memo(function ProjectTreeContent({
                 }}
                 aria-label={t('workspace.createInProject')}
                 className={cn(
-                  'absolute right-2 top-1/2 z-10 flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-md',
+                  'absolute right-1.5 top-1/2 z-10 flex h-6 w-6 -translate-y-1/2 items-center justify-center rounded-md',
                   'pointer-events-none text-foreground/70 opacity-0 transition-opacity duration-150',
                   'hover:text-foreground focus:text-foreground',
                   'focus:pointer-events-auto focus:opacity-100 focus-visible:ring-1 focus-visible:ring-foreground/25',
@@ -326,7 +380,7 @@ export const ProjectTreeContent = memo(function ProjectTreeContent({
         data-project-motion-key={`project:${section}:${node.project}`}
         // WebKit can leave remounted content-visibility:auto subtrees unpainted
         // after the sidebar reopens. Rows are already paginated; paint groups eagerly.
-        className="mb-0.5"
+        className="mt-1 first:mt-0"
       >
         <ContextMenu>
           <ContextMenuTrigger asChild>{header}</ContextMenuTrigger>
@@ -355,10 +409,13 @@ export const ProjectTreeContent = memo(function ProjectTreeContent({
         </ContextMenu>
 
         {isExpanded && (
-          <div className="pb-1">
+          <div
+            data-project-children="true"
+            className="relative mt-0.5 pb-1 before:pointer-events-none before:absolute before:bottom-2 before:left-[21.5px] before:top-1 before:w-px before:bg-border/45"
+          >
             {visible.map((session) => renderSessionRow(session))}
             {(hasMore || canCollapse) && (
-              <div className="flex items-center gap-3 pl-3 py-1.5 text-[11px]">
+              <div className="flex items-center gap-3 pl-[35px] pr-2.5 py-1 text-[11px]">
                 {canCollapse && (
                   <button
                     type="button"
@@ -410,6 +467,8 @@ export const ProjectTreeContent = memo(function ProjectTreeContent({
               hasPrimaryContent && (
                 <RecentSessionsSection
                   buckets={recentBuckets ?? []}
+                  collapsedBucketIds={collapsedRecentBucketIds}
+                  onToggleBucket={onToggleRecentBucket}
                   onLoadMoreBucket={onLoadMoreRecentBucket ?? (() => {})}
                   onCollapseBucket={onCollapseRecentBucket ?? (() => {})}
                   renderSessionRow={renderSessionRow}
@@ -422,9 +481,41 @@ export const ProjectTreeContent = memo(function ProjectTreeContent({
             {groupNodes.length > 0 && (
               <div
                 data-sidebar-groups
-                className={cn(hasPrimaryContent && 'mt-2 border-t border-border/45 pt-2')}
+                className={cn(hasPrimaryContent && 'mt-2.5 border-t border-border/35 pt-2')}
               >
-                {groupNodes.map((node) => renderProjectNode(node, 'group'))}
+                {directGroupNodes.map((node) => renderProjectNode(node, 'group'))}
+                {backgroundGroupNodes.length > 0 && (
+                  <div className="mt-1 first:mt-0">
+                    <button
+                      type="button"
+                      data-sidebar-background-toggle="true"
+                      aria-expanded={backgroundGroupsExpanded}
+                      onClick={onToggleBackgroundGroups}
+                      className="group/bg relative mx-1.5 flex w-[calc(100%-12px)] items-center gap-2 rounded-md px-2 py-1.5 text-left transition-colors duration-150 hover:bg-muted/50"
+                    >
+                      <Layers3 className="h-4 w-4 shrink-0 text-muted-foreground/75" />
+                      <span className="min-w-0 flex-1 truncate text-[13px] font-medium text-muted-foreground group-hover/bg:text-foreground">
+                        {t('workspace.backgroundGroups')}
+                      </span>
+                      <span className="inline-flex shrink-0 items-center gap-1">
+                        <span className="text-[10px] tabular-nums text-muted-foreground/55">
+                          {backgroundTotalCount}
+                        </span>
+                        <ChevronRight
+                          className={cn(
+                            'h-3 w-3 shrink-0 text-muted-foreground/50 transition-transform duration-150',
+                            backgroundGroupsExpanded && 'rotate-90',
+                          )}
+                        />
+                      </span>
+                    </button>
+                    {backgroundGroupsExpanded && (
+                      <div data-sidebar-background-groups="true" className="mt-0.5 pl-1.5">
+                        {backgroundGroupNodes.map((node) => renderProjectNode(node, 'group'))}
+                      </div>
+                    )}
+                  </div>
+                )}
               </div>
             )}
           </>

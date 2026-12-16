@@ -457,6 +457,7 @@
     "collapseSidebar": "收起侧边栏",
     "expandSidebar": "展开侧边栏",
     "temporaryProjects": "临时工作区",
+    "backgroundGroups": "后台与临时",
     "groupChat": "无项目会话",
     "groupAgent": "Agent 任务",
     "groupScheduled": "定时任务",

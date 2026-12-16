@@ -457,6 +457,7 @@
     "collapseSidebar": "Collapse sidebar",
     "expandSidebar": "Expand sidebar",
     "temporaryProjects": "Temporary Workspaces",
+    "backgroundGroups": "Background & Temp",
     "groupChat": "No Project",
     "groupAgent": "Agent Tasks",
     "groupScheduled": "Scheduled Tasks",

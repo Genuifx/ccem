@@ -38,11 +38,15 @@ import {
   buildProjectNodes,
   buildProjectPrioritySessionKeys,
   bucketRecentSessions,
+  computeDefaultExpandedProjects,
+  isBackgroundSidebarGroup,
   reconcileProjectOrder,
   selectVisibleProjectSessions,
+  shouldAutoCollapseOlderBucket,
   sortProjectNodesByOrder,
   stabilizeProjectNodeSessions,
   type ProjectNode,
+  type RecentSessionBucketId,
   type SidebarGroupId,
 } from './workspaceProjectTreeModel';
 import {
@@ -67,6 +71,8 @@ interface ProjectTreeProps {
   sessions: HistorySessionItem[];
   /** Fixed entry rendered under the toolbar, above pinned conversations (the lead). */
   headerEntry?: ReactNode;
+  /** Working directory currently open in the main workspace view. */
+  focusedProjectPath?: string | null;
   precomputedProjectNodes?: ProjectNode[];
   environmentByName?: Record<string, Environment>;
   decorationsBySessionKey?: Record<string, WorkspaceSessionDecoration>;
@@ -525,6 +531,7 @@ const EMPTY_PARENT_KEY_MAP: ReadonlyMap<string, string> = new Map();
 export const ProjectTree = memo(function ProjectTree({
   sessions,
   headerEntry,
+  focusedProjectPath,
   precomputedProjectNodes,
   environmentByName = {},
   decorationsBySessionKey = {},
@@ -686,6 +693,10 @@ export const ProjectTree = memo(function ProjectTree({
   const [expandedProjects, setExpandedProjects] = useState<Set<string> | null>(null);
   const [projectVisibleCount, setProjectVisibleCount] = useState<Record<string, number>>({});
   const [recentBucketVisibleCount, setRecentBucketVisibleCount] = useState<Record<string, number>>({});
+  const [collapsedRecentBuckets, setCollapsedRecentBuckets] = useState<
+    Partial<Record<RecentSessionBucketId, boolean>>
+  >({});
+  const [userBackgroundExpanded, setUserBackgroundExpanded] = useState<boolean | null>(null);
 
   const pinnedSessionKeySet = useMemo(
     () => new Set(pinnedSessionKeys.map(canonicalizeSessionKey)),
@@ -1135,11 +1146,103 @@ export const ProjectTree = memo(function ProjectTree({
     });
   }, []);
 
-  // Groups start collapsed; one with a running session opens until the user
-  // toggles the tree, like any active project.
+  const collapsedRecentBucketIds = useMemo(() => {
+    const autoCollapseOlder = shouldAutoCollapseOlderBucket(
+      recentBuckets,
+      canonicalSelectedKey,
+      recentSessionKeyOf,
+    );
+    const ids = new Set<RecentSessionBucketId>();
+    for (const bucket of recentBuckets) {
+      const isCollapsed = collapsedRecentBuckets[bucket.id]
+        ?? (bucket.id === 'older' ? autoCollapseOlder : false);
+      if (isCollapsed) {
+        ids.add(bucket.id);
+      }
+    }
+    return ids;
+  }, [canonicalSelectedKey, collapsedRecentBuckets, recentBuckets, recentSessionKeyOf]);
+
+  const toggleRecentBucket = useCallback((bucketId: RecentSessionBucketId) => {
+    setCollapsedRecentBuckets((previous) => {
+      const currentlyCollapsed = collapsedRecentBucketIds.has(bucketId);
+      return {
+        ...previous,
+        [bucketId]: !currentlyCollapsed,
+      };
+    });
+  }, [collapsedRecentBucketIds]);
+
+  useEffect(() => {
+    if (!canonicalSelectedKey) {
+      return;
+    }
+    const matchingBucket = recentBuckets.find((bucket) => (
+      bucket.sessions.some((session) => recentSessionKeyOf(session) === canonicalSelectedKey)
+    ));
+    if (!matchingBucket) {
+      return;
+    }
+    setCollapsedRecentBuckets((previous) => {
+      if (previous[matchingBucket.id] !== true) {
+        return previous;
+      }
+      return {
+        ...previous,
+        [matchingBucket.id]: false,
+      };
+    });
+  }, [canonicalSelectedKey, recentBuckets, recentSessionKeyOf]);
+
+  const focusedProject = useMemo(() => {
+    if (!focusedProjectPath) {
+      return null;
+    }
+    const origin = pathOrigins.get(focusedProjectPath)
+      ?? resolveProjectPathOrigin(focusedProjectPath, projectClassificationOverrides);
+    if (origin.kind === 'group') {
+      return null;
+    }
+    return projectNodes.find((node) => node.project === origin.nodeKey)?.project ?? null;
+  }, [focusedProjectPath, pathOrigins, projectClassificationOverrides, projectNodes]);
+
+  const activeGroupNodes = sortMode === 'recent' ? recentGroupNodes : groupNodes;
+  const hasActiveOrSelectedBackgroundGroup = useMemo(
+    () => activeGroupNodes.some((node) => (
+      isBackgroundSidebarGroup(node.groupId)
+      && (activeProjectSet.has(node.project) || selectedProject === node.project)
+    )),
+    [activeGroupNodes, activeProjectSet, selectedProject],
+  );
+  const selectedInBackgroundGroup = useMemo(
+    () => activeGroupNodes.some((node) => (
+      isBackgroundSidebarGroup(node.groupId) && selectedProject === node.project
+    )),
+    [activeGroupNodes, selectedProject],
+  );
+  useEffect(() => {
+    if (selectedInBackgroundGroup) {
+      setUserBackgroundExpanded(true);
+    }
+  }, [selectedInBackgroundGroup]);
+
+  const backgroundGroupsExpanded = userBackgroundExpanded ?? hasActiveOrSelectedBackgroundGroup;
+  const toggleBackgroundGroups = useCallback(() => {
+    setUserBackgroundExpanded((previous) => {
+      const current = previous ?? hasActiveOrSelectedBackgroundGroup;
+      return !current;
+    });
+  }, [hasActiveOrSelectedBackgroundGroup]);
+
+  // Expand only the focused workspace (or warm active repos) by default;
+  // cold projects stay compact with their session count until clicked.
   const defaultExpandedProjects = useMemo(
-    () => new Set(projectNodes.slice(0, 3).map((node) => node.project)),
-    [projectNodes]
+    () => computeDefaultExpandedProjects({
+      projectNodes,
+      focusedProject,
+      selectedProject,
+    }),
+    [focusedProject, projectNodes, selectedProject],
   );
 
   // A per-row origin line only helps when rows of one node ran in different
@@ -1161,6 +1264,28 @@ export const ProjectTree = memo(function ProjectTree({
     return keys;
   }, [originOfSession, treeNodes]);
 
+  // Switching the active workspace focus reveals that project once without
+  // overriding manual collapse afterwards.
+  const lastRevealedFocusedProjectRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!focusedProject) {
+      lastRevealedFocusedProjectRef.current = null;
+      return;
+    }
+    if (lastRevealedFocusedProjectRef.current === focusedProject) {
+      return;
+    }
+    lastRevealedFocusedProjectRef.current = focusedProject;
+    setExpandedProjects((previous) => {
+      const expanded = new Set(previous ?? defaultExpandedProjects);
+      if (expanded.has(focusedProject)) {
+        return previous;
+      }
+      expanded.add(focusedProject);
+      return expanded;
+    });
+  }, [defaultExpandedProjects, focusedProject]);
+
   // Selecting a hidden row reveals its project once. A later explicit collapse
   // remains respected until the user selects another row.
   useEffect(() => {
@@ -1175,7 +1300,7 @@ export const ProjectTree = memo(function ProjectTree({
       expanded.add(selectedProject);
       return expanded;
     });
-  }, [canonicalSelectedKey, selectedProject]);
+  }, [canonicalSelectedKey, defaultExpandedProjects, selectedProject]);
 
   // Active projects stay open while their activity signal is present, but only
   // until the user explicitly interacts with the tree. After the first toggle,
@@ -1292,9 +1417,11 @@ export const ProjectTree = memo(function ProjectTree({
     return [
       `loading:${isLoading}`,
       `mode:${sortMode}`,
+      `bg:${backgroundGroupsExpanded}`,
       `pinned:${pinnedSessions.map((session) => canonicalizeSessionKey(toKey(session))).join(',')}`,
       ...(sortMode === 'recent'
         ? [
+            `collapsedBuckets:${Array.from(collapsedRecentBucketIds).sort().join(',')}`,
             ...visibleRecentBuckets.map((bucket) => (
               `recent:${bucket.id}:${bucket.sessions.map((session) => canonicalizeSessionKey(toKey(session))).join(',')}`
             )),
@@ -1306,7 +1433,9 @@ export const ProjectTree = memo(function ProjectTree({
           ]),
     ].join('\n');
   }, [
+    backgroundGroupsExpanded,
     canonicalizeSessionKey,
+    collapsedRecentBucketIds,
     effectiveExpanded,
     getVisibleSessions,
     groupNodes,
@@ -1475,14 +1604,23 @@ export const ProjectTree = memo(function ProjectTree({
     const isEditing = editingKey === key;
     const isPinned = pinnedSessionKeySet.has(key);
     const pinLabel = isPinned ? t('workspace.unpinSession') : t('workspace.pinSession');
-    const canArchive = !!onArchiveSessions && !isSessionActive(session);
+    const isSessionLive = isSessionActive(session);
+    const canArchive = !!onArchiveSessions && !isSessionLive;
     const decoration = decorationsBySessionKey[rawKey];
     const approvalRequired = decoration?.attentionKind === 'permission_required';
-    const rowChrome = options.pinnedSection || options.recentSection ? 'mx-0' : 'mx-1';
+    const hasUnreadOrLiveSignal = approvalRequired
+      || decoration?.visualState === 'attention'
+      || decoration?.visualState === 'processing'
+      || freshDotKeys.has(key);
     const flatSection = options.pinnedSection || options.recentSection;
     const isNestedRow = !flatSection && nestedSessionRowsRef.current.has(session);
-    const rowPadding = flatSection ? 'pl-2 pr-2' : isNestedRow ? 'pl-[30px] pr-2' : 'pl-[10px] pr-2';
-    const editPadding = flatSection ? 'pl-2 pr-2' : isNestedRow ? 'pl-[30px] pr-3' : 'pl-[10px] pr-3';
+    const rowChrome = flatSection
+      ? 'mx-1'
+      : isNestedRow
+        ? 'ml-[40px] mr-1.5'
+        : 'ml-[27px] mr-1.5';
+    const rowPadding = 'px-2';
+    const editPadding = 'pl-2 pr-2.5';
 
     if (isEditing) {
       return (
@@ -1498,7 +1636,7 @@ export const ProjectTree = memo(function ProjectTree({
           data-project-motion-key={`session:${key}`}
           data-workspace-session-key={key}
           className={cn(
-            'w-full flex items-center gap-2 py-1.5 rounded-md bg-surface-raised',
+            'flex items-center gap-2 py-1.5 rounded-md bg-surface-raised',
             rowChrome,
             editPadding
           )}
@@ -1512,6 +1650,7 @@ export const ProjectTree = memo(function ProjectTree({
               environment={resolveEnvironment(session)}
               decoration={decoration}
               isSelected
+              isActive={isSessionLive}
             />
           </span>
           <input
@@ -1558,6 +1697,7 @@ export const ProjectTree = memo(function ProjectTree({
           environment={resolveEnvironment(session)}
           decoration={decoration}
           isSelected={isSelected}
+          isActive={isSessionLive}
         />
         <SessionAnnotationPopover
           session={session}
@@ -1566,6 +1706,14 @@ export const ProjectTree = memo(function ProjectTree({
           variant="badge"
         />
       </>
+    );
+    const titleTypographyClass = cn(
+      'text-[13px] leading-[1.35]',
+      isSelected
+        ? 'font-medium text-primary'
+        : hasUnreadOrLiveSignal
+          ? 'font-medium text-foreground'
+          : 'font-normal text-foreground/85 group-hover/session:text-foreground',
     );
     const row = (
       <div
@@ -1604,13 +1752,14 @@ export const ProjectTree = memo(function ProjectTree({
           }
         }}
         className={cn(
-          'group/session relative w-full rounded-lg py-1.5 text-left transition-colors duration-150 outline-none',
+          'group/session relative rounded-md text-left transition-colors duration-150 outline-none',
+          options.recentSection ? 'py-1.5' : 'py-1',
           rowChrome,
           rowPadding,
           'focus-visible:ring-1 focus-visible:ring-primary/30',
           isSelected
             ? 'bg-primary/[0.08] text-primary'
-            : 'hover:bg-muted/50 text-muted-foreground hover:text-foreground',
+            : 'hover:bg-muted/45 text-muted-foreground hover:text-foreground',
           isInSplit && !isSelected && 'bg-primary/[0.04] text-foreground',
           options.pinnedSection && 'hover:bg-primary/[0.07]',
           options.pinnedSection && draggingKey !== key && 'cursor-grab active:cursor-grabbing',
@@ -1627,7 +1776,7 @@ export const ProjectTree = memo(function ProjectTree({
           <span
             aria-hidden="true"
             data-child-session-connector="true"
-            className="pointer-events-none absolute -top-1.5 left-[20px] h-[calc(50%+6px)] w-2 rounded-bl-[5px] border-b border-l border-muted-foreground/35"
+            className="pointer-events-none absolute -top-1 left-[-9px] h-[calc(50%+5px)] w-2 rounded-bl-[5px] border-b border-l border-border/60"
           />
         )}
         <div className="flex min-w-0 items-center gap-1.5">
@@ -1639,7 +1788,7 @@ export const ProjectTree = memo(function ProjectTree({
               title={titleHint}
             >
               <WorkspaceSessionTitle
-                className="text-sm font-medium leading-tight"
+                className={titleTypographyClass}
                 title={sessionTitle}
               />
               <span className="mt-0.5 flex min-w-0 items-center gap-1">
@@ -1652,7 +1801,7 @@ export const ProjectTree = memo(function ProjectTree({
                 >
                   {iconContent}
                 </span>
-                <span className="min-w-0 truncate text-[10px] leading-none text-muted-foreground/70">
+                <span className="min-w-0 truncate text-[11px] leading-tight text-muted-foreground/55">
                   {describeSessionOrigin(origin, groupLabel)}
                 </span>
               </span>
@@ -1668,17 +1817,17 @@ export const ProjectTree = memo(function ProjectTree({
               {nodeOriginLabel ? (
                 <span className="flex min-w-0 flex-1 flex-col">
                   <WorkspaceSessionTitle
-                    className="text-sm font-medium leading-tight"
+                    className={titleTypographyClass}
                     title={sessionTitle}
                     hint={titleHint}
                   />
-                  <span className="mt-0.5 min-w-0 truncate text-[10px] leading-none text-muted-foreground/70">
+                  <span className="mt-0.5 min-w-0 truncate text-[11px] leading-tight text-muted-foreground/55">
                     {nodeOriginLabel}
                   </span>
                 </span>
               ) : (
                 <WorkspaceSessionTitle
-                  className="flex-1 text-sm font-medium leading-tight"
+                  className={cn('flex-1', titleTypographyClass)}
                   title={sessionTitle}
                   hint={titleHint}
                 />
@@ -1709,7 +1858,7 @@ export const ProjectTree = memo(function ProjectTree({
                 <span className="relative h-1.5 w-1.5 rounded-full bg-amber-500" />
               </span>
             ) : (
-              <span className="text-muted-foreground/60">
+              <span className="text-muted-foreground/55">
                 {formatRelativeTime(session.timestamp)}
               </span>
             )}
@@ -1963,6 +2112,7 @@ export const ProjectTree = memo(function ProjectTree({
       {/* Tree content */}
       <ProjectTreeContent
         effectiveExpanded={effectiveExpanded}
+        focusedProject={focusedProject}
         getProjectOverrideKey={getProjectOverrideKey}
         getVisibleCount={getVisibleCount}
         getVisibleSessions={getVisibleSessions}
@@ -1975,8 +2125,12 @@ export const ProjectTree = memo(function ProjectTree({
         projectNodes={projectNodes}
         recentBuckets={sortMode === 'recent' ? visibleRecentBuckets : undefined}
         recentTotalCount={sortMode === 'recent' ? recentPartition.timeline.length : undefined}
+        collapsedRecentBucketIds={sortMode === 'recent' ? collapsedRecentBucketIds : undefined}
+        onToggleRecentBucket={toggleRecentBucket}
         onLoadMoreRecentBucket={loadMoreRecentBucket}
         onCollapseRecentBucket={collapseRecentBucket}
+        backgroundGroupsExpanded={backgroundGroupsExpanded}
+        onToggleBackgroundGroups={toggleBackgroundGroups}
         renderSessionRow={renderSessionRow}
         toggleProject={toggleProject}
         collapseList={collapseList}

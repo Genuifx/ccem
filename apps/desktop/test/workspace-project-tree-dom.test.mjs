@@ -816,16 +816,21 @@ test('ProjectTree folds worktrees into their repository and gathers other origin
     `${nodeSelector(`project:group:ccem-group:${groupId}`)} button[aria-expanded]`,
   );
 
-  // Five directories become one repository plus fixed groups below a divider.
+  const backgroundToggle = () => container.querySelector('[data-sidebar-background-toggle="true"]');
+
+  // Project and direct no-project group show at top level, while automated
+  // groups collapse behind the single "后台与临时" disclosure row.
   assert.deepEqual(headerKeys(), [
     `project:main:${PROJECT}`,
     'project:group:ccem-group:chat',
-    'project:group:ccem-group:agent',
-    'project:group:ccem-group:scheduled',
   ]);
   const groupsBlock = container.querySelector('[data-sidebar-groups]');
   assert.ok(groupsBlock);
   assert.equal(groupsBlock.querySelectorAll('[data-project-motion-key^="project:main:"]').length, 0);
+  assert.ok(backgroundToggle(), 'expected background disclosure toggle');
+  assert.equal(backgroundToggle().getAttribute('aria-expanded'), 'false');
+  assert.match(backgroundToggle().textContent, /后台与临时\s*2/);
+  assert.match(groupToggle('chat').textContent, /无项目会话\s*1/);
 
   // The worktree run sits under its repository and names the worktree; the
   // scheduled run does not, even though it used the same directory.
@@ -839,12 +844,19 @@ test('ProjectTree folds worktrees into their repository and gathers other origin
     /genuifx-psychic-dollop/,
   );
 
-  // Groups start collapsed with a count and open on demand.
+  // Expanding "后台与临时" reveals automated and temporary groups, which start collapsed.
+  await mounted.click(backgroundToggle());
+  assert.equal(backgroundToggle().getAttribute('aria-expanded'), 'true');
+  assert.deepEqual(headerKeys(), [
+    `project:main:${PROJECT}`,
+    'project:group:ccem-group:chat',
+    'project:group:ccem-group:agent',
+    'project:group:ccem-group:scheduled',
+  ]);
   const scheduledToggle = groupToggle('scheduled');
   assert.equal(scheduledToggle.getAttribute('aria-expanded'), 'false');
   assert.match(scheduledToggle.textContent, /定时任务\s*1/);
   assert.match(groupToggle('agent').textContent, /Agent 任务\s*1/);
-  assert.match(groupToggle('chat').textContent, /无项目会话\s*1/);
   await mounted.click(scheduledToggle);
   assert.equal(groupToggle('scheduled').getAttribute('aria-expanded'), 'true');
   assert.deepEqual(rowKeysIn(nodeSelector('project:group:ccem-group:scheduled')), ['claude:nightly-report']);
@@ -938,4 +950,94 @@ test('ProjectTree archives a row from its hover button and a project batch from 
 
   await mounted.click(staleItem);
   assert.deepEqual(archiveCalls.at(-1).slice().sort(), ['stale-a', 'stale-b']);
+});
+
+test('ProjectTree expands only the focused workspace project by default when focusedProjectPath is supplied', async (t) => {
+  const { dom } = installDom();
+  const { harness, tempDir } = await importProjectTreeHarness();
+  const container = document.querySelector('#root');
+  assert.ok(container);
+
+  let mounted;
+  t.after(async () => {
+    await mounted?.unmount();
+    dom.window.close();
+    await fs.rm(tempDir, { recursive: true, force: true });
+    await stopEsbuild();
+  });
+
+  const PROJECT_A = '/Users/wzt/G/Github/alpha-repo';
+  const PROJECT_B = '/Users/wzt/G/Github/beta-repo';
+  const PROJECT_COLD = '/Users/wzt/G/Github/cold-repo';
+  const DAY = 86_400_000;
+
+  const sessions = [
+    historySession({ id: 'a-1', project: PROJECT_A, projectName: 'alpha-repo', timestamp: BASE_TIMESTAMP }),
+    historySession({ id: 'b-1', project: PROJECT_B, projectName: 'beta-repo', timestamp: BASE_TIMESTAMP - 1_000 }),
+    historySession({ id: 'cold-1', project: PROJECT_COLD, projectName: 'cold-repo', timestamp: BASE_TIMESTAMP - 30 * DAY }),
+  ];
+
+  mounted = await harness.mountProjectTree(container, {
+    historySessions: sessions,
+    liveEntries: [],
+    focusedProjectPath: PROJECT_B,
+    onSelect: () => {},
+  });
+
+  const toggleFor = (project) => container.querySelector(
+    `[data-project-motion-key="project:main:${project}"] button[aria-expanded]`,
+  );
+
+  assert.equal(toggleFor(PROJECT_A).getAttribute('aria-expanded'), 'false');
+  assert.equal(toggleFor(PROJECT_B).getAttribute('aria-expanded'), 'true');
+  assert.equal(toggleFor(PROJECT_COLD).getAttribute('aria-expanded'), 'false');
+  assert.match(toggleFor(PROJECT_COLD).textContent, /cold-repo\s*1/);
+});
+
+test('ProjectTree auto-collapses the older recent bucket when recent buckets already have 6+ sessions and expands it on click', async (t) => {
+  const { dom } = installDom();
+  const { harness, tempDir } = await importProjectTreeHarness();
+  const container = document.querySelector('#root');
+  assert.ok(container);
+
+  let mounted;
+  t.after(async () => {
+    await mounted?.unmount();
+    dom.window.close();
+    await fs.rm(tempDir, { recursive: true, force: true });
+    await stopEsbuild();
+  });
+
+  const now = Date.now();
+  const startOfToday = new Date(now);
+  startOfToday.setHours(0, 0, 0, 0);
+  const today = startOfToday.getTime();
+  const DAY = 86_400_000;
+
+  const sessions = [
+    ...Array.from({ length: 6 }, (_, index) => historySession({
+      id: `recent-${index}`,
+      timestamp: today + 60_000 + index * 1_000,
+    })),
+    historySession({ id: 'older-a', timestamp: today - 10 * DAY }),
+    historySession({ id: 'older-b', timestamp: today - 12 * DAY }),
+  ];
+
+  mounted = await harness.mountProjectTree(container, {
+    historySessions: sessions,
+    liveEntries: [],
+    onSelect: () => {},
+  });
+
+  await mounted.click(container.querySelector('button[aria-label="按时间排序"]'));
+
+  const olderBucket = container.querySelector('[data-recent-bucket="older"]');
+  const olderToggle = olderBucket?.querySelector('button[aria-expanded]');
+  assert.ok(olderToggle);
+  assert.equal(olderToggle.getAttribute('aria-expanded'), 'false');
+  assert.equal(olderBucket.querySelectorAll('[data-workspace-session-key]').length, 0);
+
+  await mounted.click(olderToggle);
+  assert.equal(olderToggle.getAttribute('aria-expanded'), 'true');
+  assert.equal(olderBucket.querySelectorAll('[data-workspace-session-key]').length, 2);
 });
