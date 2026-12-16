@@ -6,8 +6,12 @@ import { LocaleProvider } from '@/locales';
 import { App } from './App';
 import './index.css';
 import { registerServiceWorker } from './lib/push';
+import { trackVisualViewport } from './lib/viewport';
+import { watchForUpdates } from './lib/updates';
 
 registerServiceWorker();
+trackVisualViewport();
+watchForUpdates();
 
 // Desktop tokens default to dark; `.light` on <html> switches to the light theme.
 const scheme = window.matchMedia('(prefers-color-scheme: dark)');

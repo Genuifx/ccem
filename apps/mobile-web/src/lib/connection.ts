@@ -9,6 +9,7 @@ type Listener = () => void;
 type NotificationListener = (method: string, params: unknown) => void;
 
 const DEAD_CREDENTIAL_CODES = new Set([4401, 4403]);
+const PROBE_TIMEOUT_MS = 4_000;
 
 /** Socket-level failures (timeout, not ready, closed) are safe to retry with
  *  the same clientRequestId; JSON-RPC errors (negative codes) are final. */
@@ -28,9 +29,16 @@ export class HostConnection {
   private notificationListeners = new Set<NotificationListener>();
   private readyWaiters: Array<() => void> = [];
 
+  private probing: Promise<void> | null = null;
+
   constructor(readonly host: HostRecord, private readonly WebSocketImpl: typeof WebSocket = WebSocket) {
     this.onVisibility = this.onVisibility.bind(this);
+    this.onResume = this.onResume.bind(this);
     if (typeof document !== 'undefined') document.addEventListener('visibilitychange', this.onVisibility);
+    if (typeof window !== 'undefined') {
+      window.addEventListener('pageshow', this.onResume);
+      window.addEventListener('online', this.onResume);
+    }
   }
 
   start() {
@@ -44,6 +52,48 @@ export class HostConnection {
     if (this.timer) clearTimeout(this.timer);
     this.client?.close();
     if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', this.onVisibility);
+    if (typeof window !== 'undefined') {
+      window.removeEventListener('pageshow', this.onResume);
+      window.removeEventListener('online', this.onResume);
+    }
+  }
+
+  /** Drop the current socket (dead or not) and dial again right away. */
+  reconnect() {
+    if (this.stopped) return;
+    if (this.timer) clearTimeout(this.timer);
+    this.attempt = 0;
+    const old = this.client;
+    this.client = null; // its late "closed" status is ignored
+    old?.close();
+    this.connect();
+  }
+
+  /**
+   * After iOS suspends the app the socket can be dead without ever reporting
+   * "closed", so "ready" lies. Probe it; on silence, reconnect. Resolves once
+   * the connection is usable again (or the probe gives up).
+   */
+  revive(): Promise<void> {
+    if (this.stopped) return Promise.resolve();
+    if (this.state !== 'ready') {
+      if (this.state !== 'revoked') this.reconnect();
+      return this.whenReady(10_000).catch(() => {});
+    }
+    this.probing ??= (async () => {
+      try {
+        await Promise.race([
+          this.call('ccem.health'),
+          new Promise((_, reject) => setTimeout(() => reject(new Error('probe timeout')), PROBE_TIMEOUT_MS)),
+        ]);
+      } catch {
+        this.reconnect();
+        await this.whenReady(10_000).catch(() => {});
+      } finally {
+        this.probing = null;
+      }
+    })();
+    return this.probing;
   }
 
   subscribe(listener: Listener) {
@@ -82,7 +132,13 @@ export class HostConnection {
 
   async call<T = unknown>(method: string, params: Record<string, unknown> = {}): Promise<T> {
     if (!this.client || this.state !== 'ready') throw new RelayRpcError('NOT_READY', this.state);
-    return this.client.call<T>(method, params);
+    try {
+      return await this.client.call<T>(method, params);
+    } catch (error) {
+      // A timed-out request on a "ready" socket usually means it died silently.
+      if ((error as RelayRpcError | undefined)?.code === 'TIMEOUT' && method !== 'ccem.health') void this.revive();
+      throw error;
+    }
   }
 
   /**
@@ -157,11 +213,12 @@ export class HostConnection {
 
   private onVisibility() {
     if (document.visibilityState !== 'visible' || this.stopped) return;
-    if (this.state === 'offline') {
-      this.attempt = 0;
-      if (this.timer) clearTimeout(this.timer);
-      this.connect();
-    }
+    void this.revive();
+  }
+
+  private onResume() {
+    if (this.stopped || (typeof document !== 'undefined' && document.visibilityState !== 'visible')) return;
+    void this.revive();
   }
 }
 

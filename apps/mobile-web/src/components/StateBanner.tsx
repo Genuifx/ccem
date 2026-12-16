@@ -3,7 +3,8 @@ import type { HostState } from '../lib/connection';
 import { t } from '../lib/i18n';
 import { Icon } from './Icon';
 
-export function StateBanner({ state }: { state: HostState }) {
+/** `onRetry` lets a stuck connection be redialed by hand (tap 重连). */
+export function StateBanner({ state, onRetry }: { state: HostState; onRetry?: () => void }) {
   if (state === 'ready') return null;
   const text = {
     connecting: t('stateConnecting'),
@@ -14,7 +15,12 @@ export function StateBanner({ state }: { state: HostState }) {
   return (
     <div data-testid="state-banner" data-state={state} className={`flex items-center gap-2 px-4 py-2 text-xs ${state === 'revoked' ? 'bg-destructive/10 text-destructive' : 'bg-warning/15 text-foreground'}`}>
       <Icon icon={WifiDisconnected01Icon} size={14} />
-      {text}
+      <span className="min-w-0 flex-1">{text}</span>
+      {onRetry && state !== 'revoked' ? (
+        <button type="button" className="shrink-0 rounded-full px-2 py-0.5 font-medium text-primary active:bg-primary/10" onClick={onRetry} data-testid="state-retry">
+          {t('reconnect')}
+        </button>
+      ) : null}
     </div>
   );
 }

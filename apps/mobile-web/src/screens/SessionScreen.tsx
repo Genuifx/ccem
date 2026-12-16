@@ -205,7 +205,7 @@ export function SessionScreen({ host, runtimeId, onBack }: { host: HostRecord; r
         subtitle={summary ? `${summary.provider} · ${basename(summary.projectDir)} · ${summary.status}` : undefined}
         onBack={onBack}
       />
-      <StateBanner state={connection.state} />
+      <StateBanner state={connection.state} onRetry={() => void connection.revive()} />
       <div
         ref={scrollRef}
         className="flex-1 overflow-y-auto overscroll-contain"

@@ -110,7 +110,7 @@ export function Composer({
   }, [onStop]);
 
   return (
-    <div className="pb-[env(safe-area-inset-bottom)]" data-testid="composer">
+    <div className="pb-[var(--safe-bottom,env(safe-area-inset-bottom))]" data-testid="composer">
       <WorkspaceSessionComposer
         compact
         hidePickSessionAction

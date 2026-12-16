@@ -125,7 +125,7 @@ export function NewSessionScreen({ host, onBack, onCreated }: { host: HostRecord
   return (
     <div className="flex h-full flex-col" data-testid="new-session-screen">
       <Header title={t('newSession')} onBack={onBack} />
-      <StateBanner state={connection.state} />
+      <StateBanner state={connection.state} onRetry={() => void connection.revive()} />
       <div className="flex-1 space-y-5 overflow-y-auto px-5 py-5">
         <section className="space-y-2">
           <div className="px-1 text-xs font-medium text-muted-foreground">{t('project')}</div>
@@ -167,7 +167,7 @@ export function NewSessionScreen({ host, onBack, onCreated }: { host: HostRecord
         </section>
         {error ? <p className="px-1 text-sm text-destructive" data-testid="new-error">{error}</p> : null}
       </div>
-      <div className="pb-[env(safe-area-inset-bottom)]">
+      <div className="pb-[var(--safe-bottom,env(safe-area-inset-bottom))]">
         <WorkspaceSessionComposer
           compact
           hidePickSessionAction
@@ -231,7 +231,7 @@ function ProjectPicker({ projects, selected, onPick, onClose }: { projects: Proj
           <Input value={query} onChange={(event) => setQuery(event.target.value)} placeholder={t('searchProjects')} className="pl-9" />
         </div>
       </div>
-      <ul className="flex-1 overflow-y-auto px-3 pb-[env(safe-area-inset-bottom)]">
+      <ul className="flex-1 overflow-y-auto px-3 pb-[var(--safe-bottom,env(safe-area-inset-bottom))]">
         {filtered.map((project) => (
           <li key={project.path}>
             <button

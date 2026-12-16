@@ -3,8 +3,21 @@
    `light` class on <html>, set from prefers-color-scheme in main.tsx. */
 @import '../../desktop/src/index.css';
 
-html, body, #root {
+html, body {
   height: 100%;
+  overflow: hidden;
+}
+
+/* Follows the visual viewport (see lib/viewport.ts): the keyboard shrinks the
+   app, so bottom-anchored composers stay right above it. */
+#root {
+  position: fixed;
+  left: 0;
+  right: 0;
+  top: var(--app-top, 0px);
+  height: var(--app-height, 100dvh);
+  overflow-y: auto;
+  overscroll-behavior-y: none;
 }
 
 body {

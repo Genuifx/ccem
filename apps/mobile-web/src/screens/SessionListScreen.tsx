@@ -3,6 +3,7 @@ import { Add01Icon, Settings02Icon } from '@hugeicons/core-free-icons';
 import { Header } from '../components/Header';
 import { Icon } from '../components/Icon';
 import { StateBanner } from '../components/StateBanner';
+import { PullToRefresh } from '../components/PullToRefresh';
 import { attentionLabel, t } from '../lib/i18n';
 import { updateSnapshot, type HostRecord } from '../lib/storage';
 import { useHost } from '../lib/useHost';
@@ -47,8 +48,7 @@ export function SessionListScreen({ host, onOpen, onNew, onSettings, onBack }: {
   const [sessions, setSessions] = useState<RemoteSession[]>(() => (host.snapshot?.sessions as RemoteSession[]) ?? []);
   const [fromSnapshot, setFromSnapshot] = useState(true);
 
-  const refresh = useCallback(async () => {
-    if (connection.state !== 'ready' || document.visibilityState !== 'visible') return;
+  const load = useCallback(async () => {
     try {
       const result = await connection.call<{ sessions: RemoteSession[] }>('ccem.workspace.listSessions', { limit: 60 });
       setSessions(result.sessions);
@@ -58,6 +58,11 @@ export function SessionListScreen({ host, onOpen, onNew, onSettings, onBack }: {
       // keep the last list; the banner shows the connection state
     }
   }, [connection, host.hostId]);
+
+  const refresh = useCallback(async () => {
+    if (connection.state !== 'ready' || document.visibilityState !== 'visible') return;
+    await load();
+  }, [connection, load]);
 
   useEffect(() => {
     void refresh();
@@ -81,9 +86,10 @@ export function SessionListScreen({ host, onOpen, onNew, onSettings, onBack }: {
           </>
         )}
       />
-      <StateBanner state={connection.state} />
+      <StateBanner state={connection.state} onRetry={() => void connection.revive()} />
       {fromSnapshot && connection.state !== 'ready' && sessions.length ? <div className="px-4 pt-2 text-xs text-muted-foreground">{t('offlineSnapshot')}</div> : null}
-      <div className="flex-1 pb-[env(safe-area-inset-bottom)]">
+      <PullToRefresh onRefresh={async () => { await connection.revive(); if (connection.state === 'ready') await load(); }}>
+      <div className="flex-1 pb-[var(--safe-bottom,env(safe-area-inset-bottom))]">
         {(['attention', 'running', 'recent'] as const).map((key) => groups[key].length ? (
           <section key={key} className="pt-3">
             <h2 className="px-4 pb-1 text-xs font-medium text-muted-foreground">{t(key === 'attention' ? 'groupAttention' : key === 'running' ? 'groupRunning' : 'groupRecent')}</h2>
@@ -106,6 +112,7 @@ export function SessionListScreen({ host, onOpen, onNew, onSettings, onBack }: {
         ) : null)}
         {!sessions.length ? <p className="px-4 py-10 text-center text-sm text-muted-foreground">{t('emptySessions')}</p> : null}
       </div>
+      </PullToRefresh>
     </div>
   );
 }
