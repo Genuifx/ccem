@@ -74,7 +74,7 @@ pub fn run(manager: Arc<RelayHostManager>, app: AppHandle, stop: Arc<AtomicBool>
         let Some(settings) = manager.settings_snapshot() else { return };
         let (Some(origin), Some(token)) = (settings.relay_origin.clone(), settings.owner_token.clone()) else { return };
         manager.set_state(if attempt == 0 { ConnectionState::Connecting } else { ConnectionState::Reconnecting }, None);
-        let end = match connect(&origin, &token, &settings.host_key, &settings.label) {
+        let end = match connect(&origin, &token, &settings.host_key, &settings.label, &settings.route) {
             Ok(socket) => {
                 let mut session = Session::new(&manager, &app, &settings.host_key, &origin, &tx, socket);
                 let end = session.run(&stop, &rx);
@@ -117,7 +117,7 @@ pub fn run(manager: Arc<RelayHostManager>, app: AppHandle, stop: Arc<AtomicBool>
     }
 }
 
-fn connect(origin: &str, token: &str, host_key: &KeyPair, label: &str) -> Result<Socket, SessionEnd> {
+fn connect(origin: &str, token: &str, host_key: &KeyPair, label: &str, route: &super::route::RelayRoute) -> Result<Socket, SessionEnd> {
     let url = websocket_url(origin, "/v1/host");
     let mut request = url.as_str().into_client_request().map_err(|_| SessionEnd::Fatal("RELAY_URL_INVALID".into()))?;
     let headers = request.headers_mut();
@@ -126,7 +126,19 @@ fn connect(origin: &str, token: &str, host_key: &KeyPair, label: &str) -> Result
     headers.insert("x-ccem-host-key", header(e2ee::b64(&host_key.public))?);
     headers.insert("x-ccem-host-label", header(urlencoding::encode(label).into_owned())?);
     headers.insert("x-ccem-relay-protocol", header("1".into())?);
-    match tungstenite::connect(request) {
+    let result = if route.is_direct() {
+        tungstenite::connect(request)
+    } else {
+        let stream = route.dial(origin, HANDSHAKE_TIMEOUT).map_err(|code| match code {
+            "RELAY_PROXY_AUTH" => SessionEnd::Fatal(code.into()),
+            _ => SessionEnd::Retry(code.into()),
+        })?;
+        tungstenite::client_tls(request, stream).map_err(|err| match err {
+            tungstenite::HandshakeError::Failure(error) => error,
+            tungstenite::HandshakeError::Interrupted(_) => WsError::Io(std::io::ErrorKind::TimedOut.into()),
+        })
+    };
+    match result {
         Ok((socket, _)) => {
             set_read_timeout(&socket);
             Ok(socket)

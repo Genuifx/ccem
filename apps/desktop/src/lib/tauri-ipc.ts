@@ -1943,10 +1943,13 @@ export interface RelayDeviceView {
   online: boolean;
 }
 
+export interface RelayRoute { proxyUrl: string; targetIp: string }
+
 export interface RelayStatus {
   state: RelayConnectionState;
   error?: string | null;
   relayUrl?: string | null;
+  route?: RelayRoute;
   hostId?: string | null;
   hostLabel: string;
   allowYolo: boolean;
@@ -1956,7 +1959,7 @@ export interface RelayStatus {
 
 export interface RelayCommands {
   relay_get_status: [void, RelayStatus];
-  relay_configure: [{ relayUrl: string; ownerToken: string; label?: string | null }, RelayStatus];
+  relay_configure: [{ relayUrl: string; ownerToken: string; route?: RelayRoute; label?: string | null }, RelayStatus];
   relay_disconnect: [void, RelayStatus];
   relay_create_pairing: [void, RelayStatus];
   relay_cancel_pairing: [void, RelayStatus];

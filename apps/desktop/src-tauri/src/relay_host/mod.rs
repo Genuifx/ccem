@@ -13,6 +13,7 @@ pub mod pairing;
 mod rpc;
 pub use rpc::prompt_origin;
 pub mod settings;
+pub mod route;
 mod subscriptions;
 pub mod uploads;
 
@@ -62,6 +63,7 @@ pub struct RelayStatus {
     pub state: ConnectionState,
     pub error: Option<String>,
     pub relay_url: Option<String>,
+    pub route: route::RelayRoute,
     pub host_id: Option<String>,
     pub host_label: String,
     pub allow_yolo: bool,
@@ -208,6 +210,7 @@ impl RelayHostManager {
         RelayStatus {
             state,
             error,
+            route: settings.as_ref().map(|s| s.route.clone()).unwrap_or_default(),
             relay_url: settings.as_ref().and_then(|s| s.relay_origin.clone()),
             host_id: settings.as_ref().map(|s| e2ee::host_id_from_public_key(&s.host_key.public)),
             host_label: settings.as_ref().map(|s| s.label.clone()).unwrap_or_default(),
@@ -219,6 +222,8 @@ impl RelayHostManager {
 
     fn spawn_worker(self: &Arc<Self>, app: AppHandle) {
         self.stop_worker();
+        // A route change must not expose pairing until the new socket authenticates.
+        self.set_state(ConnectionState::Connecting, None);
         let stop = Arc::new(AtomicBool::new(false));
         let (tx, rx) = mpsc::channel();
         let manager = Arc::clone(self);
@@ -250,7 +255,7 @@ impl RelayHostManager {
         self.stop_worker();
     }
 
-    pub fn configure(self: &Arc<Self>, app: AppHandle, relay_url: &str, owner_token: &str, label: Option<String>) -> Result<RelayStatus, String> {
+    pub fn configure(self: &Arc<Self>, app: AppHandle, relay_url: &str, owner_token: &str, label: Option<String>, route: Option<route::RelayRoute>) -> Result<RelayStatus, String> {
         let dir = self.require_dir()?;
         let origin = settings::normalize_relay_origin(relay_url)?;
         settings::require_secure_origin(&origin)?;
@@ -260,6 +265,7 @@ impl RelayHostManager {
             "" => next.owner_token.clone().filter(|t| !t.is_empty()).ok_or("RELAY_TOKEN_REQUIRED")?,
             token => token.to_string(),
         };
+        next.route = route.unwrap_or_default().validate(&origin)?;
         next.relay_origin = Some(origin);
         next.owner_token = Some(token);
         if let Some(label) = label.map(|l| l.trim().to_string()).filter(|l| !l.is_empty()) {
@@ -413,10 +419,11 @@ pub async fn relay_configure(
     manager: State<'_, Arc<RelayHostManager>>,
     relay_url: String,
     owner_token: String,
+    route: Option<route::RelayRoute>,
     label: Option<String>,
 ) -> Result<RelayStatus, String> {
     let manager = Arc::clone(manager.inner());
-    tauri::async_runtime::spawn_blocking(move || manager.configure(app, &relay_url, &owner_token, label))
+    tauri::async_runtime::spawn_blocking(move || manager.configure(app, &relay_url, &owner_token, label, route))
         .await
         .map_err(|e| e.to_string())?
 }

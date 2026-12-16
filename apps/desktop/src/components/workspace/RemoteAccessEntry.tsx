@@ -66,13 +66,20 @@ export function RemoteAccessEntry() {
   const [relayUrl, setRelayUrl] = useState('');
   const [ownerToken, setOwnerToken] = useState('');
   const [label, setLabel] = useState('');
+  const [routing, setRouting] = useState(false);
+  const [proxyUrl, setProxyUrl] = useState('');
+  const [targetIp, setTargetIp] = useState('');
   const [editing, setEditing] = useState(false);
 
   useEffect(() => {
     if (!status) return;
-    setRelayUrl((current) => current || status.relayUrl || '');
+    if (editing) return;
+    setRelayUrl(status.relayUrl ?? '');
+    setProxyUrl(status.route?.proxyUrl ?? '');
+    setTargetIp(status.route?.targetIp ?? '');
+    setRouting(Boolean(status.route?.proxyUrl || status.route?.targetIp));
     setLabel(status.hostLabel);
-  }, [status?.relayUrl, status?.hostLabel]);
+  }, [editing, status?.relayUrl, status?.hostLabel, status?.route?.proxyUrl, status?.route?.targetIp]);
 
   const run = useCallback(async (...request: Parameters<typeof call>) => {
     setBusy(true);
@@ -98,7 +105,8 @@ export function RemoteAccessEntry() {
   const live = state === 'online' || state === 'connecting' || state === 'reconnecting' || state === 'superseded';
 
   const connect = async () => {
-    const ok = await run('relay_configure', { relayUrl, ownerToken, label: null });
+    const route = routing ? { proxyUrl, targetIp } : { proxyUrl: '', targetIp: '' };
+    const ok = await run('relay_configure', { relayUrl, ownerToken, label: null, route });
     if (ok) {
       setOwnerToken('');
       setEditing(false);
@@ -116,7 +124,7 @@ export function RemoteAccessEntry() {
       open={open}
       onOpenChange={(next) => {
         setOpen(next);
-        if (!next) setEditing(false);
+        if (!next) { setEditing(false); setOwnerToken(''); }
       }}
     >
       <PopoverTrigger asChild>
@@ -213,9 +221,27 @@ export function RemoteAccessEntry() {
               autoComplete="off"
               className="h-8 text-[12.5px]"
             />
+            <label className="flex items-center justify-between px-1 py-1 text-xs">
+              {t('remoteAccess.routing')}
+              <Switch checked={routing} onCheckedChange={setRouting} data-testid="relay-routing" />
+            </label>
+            {routing && (
+              <>
+                <label className="block space-y-1 text-xs">
+                  <span>{t('remoteAccess.proxyUrl')}</span>
+                  <Input value={proxyUrl} onChange={(e) => setProxyUrl(e.target.value)}
+                    data-testid="relay-proxy" placeholder="http://127.0.0.1:7897" autoComplete="off" className="h-8 text-[12.5px]" />
+                </label>
+                <label className="block space-y-1 text-xs">
+                  <span>{t('remoteAccess.targetIp')}</span>
+                  <Input value={targetIp} onChange={(e) => setTargetIp(e.target.value)}
+                    data-testid="relay-target" placeholder="100.64.0.1" autoComplete="off" className="h-8 text-[12.5px]" />
+                </label>
+              </>
+            )}
             <div className="flex gap-1.5 pt-0.5">
               {editing ? (
-                <Button type="button" size="sm" variant="ghost" className="h-8 flex-1" onClick={() => setEditing(false)}>
+                <Button type="button" size="sm" variant="ghost" className="h-8 flex-1" onClick={() => { setEditing(false); setOwnerToken(''); }}>
                   {t('common.cancel')}
                 </Button>
               ) : null}
@@ -223,7 +249,7 @@ export function RemoteAccessEntry() {
                 type="submit"
                 size="sm"
                 className="h-8 flex-1"
-                disabled={busy || !relayUrl.trim() || (!configured && !ownerToken.trim())}
+                disabled={busy || (routing && !proxyUrl.trim() && !targetIp.trim()) || !relayUrl.trim() || (!configured && !ownerToken.trim())}
               >
                 {t('remoteAccess.connect')}
               </Button>

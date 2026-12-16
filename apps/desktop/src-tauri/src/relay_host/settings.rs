@@ -18,6 +18,8 @@ struct StoredSettings {
     #[serde(default)]
     relay_url: Option<String>,
     #[serde(default)]
+    route: super::route::RelayRoute,
+    #[serde(default)]
     owner_token_enc: Option<String>,
     #[serde(default)]
     host_secret_enc: Option<String>,
@@ -31,6 +33,7 @@ struct StoredSettings {
 
 #[derive(Clone)]
 pub struct RelaySettings {
+    pub route: super::route::RelayRoute,
     pub relay_origin: Option<String>,
     pub owner_token: Option<String>,
     pub host_key: KeyPair,
@@ -165,6 +168,7 @@ pub fn load(dir: &Path) -> Result<RelaySettings, String> {
         _ => None,
     };
     Ok(RelaySettings {
+        route: stored.route.validate(stored.relay_url.as_deref().unwrap_or_default())?,
         relay_origin: stored.relay_url.clone(),
         owner_token,
         host_key,
@@ -182,6 +186,7 @@ fn save_stored(dir: &Path, stored: &StoredSettings) -> Result<(), String> {
 pub fn save(dir: &Path, settings: &RelaySettings) -> Result<(), String> {
     let stored = StoredSettings {
         relay_url: settings.relay_origin.clone(),
+        route: settings.route.clone(),
         owner_token_enc: match settings.owner_token.as_deref() {
             Some(token) if !token.is_empty() => Some(crate::crypto::encrypt(token)?),
             _ => None,
@@ -237,6 +242,9 @@ mod tests {
         let mut first = load(&dir).unwrap();
         first.relay_origin = Some("https://relay.example.com".into());
         first.owner_token = Some("rt_secret_owner_token".into());
+        assert!(first.route.is_direct());
+        first.route.proxy_url = "http://127.0.0.1:17890".into();
+        first.route.target_ip = "100.64.0.1".into();
         first.enabled = true;
         save(&dir, &first).unwrap();
         let raw = fs::read_to_string(dir.join("host.json")).unwrap();
@@ -246,6 +254,8 @@ mod tests {
         assert_eq!(second.host_key.public, first.host_key.public);
         assert_eq!(second.owner_token.as_deref(), Some("rt_secret_owner_token"));
         assert!(second.enabled);
+        assert_eq!(second.route.proxy_url, first.route.proxy_url);
+        assert_eq!(second.route.target_ip, first.route.target_ip);
         let _ = fs::remove_dir_all(&dir);
     }
 }
