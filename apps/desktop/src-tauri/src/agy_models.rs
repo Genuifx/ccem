@@ -142,6 +142,12 @@ struct ParsedVariant {
     effort: Option<String>,
 }
 
+/// Claude models served through Antigravity put the user's account at risk of a
+/// ban, so CCEM never lists or launches them. Matches a model id or display name.
+pub(crate) fn is_blocked_agy_model(id_or_name: &str) -> bool {
+    id_or_name.to_ascii_lowercase().contains("claude")
+}
+
 /// Parse stdout from `agy models` into base models with per-model supported efforts.
 ///
 /// Mirrors `agy acp`'s own `configOptions` grouping:
@@ -174,6 +180,9 @@ pub fn parse_agy_models_output(raw: &str) -> Vec<AgyModelCatalogItem> {
             .filter(|name| !name.is_empty())
             .unwrap_or(token)
             .to_string();
+        if is_blocked_agy_model(token) || is_blocked_agy_model(&display_name) {
+            continue;
+        }
 
         let (group_key, effort) = match split_effort_suffix(token) {
             Some((base, suffix)) => (base.to_string(), Some(suffix.to_string())),
@@ -461,12 +470,6 @@ mod tests {
                     default_effort: None,
                 },
                 AgyModelCatalogItem {
-                    id: "claude-opus-5-5".to_string(),
-                    name: "Claude Opus 5.5".to_string(),
-                    efforts: vec!["low".to_string(), "medium".to_string(), "high".to_string()],
-                    default_effort: Some("low".to_string()),
-                },
-                AgyModelCatalogItem {
                     id: "gpt-oss-120b-medium".to_string(),
                     name: "GPT-OSS 120B (Medium)".to_string(),
                     efforts: vec![],
@@ -474,6 +477,15 @@ mod tests {
                 },
             ]
         );
+    }
+
+    #[test]
+    fn drops_claude_models_served_through_antigravity() {
+        let sample = "claude-sonnet-5-5-low   Claude Sonnet 5.5 (Low)\n\
+            anthropic-x-high        Claude Next (High)\n\
+            gemini-4-carbon-low     Gemini 4 Carbon (Low)\n";
+        let ids: Vec<String> = parse_agy_models_output(sample).into_iter().map(|item| item.id).collect();
+        assert_eq!(ids, vec!["gemini-4-carbon-low"]);
     }
 
     #[test]

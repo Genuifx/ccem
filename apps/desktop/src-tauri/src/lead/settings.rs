@@ -131,7 +131,7 @@ impl Default for LeadSettings {
     /// Recommendations only: every role is switchable in the lead settings popover.
     fn default() -> Self {
         Self {
-            lead: AgentChoice::agy("claude-sonnet-5-5", "low"),
+            lead: AgentChoice::agy("gemini-4-neon", "low"),
             implementers: vec![AgentChoice::agy("gemini-4-neon", "high")],
             reviewers: vec![AgentChoice::agy("gemini-4-carbon", "medium")],
             projects: Vec::new(),

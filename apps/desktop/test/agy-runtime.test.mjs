@@ -76,7 +76,16 @@ test('isAgyAuthRequiredError detects sentinel across raw strings, Error, and wra
       ],
     };
     const merged = mod.resolveAgyModelsForControl({ catalog, liveConfigOptions: liveConfig });
+    // A session already on a blocked Claude model keeps it listed...
     assert.equal(merged.length, 3);
+    // ...but Claude via Antigravity is never offered to switch into.
+    const onGemini = mod.resolveAgyModelsForControl({
+      catalog,
+      liveConfigOptions: { ...liveConfig, current_model: 'gemini-4-neon' },
+    });
+    assert.deepEqual(onGemini.map((item) => item.id), ['gemini-4-neon', 'gemini-pro-orchestrator-neon']);
+    assert.equal(mod.isBlockedAgyModel('x-model', 'Claude Next'), true);
+    assert.equal(mod.isBlockedAgyModel('gemini-4-neon', 'Gemini 4 Neon'), false);
     assert.deepEqual(mod.resolveAgyEffortLevels('claude-opus-5-5', merged, liveConfig), ['low', 'medium', 'high']);
     assert.deepEqual(
       mod.resolveAgyEffortLevels('gemini-pro-orchestrator-neon', merged, {
