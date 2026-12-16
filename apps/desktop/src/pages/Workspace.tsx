@@ -42,6 +42,8 @@ import { shallow } from 'zustand/shallow';
 import { WorkspaceStatusStrip } from '@/components/workspace/WorkspaceStatusStrip';
 import { RemoteAccessEntry } from '@/components/workspace/RemoteAccessEntry';
 import { ProjectTree } from '@/components/workspace/ProjectTree';
+import { LeadRows, type LeadRowModel } from '@/components/lead/LeadRows';
+import { leadDirKeys, withoutLeadNodes, withoutLeadSessions } from '@/components/lead/leadSidebar';
 import { WorkspaceGlobalSearch } from '@/components/workspace/WorkspaceGlobalSearch';
 import { WorkspaceNativeSessionView } from '@/components/workspace/WorkspaceNativeSessionView';
 import { WorkspaceHistoryErrorBoundary } from '@/components/workspace/WorkspaceHistoryErrorBoundary';
@@ -2022,15 +2024,23 @@ export function Workspace({
     sidebarSessionsRef.current = next;
     return next;
   }, [archivedAtBySessionKey, liveSessionEntries, sessions]);
+  // Lead sessions (current and retired) run in their lead's notebook; they
+  // leave the tree for the fixed lead rows atop it (see LeadRows).
+  const leads = useAppStore((state) => state.leads);
+  const leadDirSignature = leads.map((lead) => lead.notebookDir ?? '').join('\n');
+  // Keyed on the notebooks alone: a new ask count must not refilter the tree.
+  const leadNotebookKeys = useMemo(() => leadDirKeys(leads), [leadDirSignature]);
   const precomputedProjectNodes = useMemo(() => {
-    if (archivedAtBySessionKey.size === 0) return snapshotProjectNodes;
-    return snapshotProjectNodes
-      .map((node) => ({
-        ...node,
-        sessions: node.sessions.filter((session) => !isHiddenByArchive(archivedAtBySessionKey, session)),
-      }))
-      .filter((node) => node.sessions.length > 0);
-  }, [archivedAtBySessionKey, snapshotProjectNodes]);
+    const visibleNodes = archivedAtBySessionKey.size === 0
+      ? snapshotProjectNodes
+      : snapshotProjectNodes
+        .map((node) => ({
+          ...node,
+          sessions: node.sessions.filter((session) => !isHiddenByArchive(archivedAtBySessionKey, session)),
+        }))
+        .filter((node) => node.sessions.length > 0);
+    return withoutLeadNodes(visibleNodes, leadNotebookKeys);
+  }, [archivedAtBySessionKey, leadNotebookKeys, snapshotProjectNodes]);
 
   useEffect(() => {
     void getSessionArchiveOverlay()
@@ -4697,6 +4707,44 @@ export function Workspace({
     [focusSplitPane],
   );
 
+  // The leads are fixed rows atop the tree, keeping the live status and
+  // selection of a session row; decorations still cover their sessions.
+  const treeSessions = useMemo(
+    () => withoutLeadSessions(sidebarSessions, leadNotebookKeys),
+    [leadNotebookKeys, sidebarSessions],
+  );
+  const canonicalSessionKeys = liveSessionTreeState.canonicalKeyBySessionKey;
+  const leadRows = useMemo<LeadRowModel[]>(() => {
+    const selected = selectedKey === null ? null : (canonicalSessionKeys[selectedKey] ?? selectedKey);
+    return leads.map((lead) => {
+      const live = lead.runtimeId ? liveSessionsByRuntimeId[lead.runtimeId] : undefined;
+      // A live lead is always merged into sidebarSessions; reusing that row keeps
+      // its identity stable across live refreshes, so ProjectTree stays memoized.
+      const liveKey = live ? liveSessionSidebarKey(live) : null;
+      const session = liveKey
+        ? sidebarSessions.find((item) => toSessionKey(item) === liveKey) ?? null
+        : null;
+      const key = session ? toSessionKey(session) : null;
+      return {
+        lead,
+        session,
+        decoration: key ? decorationsBySessionKey[key] : undefined,
+        selected: key !== null && (canonicalSessionKeys[key] ?? key) === selected,
+      };
+    });
+  }, [canonicalSessionKeys, decorationsBySessionKey, leads, liveSessionsByRuntimeId, selectedKey, sidebarSessions]);
+  const openLeadSession = useCallback(({ lead, session }: LeadRowModel) => {
+    if (session) void handleProjectTreeSelect(session);
+    else if (lead.link) void openCcemSessionLink(lead.link);
+  }, [handleProjectTreeSelect, openCcemSessionLink]);
+  const openLeadLink = useCallback((link: string) => {
+    void openCcemSessionLink(link);
+  }, [openCcemSessionLink]);
+  // Memoized: ProjectTree is memo'd and re-renders on every new element.
+  const leadSidebar = useMemo(() => (
+    <LeadRows rows={leadRows} onOpen={openLeadSession} onOpenSessionLink={openLeadLink} />
+  ), [leadRows, openLeadLink, openLeadSession]);
+
   const handleToggleSplitSessionRef = useRef(handleToggleSplitSession);
   handleToggleSplitSessionRef.current = handleToggleSplitSession;
   const handleProjectTreeToggleSplit = useCallback((session: HistorySessionItem) => {
@@ -4920,7 +4968,8 @@ export function Workspace({
             className="workspace-main-container flex min-h-0 min-w-0 flex-1 overflow-hidden"
           >
             <ProjectTree
-              sessions={sidebarSessions}
+              sessions={treeSessions}
+              headerEntry={leadSidebar}
               precomputedProjectNodes={precomputedProjectNodes}
               environmentByName={environmentByName}
               decorationsBySessionKey={decorationsBySessionKey}

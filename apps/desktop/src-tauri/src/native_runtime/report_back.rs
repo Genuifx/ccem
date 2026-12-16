@@ -3,9 +3,11 @@
 //!
 //! A manager agent can end its own turn after dispatching work and wait at no
 //! cost: CCEM wakes it with the receipt instead of the manager polling status
-//! or events. Receipts only travel along the link fixed at creation, so a
-//! worker cannot redirect them, and they queue behind a busy target instead of
-//! interrupting it.
+//! or events. Receipts only travel along the link set at creation, so a worker
+//! cannot redirect them, and they queue behind a busy target instead of
+//! interrupting it. The one exception is a lead handover the user starts from
+//! the lead settings, which moves the links to the new lead
+//! (`repoint_report_to`).
 use super::*;
 
 /// Client message ids of delivered receipts start with this prefix. The loop
@@ -28,6 +30,18 @@ pub(super) enum ReportOutcome {
     Interrupted(String),
     Failed(String),
     NeedsApproval(String),
+}
+
+impl ReportOutcome {
+    /// Outcome name kept in the lead's receipt ledger.
+    pub(super) fn ledger_name(&self) -> &'static str {
+        match self {
+            Self::Completed => "completed",
+            Self::Interrupted(_) => "interrupted",
+            Self::Failed(_) => "failed",
+            Self::NeedsApproval(_) => "needs_approval",
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -344,7 +358,7 @@ impl NativeRuntimeManager {
             .try_state::<Arc<crate::config::EnvironmentMutationCoordinator>>()
             .map(|state| Arc::clone(state.inner()))
             .ok_or("Environment coordinator is unavailable")?;
-        {
+        let display_text = {
             let _mutation = mutations.lock()?;
             self.ensure_report_target(&target)?;
             let streak = self.receipt_streak(&target)?;
@@ -366,7 +380,7 @@ impl NativeRuntimeManager {
                 .get_session_summary(source_runtime_id)?
                 .ok_or("the reporting session no longer exists")?;
             crate::title_overrides::TitleOverrides::load().apply_native_session_title(&mut summary);
-            let (text, display) = build_receipt(
+            let (text, display_text) = build_receipt(
                 &ReceiptSource {
                     runtime_id: source_runtime_id,
                     title: summary.display_title.as_deref(),
@@ -382,14 +396,57 @@ impl NativeRuntimeManager {
                 None,
                 &target,
                 &text,
-                Some(&display),
+                Some(&display_text),
                 None,
                 None,
                 Some(&client_message_id),
             )?;
-        }
+            display_text
+        };
+        crate::lead::record_receipt(
+            app,
+            source_runtime_id,
+            &target,
+            report.seq,
+            report.outcome.ledger_name(),
+            display_text.trim_start_matches("[回执] "),
+        );
         // Dispatch outside the mutation guard, like user-directed handoffs.
         self.maybe_dispatch_queued(app, &target, QueueDispatchTrigger::VisibleUserAction)
+    }
+
+    /// Lead handover: every session reporting to `from` reports to `to`
+    /// from now on. Returns the moved session ids.
+    pub(crate) fn repoint_report_to(&self, from: &str, to: &str) -> Result<Vec<String>, String> {
+        if from == to {
+            return Ok(Vec::new());
+        }
+        let ids: Vec<String> = self
+            .records
+            .lock()
+            .map_err(|_| LOCK_ERROR)?
+            .values()
+            .filter(|record| record.report_to.as_deref() == Some(from))
+            .map(|record| record.runtime_id.clone())
+            .collect();
+        let mut moved = Vec::with_capacity(ids.len());
+        for id in ids {
+            // update_record keeps the live handle's copy in step and persists.
+            let mut changed = false;
+            match self.update_record(&id, |record| {
+                if record.report_to.as_deref() == Some(from) {
+                    record.report_to = Some(to.to_string());
+                    changed = true;
+                }
+            }) {
+                Ok(()) if changed => moved.push(id),
+                Ok(()) => {}
+                // Removed in between: nothing left to move.
+                Err(_) if !self.has_record(&id)? => {}
+                Err(error) => return Err(error),
+            }
+        }
+        Ok(moved)
     }
 
     fn receipt_streak(&self, target: &str) -> Result<usize, String> {
@@ -679,5 +736,38 @@ mod tests {
         assert!(!valid_runtime_id(""));
         assert!(!valid_runtime_id("../etc"));
         assert!(!valid_runtime_id(&"a".repeat(201)));
+    }
+
+    #[test]
+    fn lead_handover_moves_receipt_links_including_the_live_copy() {
+        let manager = crate::native_runtime::tests::manager_with_handle("worker-live");
+        {
+            let mut records = manager.records.lock().unwrap();
+            let live = records.get_mut("worker-live").unwrap();
+            live.report_to = Some("lead-old".into());
+            let mut idle = live.clone();
+            idle.runtime_id = "worker-idle".into();
+            let mut other = live.clone();
+            other.runtime_id = "worker-other".into();
+            other.report_to = Some("someone-else".into());
+            records.insert(idle.runtime_id.clone(), idle);
+            records.insert(other.runtime_id.clone(), other);
+        }
+        let handle = manager.handles.lock().unwrap()["worker-live"].clone();
+        handle.record.lock().unwrap().report_to = Some("lead-old".into());
+
+        let mut moved = manager.repoint_report_to("lead-old", "lead-new").unwrap();
+        moved.sort();
+        assert_eq!(moved, ["worker-idle", "worker-live"]);
+        {
+            let records = manager.records.lock().unwrap();
+            assert_eq!(records["worker-idle"].report_to.as_deref(), Some("lead-new"));
+            assert_eq!(records["worker-other"].report_to.as_deref(), Some("someone-else"));
+        }
+        // Live summaries read the handle's copy, which must move too.
+        let live = manager.get_session_summary("worker-live").unwrap().unwrap();
+        assert_eq!(live.report_to.as_deref(), Some("lead-new"));
+        assert!(manager.repoint_report_to("lead-new", "lead-new").unwrap().is_empty());
+        assert!(manager.repoint_report_to("lead-old", "lead-new").unwrap().is_empty());
     }
 }

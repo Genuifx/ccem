@@ -16,6 +16,7 @@ Source: `apps/desktop/src-tauri/src/`
 | `terminal.rs` | ~1450 | Terminal detection (iTerm2/Terminal.app), launch/focus/close/arrange |
 | `analytics.rs` | ~1400 | JSONL log parsing, incremental cache, LiteLLM pricing |
 | `cron.rs` | ~1270 | Cron scheduler, task CRUD, run history, AI-generated task streaming |
+| `lead.rs` | ~990 | Lead (主理人): dispatcher session — rule files in its notebook, receipt ledger, asks to the user, model handover |
 | `tmux.rs` | ~950 | tmux session management (list/create/attach/kill) |
 | `interactive_runtime.rs` | ~870 | `InteractiveRuntimeManager` — embedded terminal via tmux |
 | `config.rs` | ~860 | Read/write `~/.ccem/config.json` + `~/.ccem/app-config.json` |
@@ -117,6 +118,8 @@ History: `get_conversation_history`, `get_conversation_messages`, `get_conversat
 Skills: `search_skills_stream`, `list_installed_skills`, `install_skill`, `uninstall_skill`
 
 Cron: `list_cron_tasks`, `add_cron_task`, `update_cron_task`, `delete_cron_task`, `toggle_cron_task`, `get_cron_task_runs`, `retry_cron_task`, `get_cron_run_detail`, `list_cron_templates`, `get_cron_next_runs`, `generate_cron_task_stream`
+
+Lead: `lead_overview`, `lead_start`, `lead_save_settings`, `lead_answer_ask`, `lead_dismiss_ask`
 
 Terminal: `detect_terminals`, `get_preferred_terminal`, `set_preferred_terminal`
 

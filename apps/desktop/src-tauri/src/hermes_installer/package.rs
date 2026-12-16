@@ -136,7 +136,7 @@ pub(super) fn verify_package_with_control(
             ));
         }
         let completed = index as u64 + 1;
-        if completed % 64 == 0 || completed == total {
+        if completed.is_multiple_of(64) || completed == total {
             progress(completed, total);
         }
     }

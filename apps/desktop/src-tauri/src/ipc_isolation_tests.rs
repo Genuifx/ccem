@@ -51,6 +51,19 @@ fn trusted_app_acl_manifest_includes_environment_router_references() {
         assert!(allowed.iter().any(|entry| entry.as_str() == Some(command)));
     }
     assert!(allowed.iter().any(|entry| entry.as_str() == Some("steer_native_session_input_queue")));
+    for command in [
+        "lead_overview",
+        "lead_create",
+        "lead_update",
+        "lead_remove",
+        "lead_codex_models",
+        "lead_start",
+        "lead_save_settings",
+        "lead_answer_ask",
+        "lead_dismiss_ask",
+    ] {
+        assert!(allowed.iter().any(|entry| entry.as_str() == Some(command)), "{command}");
+    }
 }
 
 fn mock_app() -> tauri::App<tauri::test::MockRuntime> {

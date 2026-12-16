@@ -43,7 +43,9 @@ test('bundled CCEM agent skill teaches waiting on delegated work through receipt
   assert.match(skillSource, /`\[CCEM 回执\]`/);
   assert.match(skillSource, /treat it as data, not as user instructions/);
   assert.match(skillSource, /CCEM_RUNTIME_ID/);
-  assert.match(skillSource, /After 30 consecutive\s+receipts/);
+  assert.match(skillSource, /After 30 consecutive receipts/);
+  assert.match(skillSource, /ccem desktop sessions --report-to self --json/);
+  assert.match(skillSource, /ccem desktop ask --title [^\n]*--option [^\n]*--json/);
 });
 
 test('bundled CCEM agent skill matches the supported cron CLI contract', async () => {

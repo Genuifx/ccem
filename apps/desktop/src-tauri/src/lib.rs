@@ -11,6 +11,7 @@ mod app_updates;
 mod bot_binding;
 mod browser;
 mod browser_overlay;
+mod lead;
 mod channel;
 mod claude_runtime;
 mod codex_migration;
@@ -3275,7 +3276,7 @@ async fn open_files_dialog(
 ) -> Result<Vec<String>, String> {
     use tauri_plugin_dialog::DialogExt;
 
-    if let Some(raw_paths) = std::env::var("CCEM_TEST_FILE_PICKER_PATHS").ok() {
+    if let Ok(raw_paths) = std::env::var("CCEM_TEST_FILE_PICKER_PATHS") {
         let paths = raw_paths
             .lines()
             .map(|value| value.trim().to_string())
@@ -6554,6 +6555,15 @@ pub fn run_desktop_app() -> i32 {
             session_annotations::get_session_archive_overlay,
             session_lineage::record_session_parent,
             session_lineage::list_session_parents,
+            lead::lead_overview,
+            lead::lead_create,
+            lead::lead_update,
+            lead::lead_remove,
+            lead::lead_codex_models,
+            lead::lead_start,
+            lead::lead_save_settings,
+            lead::lead_answer_ask,
+            lead::lead_dismiss_ask,
             session_next_steps::suggest_workspace_next_steps,
             slash_commands::list_workspace_commands,
             skills::search_skills_stream,

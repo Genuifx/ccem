@@ -8,7 +8,7 @@ use crate::external_control::{
     control_capabilities, deserialize_params, rpc_client_message_id, session_matches,
     ControlReplayBatch, ControlRpcError, ControlSessionSummary, CreateSessionParams,
     CronTriggerParams, EnvironmentNameParams, EventsParams, ExternalControlManager,
-    ListSessionsParams, OpenSessionParams, RenameEnvironmentParams, RuntimeIdParams,
+    LeadAskParams, ListSessionsParams, OpenSessionParams, RenameEnvironmentParams, RuntimeIdParams,
 };
 use crate::native_runtime::PromptImage;
 use crate::proxy_debug::ProxyDebugManager;
@@ -388,6 +388,20 @@ pub(crate) fn dispatch(
             principal.check_create_session(&params)?;
             let summary = manager.create_session(app.clone(), params)?;
             Ok(serde_json::to_value(summary).map_err(|error| error.to_string())?)
+        }
+        "ccem.lead.ask" => {
+            let params = deserialize_params::<LeadAskParams>(params)?;
+            let ask = crate::lead::raise_ask(
+                app,
+                &manager.native_runtime,
+                crate::lead::AskRequest {
+                    runtime_id: params.runtime_id.trim().to_string(),
+                    title: params.title,
+                    body: params.body,
+                    options: params.options,
+                },
+            )?;
+            Ok(json!({ "id": ask.id, "status": "open" }))
         }
         "ccem.router.getSettings" => {
             let _mutation_guard = manager.environment_mutations.lock()?;

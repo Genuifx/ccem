@@ -368,7 +368,7 @@ fn parse_top_sample(top_output: &str) -> Option<(Vec<(u32, f64)>, f64)> {
         .lines()
         .skip(header + 1)
         .filter_map(|line| {
-            let mut fields = line.trim_start().split_whitespace();
+            let mut fields = line.split_whitespace();
             let pid = fields.next()?.parse().ok()?;
             let cpu = fields.next()?.parse().ok()?;
             Some((pid, cpu))

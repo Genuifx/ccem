@@ -48,7 +48,9 @@ async function launchAgyHelper(t, options = {}) {
         child.kill('SIGTERM');
       }
     }
-    await fs.rm(dir, { recursive: true, force: true });
+    // `dir` is the helper's and fake agy's cwd. Windows refuses to remove a live process's cwd,
+    // and the helper exits 250ms after stdin EOF without waiting for agy, so retry on EBUSY.
+    await fs.rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   });
 
   const outputs = [];

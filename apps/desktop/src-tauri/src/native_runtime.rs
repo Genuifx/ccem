@@ -72,6 +72,7 @@ mod browser_activation;
 mod quota_resume;
 pub use quota_resume::QuotaResume;
 mod report_back;
+pub(crate) use report_back::REPORT_CLIENT_PREFIX;
 mod terminal_handoff;
 mod steering;
 use terminal_handoff::TerminalHandoffPreparation;
@@ -388,7 +389,7 @@ pub struct NativeSessionRecord {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub router: Option<SessionRouterRecord>,
     /// Runtime that receives a receipt whenever one of this session's turns
-    /// settles. Fixed at creation; see `native_runtime/report_back.rs`.
+    /// settles. Set at creation; only a lead handover moves it (`report_back.rs`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub report_to: Option<String>,
 }
