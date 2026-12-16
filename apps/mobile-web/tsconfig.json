@@ -1,0 +1,41 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "lib": [
+      "ES2022",
+      "DOM",
+      "DOM.Iterable",
+      "WebWorker.ImportScripts"
+    ],
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "jsx": "react-jsx",
+    "strict": true,
+    "noEmit": true,
+    "skipLibCheck": true,
+    "resolveJsonModule": true,
+    "isolatedModules": true,
+    "types": [
+      "vite/client"
+    ],
+    "baseUrl": ".",
+    "paths": {
+      "@tauri-apps/api/core": [
+        "./src/lib/tauri-stub.ts"
+      ],
+      "@tauri-apps/api/webview": [
+        "./src/lib/tauri-webview-stub.ts"
+      ],
+      "sonner": [
+        "../desktop/node_modules/sonner"
+      ],
+      "@/*": [
+        "../desktop/src/*"
+      ]
+    }
+  },
+  "include": [
+    "src",
+    "test"
+  ]
+}

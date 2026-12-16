@@ -7,11 +7,18 @@
   "scripts": {
     "start": "node index.js",
     "test": "pnpm run test:run",
-    "test:run": "node --test *.test.mjs"
+    "test:run": "node --test *.test.mjs",
+    "build": "node scripts/copy-app.mjs"
   },
   "dependencies": {
+    "@ccem/relay-protocol": "workspace:*",
     "express": "^5.2.1",
+    "express-rate-limit": "^7.1.5",
     "helmet": "^7.1.0",
-    "express-rate-limit": "^7.1.5"
+    "web-push": "^4.0.0",
+    "ws": "^8.23.1"
+  },
+  "devDependencies": {
+    "@ccem/mobile-web": "workspace:*"
   }
 }

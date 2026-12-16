@@ -529,6 +529,7 @@ mod tests {
                 images: None,
                 annotations: None,
                 canonical_hash: None,
+                origin: None,
             },
         }
     }

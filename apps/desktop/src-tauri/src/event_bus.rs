@@ -251,6 +251,9 @@ pub enum SessionEventPayload {
         annotations: Option<Vec<SessionPromptAnnotation>>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         canonical_hash: Option<String>,
+        /// Paired remote device that sent this prompt through the relay.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        origin: Option<String>,
     },
     /// Correlation from an actual native-helper invocation. This does not
     /// deduplicate external client IDs and is independent of session status.
@@ -831,6 +834,7 @@ mod tests {
             images: None,
             annotations: None,
             canonical_hash: Some("hash-1".to_string()),
+            origin: None,
         };
 
         let encoded = serde_json::to_value(&payload).expect("serialize user prompt");

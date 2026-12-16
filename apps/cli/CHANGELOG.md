@@ -1,5 +1,11 @@
 # ccem
 
+## 2.124.0
+
+### Minor Changes
+
+- feat(desktop): add Lead (主理人) sessions that dispatch work and ask the user
+
 ## 2.123.0
 
 ### Minor Changes

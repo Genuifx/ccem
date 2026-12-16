@@ -258,17 +258,21 @@ export function buildProductionDependencyIndex(
           throw new Error(`pnpm list returned a non-absolute linked package path at ${stablePath}.`);
         }
         const physicalPath = path.resolve(node.path);
+        // `link:` versions are relative to each importer (server links
+        // `../packages/x`, apps/* link `../../packages/x`), so a linked
+        // package's identity is its name plus its absolute physical path.
+        const linkedVersion = `link:${physicalPath}`;
         const physicalIdentity = physicalIdentities.get(physicalPath);
         if (
           physicalIdentity
           && (
             physicalIdentity.packageName !== packageName
-            || physicalIdentity.version !== node.version
+            || physicalIdentity.version !== linkedVersion
           )
         ) {
           throw new Error(`pnpm list returned conflicting identities for ${physicalPath}.`);
         }
-        physicalIdentities.set(physicalPath, { packageName, version: node.version });
+        physicalIdentities.set(physicalPath, { packageName, version: linkedVersion });
         const linkedRelative = path.relative(repoRoot, physicalPath);
         if (
           linkedRelative.startsWith(`..${path.sep}`)

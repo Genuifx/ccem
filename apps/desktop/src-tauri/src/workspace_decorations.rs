@@ -808,6 +808,7 @@ mod tests {
                     images: None,
                     annotations: None,
                     canonical_hash: None,
+                    origin: None,
                 },
             ],
             // Terminal prompt set/clear.

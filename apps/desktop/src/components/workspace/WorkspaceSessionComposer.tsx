@@ -192,6 +192,8 @@ interface WorkspaceSessionComposerProps {
   placeholder: string;
   /** Dense layout for split-view panes: short prompt area, tight chrome. */
   compact?: boolean;
+  /** Remote clients (the phone) cannot list the host's sessions; drop "reference session" from "+". */
+  hidePickSessionAction?: boolean;
   /** Whether the owning pane is currently visible; disables native drag-drop listeners while hidden. */
   isVisible?: boolean;
   /** Spacious centerpiece proportions for the empty-workspace landing view. */
@@ -799,6 +801,7 @@ function WorkspaceSessionComposer({
   onSubmit,
   placeholder,
   compact = false,
+  hidePickSessionAction = false,
   isVisible = true,
   hero = false,
   disabled = false,
@@ -1986,8 +1989,10 @@ function WorkspaceSessionComposer({
           data-composer-drop-active={isDragTarget || undefined}
           className={cn(
             'relative z-20 border border-border/40 bg-surface-raised shadow-[0_40px_120px_-70px_rgba(0,0,0,0.38)] transition-[border-color,box-shadow] duration-300',
+            // Compact: corner radius = 32px action button radius (16) + inset (6px padding + 1px border),
+            // with equal insets on every side, so the round buttons sit concentric in the corners.
             compact
-              ? 'rounded-[14px] px-2 py-1.5 shadow-[0_1px_2px_hsl(var(--glass-shadow-base)/0.06)]'
+              ? 'rounded-[23px] p-1.5 shadow-[0_1px_2px_hsl(var(--glass-shadow-base)/0.06)]'
               : hero
                 ? 'rounded-[22px] px-5 pt-4 pb-3'
                 : 'rounded-[20px] px-4 pt-3.5 pb-2.5',
@@ -2181,30 +2186,31 @@ function WorkspaceSessionComposer({
             )}
           >
             <ComposerQuickMenu
-              provider={provider}
-              disabled={disabled}
-              supportsImages={capabilities.supportsImages}
-              workingDir={workingDir}
-              currentRuntimeId={currentRuntimeId}
-              sessionReferencesClient={sessionReferencesClient}
-              selectedSessionIds={selectedSessionIds}
-              onAttachFiles={handleAttachFilesFromDialog}
-              onAttachImages={() => imagePickerInputRef.current?.click()}
-              onSelectSessionReference={handleSelectSessionReference}
-              planModeEnabled={planModeEnabled}
-              planButtonVisible={planButtonVisible}
-              planModeHint={planModeHint}
-              planModeKind={capabilities.planModeKind}
-              onPlanModeEnabledChange={onPlanModeEnabledChange}
-              triggerClassName={!compact ? (hero ? '-ml-2' : '-ml-1.5') : undefined}
-              routeDraftRow={routeDraft != null && onRouteDraftChange && isRouteDraftRowVisible(provider) ? (
-                <ComposerRouteDraftRow
-                  draft={routeDraft}
-                  onDraftChange={onRouteDraftChange}
-                  showSeparator={false}
-                />
-              ) : null}
-            />
+                hidePickSessionAction={hidePickSessionAction}
+                provider={provider}
+                disabled={disabled}
+                supportsImages={capabilities.supportsImages}
+                workingDir={workingDir}
+                currentRuntimeId={currentRuntimeId}
+                sessionReferencesClient={sessionReferencesClient}
+                selectedSessionIds={selectedSessionIds}
+                onAttachFiles={handleAttachFilesFromDialog}
+                onAttachImages={() => imagePickerInputRef.current?.click()}
+                onSelectSessionReference={handleSelectSessionReference}
+                planModeEnabled={planModeEnabled}
+                planButtonVisible={planButtonVisible}
+                planModeHint={planModeHint}
+                planModeKind={capabilities.planModeKind}
+                onPlanModeEnabledChange={onPlanModeEnabledChange}
+                triggerClassName={!compact ? (hero ? '-ml-2' : '-ml-1.5') : 'rounded-full'}
+                routeDraftRow={routeDraft != null && onRouteDraftChange && isRouteDraftRowVisible(provider) ? (
+                  <ComposerRouteDraftRow
+                    draft={routeDraft}
+                    onDraftChange={onRouteDraftChange}
+                    showSeparator={false}
+                  />
+                ) : null}
+              />
 
             {onLaunchNewSession ? (
               <ComposerEnginePicker

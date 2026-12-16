@@ -1,0 +1,52 @@
+{
+  "description": "CCEM relay E2EE v1 shared vectors. Keys are base64url without padding.",
+  "inputs": {
+    "hostStaticSecret": "AQgPFh0kKzI5QEdOVVxjanF4f4aNlJuiqbC3vsXM09o",
+    "deviceStaticSecret": "AgkQFx4lLDM6QUhPVl1ka3J5gIeOlZyjqrG4v8bN1Ns",
+    "deviceEphemeralSecret": "AwoRGB8mLTQ7QklQV15lbHN6gYiPlp2kq7K5wMfO1dw",
+    "hostEphemeralSecret": "BAsSGSAnLjU8Q0pRWF9mbXR7gomQl56lrLO6wcjP1t0",
+    "deviceNonce": "BQwTGiEoLzY9REtSWWBnbnV8g4qRmJ-mrbS7wsnQ194",
+    "hostNonce": "Bg0UGyIpMDc-RUxTWmFob3Z9hIuSmaCnrrW8w8rR2N8",
+    "relayEphemeralSecret": "Bw4VHCMqMTg_Rk1UW2JpcHd-hYyTmqGor7a9xMvS2eA",
+    "proofNonce": "CA8WHSQrMjlAR05VXGNqcXh_ho2Um6KpsLe-xczT2uE",
+    "relayOrigin": "https://relay.example.com"
+  },
+  "expected": {
+    "hostStaticPublic": "yP7Kgb4ZbN8sreq_E8SQPXYy3OSVWqaLbl2a3vVOJhY",
+    "hostId": "DEQhCHjLCTVmDnk--WkGOQ",
+    "relayEphemeralPublic": "rp1aCT3yLydAm-SflswNNZjcZ31qD1GtHSsSTnwTWX4",
+    "hello": {
+      "t": "hello",
+      "v": 1,
+      "de": "u1D_noKldM-_gg6X9g-5wUPsdBXPUU-M_Zjv9Z4FlhQ",
+      "ds": "c-eZcckRAClyNjKoC3B79PYsEldjNG4ehxjWwNzDqjo",
+      "n": "BQwTGiEoLzY9REtSWWBnbnV8g4qRmJ-mrbS7wsnQ194"
+    },
+    "ready": {
+      "t": "ready",
+      "v": 1,
+      "he": "905bt1FdVlJ0lnr3XYhJfcb8f81gfandkaYX24atARA",
+      "n": "Bg0UGyIpMDc-RUxTWmFob3Z9hIuSmaCnrrW8w8rR2N8"
+    },
+    "transcriptHash": "8TdCo3lte2E0zMSfxqQ7l4-KJ9-NmF5rtp7qxI1Fk0s",
+    "deviceToHostKey": "a8dQ5gtFAQYp9ne7DR1Kc_JLFFD6-64qmLJijJjx8ms",
+    "hostToDeviceKey": "E-oYzG68k5aNGcaX4gm-2UAwDTk5lYKax1U2xTmk6lY",
+    "hostProof": "8hZF84Wka8bLRAo7S98kooIzGCHZxPkbBRIp4lNqhCU",
+    "deviceToHost": [
+      {
+        "plaintext": "{\"type\":\"auth\",\"mode\":\"resume\"}",
+        "sealed": "ndkyhPOD1jbhKO8g3HmwbL-qug5lBI0cDkPkXJzGIq9Zh4rH3Ov-__33ybz2_WQ"
+      },
+      {
+        "plaintext": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"ccem.health\"}",
+        "sealed": "N15Sw2n-69REx4R8hYvvlX0o4qH5oaCb_KZ2hl3Xtwgty5n2XfQ6eCFkQUXeADNi6Ow-fyKo_opu86Wl7Bpy"
+      }
+    ],
+    "hostToDevice": [
+      {
+        "plaintext": "{\"type\":\"auth-ok\",\"hostLabel\":\"工作站\",\"hostVersion\":\"2.123.0\"}",
+        "sealed": "K9LK9iKbsRX9O4ldl_f0IcnS9ZDWh5R0NA4QNzfMuBYG1F4CAM9DBvyFeRHBbTZvIZ6DsA82qv7Lqu_ELmmoZudtjUjzWQ-DfbZGSmDsor_z3A"
+      }
+    ]
+  }
+}

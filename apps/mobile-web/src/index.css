@@ -1,0 +1,27 @@
+/* Desktop design system (tokens, light/dark themes, transcript styles) so the
+   shared transcript renders exactly like the PC app. Theme is chosen by the
+   `light` class on <html>, set from prefers-color-scheme in main.tsx. */
+@import '../../desktop/src/index.css';
+
+html, body {
+  height: 100%;
+  overflow: hidden;
+}
+
+/* Follows the visual viewport (see lib/viewport.ts): the keyboard shrinks the
+   app, so bottom-anchored composers stay right above it. */
+#root {
+  position: fixed;
+  left: 0;
+  right: 0;
+  top: var(--app-top, 0px);
+  height: var(--app-height, 100dvh);
+  overflow-y: auto;
+  overscroll-behavior-y: none;
+}
+
+body {
+  font-family: -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Segoe UI', Roboto, sans-serif;
+  -webkit-tap-highlight-color: transparent;
+  overscroll-behavior-y: none;
+}

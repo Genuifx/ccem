@@ -221,7 +221,8 @@ export const createApp = ({
   logger = log,
   now = () => Date.now(),
   failedAttempts = new Map(),
-  trustProxy = false
+  trustProxy = false,
+  appDir = null
 } = {}) => {
   const app = express();
 
@@ -352,13 +353,43 @@ export const createApp = ({
     res.json({ status: 'ok' });
   });
 
+  // Relay H5 client (same origin as the relay sockets). Mounted only when the
+  // relay is enabled, so /api/env-only deployments are unchanged.
+  if (appDir) mountRelayApp(app, appDir);
+
   return app;
+};
+
+const RELAY_APP_CSP = [
+  "default-src 'self'",
+  "script-src 'self'",
+  "style-src 'self' 'unsafe-inline'",
+  "img-src 'self' data: blob:",
+  "connect-src 'self'",
+  "manifest-src 'self'",
+  "worker-src 'self'",
+  "font-src 'self' data:",
+  "object-src 'none'",
+  "base-uri 'none'",
+  "form-action 'none'",
+  "frame-ancestors 'none'",
+].join('; ');
+
+export const mountRelayApp = (app, appDir) => {
+  app.use('/app', (req, res, next) => {
+    res.set('Content-Security-Policy', RELAY_APP_CSP);
+    res.set('Referrer-Policy', 'no-referrer');
+    next();
+  }, express.static(appDir, { index: 'index.html', fallthrough: true, maxAge: 0 }));
+  app.get('/', (req, res) => res.redirect(302, '/app/'));
 };
 
 export const startServer = ({
   port = PORT,
   host = HOST,
-  secretFile = SECRET_FILE
+  secretFile = SECRET_FILE,
+  dataDir = process.env.CCEM_RELAY_DATA_DIR || path.join(__dirname, 'data'),
+  appDir = path.join(__dirname, 'public', 'app')
 } = {}) => {
   // 从环境变量解析 trust proxy。未设置 → 默认 false 并打印迁移提示，
   // 避免反代生产部署被无提示破坏。
@@ -376,15 +407,45 @@ export const startServer = ({
     : trustProxy === false ? 'false (direct mode)'
     : `hop ${trustProxy}`;
 
-  const app = createApp({ trustProxy });
-  return app.listen(port, host, () => {
+  // The relay is opt-in and loaded lazily, so /api/env-only deployments (and
+  // copies of index.js without the relay/ directory) behave exactly as before.
+  const relayEnabled = Boolean(process.env.CCEM_RELAY_OWNER_TOKEN?.trim())
+    || process.env.CCEM_RELAY === '1'
+    || fs.existsSync(path.join(dataDir, 'owner-token'));
+  const publicOrigin = process.env.CCEM_RELAY_PUBLIC_ORIGIN;
+  if (relayEnabled && !publicOrigin) {
+    throw new Error('CCEM_RELAY_PUBLIC_ORIGIN is required when the relay is enabled (e.g. https://relay.example.com)');
+  }
+
+  const app = createApp({ trustProxy, appDir: relayEnabled ? appDir : null });
+  const server = app.listen(port, host, () => {
     console.log('================================');
     console.log(`Server started on ${host}:${port}`);
     console.log(`Auth: configured (secret stored at ${secretFile})`);
     console.log(`Trust proxy: ${trustProxyLabel}`);
     console.log('To view the secret: cat server/.secret');
+    if (!relayEnabled) console.log('Relay: disabled (set CCEM_RELAY=1 or CCEM_RELAY_OWNER_TOKEN to enable)');
     console.log('================================');
   });
+  if (relayEnabled) {
+    server.relayReady = import('./relay/index.js').then(({ createRelay, resolveOwnerToken }) => {
+      const owner = resolveOwnerToken({ dataDir });
+      const relay = createRelay({ ownerToken: owner.token, publicOrigin, dataDir, logger: log, trustProxy });
+      server.on('upgrade', (req, socket, head) => {
+        if (!relay.handleUpgrade(req, socket, head)) socket.destroy();
+      });
+      server.on('close', () => relay.close());
+      console.log(`Relay: enabled (origin ${relay.publicOrigin}, owner token from ${owner.source}, data ${dataDir})`);
+      return relay;
+    }).catch((error) => {
+      console.error('Relay failed to start:', error);
+      process.exitCode = 1;
+      server.close();
+    });
+  } else {
+    server.on('upgrade', (req, socket) => socket.destroy());
+  }
+  return server;
 };
 
 if (process.argv[1] && path.resolve(process.argv[1]) === __filename) {

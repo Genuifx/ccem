@@ -52,6 +52,8 @@ mod pet_window;
 mod prompt_image_store;
 mod proxy_debug;
 mod remote;
+mod control_api;
+mod relay_host;
 mod remote_bridge;
 mod router;
 mod runtime;
@@ -5966,6 +5968,9 @@ pub fn run_desktop_app() -> i32 {
     let proxy_manager_for_setup = proxy_debug_manager.clone();
     let proxy_manager_for_run = proxy_debug_manager.clone();
     let external_control_manager_for_setup = external_control_manager.clone();
+    let relay_host_manager = Arc::new(relay_host::RelayHostManager::new());
+    let relay_host_manager_for_setup = relay_host_manager.clone();
+    let relay_host_manager_for_run = relay_host_manager.clone();
     let external_control_manager_for_run = external_control_manager.clone();
     let hermes_bridge_manager_for_run = hermes_bridge_manager.clone();
     let interactive_manager_for_setup = interactive_runtime_manager.clone();
@@ -6039,6 +6044,7 @@ pub fn run_desktop_app() -> i32 {
         .manage(login_browser_session_manager.clone())
         .manage(login_browser_surface_manager.clone())
         .manage(external_control_manager.clone())
+        .manage(relay_host_manager.clone())
         .manage(hermes_bridge_manager.clone())
         .manage(event_dispatcher.clone())
         .manage(unified_session_manager.clone())
@@ -6476,6 +6482,14 @@ pub fn run_desktop_app() -> i32 {
             restart_native_session_direct,
             set_native_session_runtime_perm_mode,
             stop_native_session,
+            relay_host::relay_get_status,
+            relay_host::relay_configure,
+            relay_host::relay_disconnect,
+            relay_host::relay_create_pairing,
+            relay_host::relay_cancel_pairing,
+            relay_host::relay_list_devices,
+            relay_host::relay_revoke_device,
+            relay_host::relay_update_preferences,
             stop_native_background_task,
             handoff_native_session_to_terminal,
             launch_opencode_web,
@@ -6802,6 +6816,9 @@ pub fn run_desktop_app() -> i32 {
                 }
                 startup_app.state::<Arc<hermes_bridge::HermesBridgeManager>>()
                     .activate(&startup_app, automatic_background_services_enabled);
+                // Relay host: only when this instance has its own enabled relay
+                // config (named dev instances need CCEM_RELAY_HOST_DIR).
+                relay_host_manager_for_setup.start_if_enabled(startup_app.clone());
 
                 // Sync autostart state from settings only for a single-owner run.
                 if automatic_background_services_enabled {
@@ -7025,6 +7042,7 @@ pub fn run_desktop_app() -> i32 {
                 proxy_for_shutdown.shutdown().await;
             });
             external_control_manager_for_run.shutdown();
+            relay_host_manager_for_run.shutdown();
             hermes_bridge_manager_for_run.shutdown();
         }
     });

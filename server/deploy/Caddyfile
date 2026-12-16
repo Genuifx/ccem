@@ -1,0 +1,5 @@
+{$RELAY_DOMAIN} {
+	encode gzip
+	# WebSocket upgrades (/v1/host, /v1/client) are proxied transparently.
+	reverse_proxy ccem-server:3000
+}

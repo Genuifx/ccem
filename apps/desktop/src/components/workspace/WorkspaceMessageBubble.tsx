@@ -4,6 +4,7 @@ import { toast } from 'sonner';
 import {
   AlertCircle,
   Bot,
+  MonitorSmartphone,
   Brain,
   Check,
   ChevronDown,
@@ -1566,6 +1567,11 @@ function imageBlockStoragePath(block: ConversationContentBlock): string {
       : '';
 }
 
+// Touch screens have no hover, so copy/image actions stay visible there.
+const TOUCH_ONLY_POINTER = typeof window !== 'undefined'
+  && typeof window.matchMedia === 'function'
+  && window.matchMedia('(hover: none)').matches;
+
 function useImageBlockSrc(block: ConversationContentBlock): {
   src: string | null;
   loading: boolean;
@@ -2151,7 +2157,7 @@ function WorkspaceMessageBubbleComponent({ message, turnMetrics, prevRole, onFor
   const hasMainContent = renderedContent && !(Array.isArray(renderedContent) && renderedContent.length === 0);
   const hasAttachmentSummaries = attachmentSummaries.length > 0;
   const hasImages = imageBlocks.length > 0;
-  const showMessageActions = isActionHovering || isActionFocusWithin;
+  const showMessageActions = TOUCH_ONLY_POINTER || isActionHovering || isActionFocusWithin;
 
   if (!hasMainContent && !hasImages && !hasAttachmentSummaries && teammateMessages.length === 0) {
     return null;
@@ -2172,6 +2178,12 @@ function WorkspaceMessageBubbleComponent({ message, turnMetrics, prevRole, onFor
                 <div className="mb-2 flex items-center gap-1.5 text-[11px] font-medium text-primary/85" data-hermes-origin-badge>
                   <Bot className="h-3 w-3" />
                   <span>{t('workspace.fromHermesBot')}</span>
+                </div>
+              ) : null}
+              {message.remoteOrigin ? (
+                <div className="mb-2 flex items-center gap-1.5 text-[11px] font-medium text-primary/85" data-remote-origin-badge>
+                  <MonitorSmartphone className="h-3 w-3" />
+                  <span>{t('workspace.fromRemoteDevice').replace('{device}', message.remoteOrigin)}</span>
                 </div>
               ) : null}
               {message.annotations?.length ? (

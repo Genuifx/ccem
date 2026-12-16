@@ -90,6 +90,9 @@ function selectionNodeIsInside(root: HTMLElement, node: Node | null): boolean {
 }
 
 const PLACEMENT_REFRESH_MIN_INTERVAL_MS = 200;
+const TOUCH_ONLY_POINTER = typeof window !== 'undefined'
+  && typeof window.matchMedia === 'function'
+  && window.matchMedia('(hover: none)').matches;
 const ANNOTATION_LAYER_SELECTOR = '[data-workspace-annotation-layer]';
 // Content-space highlights keep every line of a selection, unlike the old
 // viewport-clipped overlay. Cap the DOM cost for pathologically long quotes.
@@ -658,7 +661,21 @@ export function WorkspaceTranscriptSelection({
         captureSelection(event);
       }
     };
-    const handleResize = () => dismiss();
+    // The on-screen keyboard resizes the page while a note is typed.
+    const handleResize = () => {
+      if (!candidate?.editing) dismiss();
+    };
+    // Touch selection (long-press + handles) fires no mouseup: settle on
+    // selectionchange instead. Collapsing is ignored here; taps dismiss.
+    let selectionTimer: number | undefined;
+    const handleSelectionChange = () => {
+      window.clearTimeout(selectionTimer);
+      selectionTimer = window.setTimeout(() => {
+        const selection = window.getSelection();
+        if (selection && !selection.isCollapsed) captureSelection();
+      }, 350);
+    };
+    if (TOUCH_ONLY_POINTER) document.addEventListener('selectionchange', handleSelectionChange);
     document.addEventListener('mousedown', handleMouseDown, true);
     document.addEventListener('mouseup', handleMouseUp, true);
     document.addEventListener('keydown', handleKeyDown, true);
@@ -670,6 +687,8 @@ export function WorkspaceTranscriptSelection({
       document.removeEventListener('keydown', handleKeyDown, true);
       document.removeEventListener('keyup', handleKeyUp, true);
       window.removeEventListener('resize', handleResize);
+      document.removeEventListener('selectionchange', handleSelectionChange);
+      window.clearTimeout(selectionTimer);
     };
   }, [candidate?.editing, captureSelection, dismiss, dismissSavedEditor, isActive]);
 

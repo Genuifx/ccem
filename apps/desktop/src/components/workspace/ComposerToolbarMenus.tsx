@@ -161,6 +161,8 @@ export interface ComposerQuickMenuProps {
   onPlanModeEnabledChange?: (enabled: boolean) => void;
   routeDraftRow?: ReactNode;
   triggerClassName?: string;
+  /** Hide "reference session" for clients that cannot list the host's sessions. */
+  hidePickSessionAction?: boolean;
 }
 
 export function ComposerQuickMenu({
@@ -181,6 +183,7 @@ export function ComposerQuickMenu({
   onPlanModeEnabledChange,
   routeDraftRow,
   triggerClassName,
+  hidePickSessionAction = false,
 }: ComposerQuickMenuProps) {
   const { t } = useLocale();
   const [open, setOpen] = useState(false);
@@ -349,7 +352,7 @@ export function ComposerQuickMenu({
               </button>
             ) : null}
 
-            {canReferenceSessions ? (
+            {hidePickSessionAction ? null : canReferenceSessions ? (
               referenceButton
             ) : (
               <Tooltip>

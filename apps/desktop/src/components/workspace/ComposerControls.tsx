@@ -819,6 +819,8 @@ function ComposerControlsView({
                 }}
                 className={cn(
                   'absolute left-[calc(100%+6px)] z-10 w-[248px] overflow-hidden rounded-xl p-1',
+                  // Phones have no room beside the menu: float over the list.
+                  'max-sm:left-3 max-sm:right-3 max-sm:w-auto',
                   'frosted-panel glass-noise shadow-dialog',
                   'animate-in fade-in-0 slide-in-from-left-1 duration-150',
                   !envPanelBox && 'invisible',
@@ -971,8 +973,9 @@ function ComposerControlsView({
                 </SelectItem>
               ))}
             </div>
-            <div className="w-px self-stretch bg-border/80" />
-            <div className="flex w-[248px] flex-col justify-center px-3 py-2 text-left">
+            {/* Hover preview; phones have no hover and no room for it. */}
+            <div className="w-px self-stretch bg-border/80 max-sm:hidden" />
+            <div className="flex w-[248px] flex-col justify-center px-3 py-2 text-left max-sm:hidden">
               <div
                 className={cn(
                   'flex items-center gap-2 text-foreground',
