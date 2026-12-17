@@ -108,6 +108,13 @@ fn rules_name_the_notebook_and_the_chosen_worker_models() {
 }
 
 #[test]
+fn rules_give_no_stock_phrase_for_the_lead_to_parrot() {
+    let rules = render_rules(Path::new("/nb"), &LeadSettings::default(), "ccem");
+    assert!(!rules.contains("不用你动"), "a quoted opener becomes the lead's catchphrase");
+    assert!(rules.contains("不用固定的开场白"));
+}
+
+#[test]
 fn rules_list_the_focus_projects_only_when_there_are_some() {
     let plain = render_rules(Path::new("/nb"), &LeadSettings::default(), "ccem");
     assert!(!plain.contains("重点关注"));
