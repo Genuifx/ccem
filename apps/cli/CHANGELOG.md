@@ -1,5 +1,11 @@
 # ccem
 
+## 2.126.0
+
+### Minor Changes
+
+- fix(desktop): stop the Lead from parroting a stock report opener
+
 ## 2.125.0
 
 ### Minor Changes
