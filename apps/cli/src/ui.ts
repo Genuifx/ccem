@@ -6,7 +6,7 @@ import chalk from 'chalk';
 import Table from 'cli-table3';
 import type { EnvConfig, PermissionModeName, UsageStats, TokenUsageWithCost } from '@ccem/core';
 import { PERMISSION_PRESETS, resolveEnvConfigForRuntime } from '@ccem/core';
-import { formatTokens, formatCost, getTotalTokens } from './usage.js';
+import { formatTokens, formatCost, getTotalTokens, localDateKey } from './usage.js';
 import { LOGO_FULL, LOGO_COMPACT, LOGO_MINIMAL, type LogoVariant } from './logo-generated.js';
 
 // 颜色主题 - 柔和但有对比度
@@ -423,11 +423,11 @@ const renderCalendarHeatmap = (stats: UsageStats, months: number = 6): string =>
   startDate.setHours(0, 0, 0, 0);
 
   // Generate all dates in range
-  const dates: string[] = [];
+  const dates: Date[] = [];
   const d = new Date(startDate);
   // Go until we cover full weeks up to now
   while (d <= now || d.getDay() !== 1) { // Stop when we hit a Monday after now
-    dates.push(d.toISOString().split('T')[0]);
+    dates.push(new Date(d));
     d.setDate(d.getDate() + 1);
     if (d > now && d.getDay() === 1) break;
   }
@@ -435,7 +435,7 @@ const renderCalendarHeatmap = (stats: UsageStats, months: number = 6): string =>
   // Calculate max tokens for scaling (only in visible range)
   let maxTokens = 0;
   for (const date of dates) {
-    const usage = stats.dailyHistory[date];
+    const usage = stats.dailyHistory[localDateKey(date)];
     if (usage) {
       const tokens = getTotalTokens(usage);
       if (tokens > maxTokens) maxTokens = tokens;
@@ -450,7 +450,7 @@ const renderCalendarHeatmap = (stats: UsageStats, months: number = 6): string =>
   for (let w = 0; w < weeks; w++) {
     const dateIndex = w * 7;
     if (dateIndex < dates.length) {
-      const date = new Date(dates[dateIndex]);
+      const date = dates[dateIndex];
       const month = date.getMonth();
       // Only show month label if it changes and we have enough space (not the very last column)
       if (month !== currentMonth && w < weeks - 1) {
@@ -479,7 +479,7 @@ const renderCalendarHeatmap = (stats: UsageStats, months: number = 6): string =>
   for (let w = 0; w < weeks; w++) {
     const dateIndex = w * 7;
     if (dateIndex >= dates.length) break;
-    const date = new Date(dates[dateIndex]);
+    const date = dates[dateIndex];
     const month = date.getMonth();
 
     if (month !== lastMonth) {
@@ -503,12 +503,12 @@ const renderCalendarHeatmap = (stats: UsageStats, months: number = 6): string =>
     for (let w = 0; w < weeks; w++) {
       const dateIndex = w * 7 + dayOfWeek;
       if (dateIndex < dates.length) {
-        const dateKey = dates[dateIndex];
+        const date = dates[dateIndex];
         // Don't show future dates
-        if (new Date(dateKey) > now) {
+        if (date > now) {
            row += '  ';
         } else {
-           const usage = stats.dailyHistory[dateKey];
+           const usage = stats.dailyHistory[localDateKey(date)];
            const tokens = usage ? getTotalTokens(usage) : 0;
 
            let level = 0;

@@ -255,6 +255,13 @@ async function loadCacheAsync(): Promise<UsageCache | null> {
   }
 }
 
+// Daily history and the calendar use the same local boundaries as today/week.
+export function localDateKey(date: Date): string {
+  const month = String(date.getMonth() + 1).padStart(2, '0');
+  const day = String(date.getDate()).padStart(2, '0');
+  return `${date.getFullYear()}-${month}-${day}`;
+}
+
 // 从缓存快速聚合统计（不重新解析文件）
 export function getUsageStatsFromCache(): UsageStats | null {
   const cache = loadCacheSync();
@@ -277,7 +284,7 @@ export function getUsageStatsFromCache(): UsageStats | null {
 
   for (const entry of mergeClaudeUsage(cache.files, CLAUDE_PROJECTS_DIRS)) {
     const entryTime = new Date(entry.timestamp);
-    const dateKey = entry.timestamp.split('T')[0]; // YYYY-MM-DD
+    const dateKey = localDateKey(entryTime);
 
     stats.total = mergeUsage(stats.total, entry.usage);
 
@@ -535,7 +542,7 @@ export async function getUsageStats(signal?: AbortSignal): Promise<UsageStats> {
 
   for (const entry of mergeClaudeUsage(newCache.files, CLAUDE_PROJECTS_DIRS)) {
     const entryTime = new Date(entry.timestamp);
-    const dateKey = entry.timestamp.split('T')[0]; // YYYY-MM-DD
+    const dateKey = localDateKey(entryTime);
 
     // 总计
     stats.total = mergeUsage(stats.total, entry.usage);

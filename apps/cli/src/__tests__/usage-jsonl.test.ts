@@ -72,10 +72,22 @@ describe('JSONL usage accounting', () => {
     return result;
   }
 
+  it('splits fresh and cached usage at local midnight across a year boundary', async () => {
+    const midnight = new Date(2026, 0, 1);
+    await writeSession([
+      { ...message('before'), timestamp: new Date(midnight.getTime() - 1).toISOString() },
+      { ...message('after'), timestamp: midnight.toISOString() },
+    ]);
+    const stats = await readStats();
+    expect(stats.dailyHistory).toMatchObject({ '2025-12-31': tokens, '2026-01-01': tokens });
+    expect(usage.getUsageStatsFromCache()?.dailyHistory).toEqual(stats.dailyHistory);
+    expect(stats.total.inputTokens).toBe(200);
+  });
+
   it('counts two content blocks of one response once in every aggregate and the cache', async () => {
     await writeSession([message('msg_same'), message('msg_same', 'block 2')]);
     const stats = await readStats();
-    for (const total of [stats.total, stats.today, stats.week, stats.byModel[model], stats.dailyHistory[timestamp.split('T')[0]]]) {
+    for (const total of [stats.total, stats.today, stats.week, stats.byModel[model], stats.dailyHistory[usage.localDateKey(new Date(timestamp))]]) {
       expect(total).toMatchObject(tokens);
       expect(total.cost).toBeCloseTo(0.00069, 10);
     }
