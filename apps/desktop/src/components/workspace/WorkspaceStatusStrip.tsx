@@ -100,7 +100,7 @@ function useElementWidth<T extends HTMLElement>() {
 }
 
 const SIDEBAR_ICON_BUTTON_CLASS =
-  'inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-muted-foreground/75 transition-colors hover:bg-foreground/[0.06] hover:text-foreground active:scale-[0.96] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring';
+  'workspace-titlebar-icon-btn inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-muted-foreground/75 transition-colors hover:bg-foreground/[0.06] hover:text-foreground active:scale-[0.96] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring';
 
 function WorkspaceStatusStrip({
   onNavigate,
@@ -204,17 +204,24 @@ function WorkspaceStatusStrip({
 
   return (
     <div
-      ref={stripRef}
       data-tauri-drag-region
       data-ccem-workspace-status-compact={browserOpen ? 'browser' : compact ? 'narrow' : searchIconOnly ? 'search-icon' : 'default'}
       className={cn(
-        'workspace-status-strip flex shrink-0 items-center min-w-0 overflow-x-auto scroll-glass-root [scrollbar-width:none] [&::-webkit-scrollbar]:hidden',
+        'workspace-status-strip flex shrink-0 items-center min-w-0',
         // Fixed h-12 in every mode: the row's center must stay on the macOS
         // traffic lights (trafficLightPosition y=26); only the gaps tighten.
         'h-12',
-        browserOpen ? 'gap-1 pr-1' : compact ? 'gap-1.5' : 'gap-2.5',
+        browserOpen && 'pr-1',
       )}
     >
+      <div
+        ref={stripRef}
+        data-tauri-drag-region
+        className={cn(
+          'flex min-w-0 flex-1 items-center h-full overflow-x-auto scroll-glass-root [scrollbar-width:none] [&::-webkit-scrollbar]:hidden',
+          browserOpen ? 'gap-1' : compact ? 'gap-1.5' : 'gap-2.5',
+        )}
+      >
       {onToggleSidebar ? (
         <div className="mr-1 flex shrink-0 items-center">
           <button
@@ -235,7 +242,7 @@ function WorkspaceStatusStrip({
               aria-hidden={!sidebarCollapsed}
               className={cn(
                 'flex shrink-0 overflow-hidden transition-[width,opacity] [transition-duration:var(--duration-base)] [transition-timing-function:var(--ease-default)] motion-reduce:transition-none',
-                sidebarCollapsed ? 'w-7 opacity-100' : 'pointer-events-none w-0 opacity-0',
+                sidebarCollapsed ? 'workspace-titlebar-new-session-slot opacity-100' : 'pointer-events-none w-0 opacity-0',
               )}
             >
               <button
@@ -427,6 +434,7 @@ function WorkspaceStatusStrip({
           )}
         </button>
       ) : null}
+      </div>
     </div>
   );
 }

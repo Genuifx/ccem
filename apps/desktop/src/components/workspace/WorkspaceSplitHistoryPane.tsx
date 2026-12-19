@@ -36,6 +36,8 @@ interface WorkspaceSplitHistoryPaneProps {
   session: HistorySessionItem;
   /** Same env/permission/effort the single history view would start with. */
   initialControls: SplitHistoryResumeControls;
+  /** True for archived sessions: transcript stays viewable, continuation is disabled. */
+  readOnly?: boolean;
   agyModels?: AgyModelCatalogItem[];
   agyModelsLoading?: boolean;
   onRefreshAgyModels?: () => void;
@@ -54,6 +56,7 @@ interface WorkspaceSplitHistoryPaneProps {
 export const WorkspaceSplitHistoryPane = memo(function WorkspaceSplitHistoryPane({
   session,
   initialControls,
+  readOnly = false,
   agyModels,
   agyModelsLoading,
   onRefreshAgyModels,
@@ -156,6 +159,9 @@ export const WorkspaceSplitHistoryPane = memo(function WorkspaceSplitHistoryPane
   }, [agyModels]);
 
   const handleSubmit = useCallback(async (payload: ComposerSubmitPayload) => {
+    if (readOnly) {
+      return false;
+    }
     setIsResuming(true);
     try {
       const effectiveModel = provider === 'agy' ? (model ?? agyModels?.[0]?.id ?? null) : null;
@@ -173,7 +179,7 @@ export const WorkspaceSplitHistoryPane = memo(function WorkspaceSplitHistoryPane
     } finally {
       setIsResuming(false);
     }
-  }, [agyModels, effort, envName, messages, model, onResume, permMode, provider]);
+  }, [agyModels, effort, envName, messages, model, onResume, permMode, provider, readOnly]);
 
   return (
     <div className="flex h-full min-h-0 flex-col">
@@ -188,39 +194,48 @@ export const WorkspaceSplitHistoryPane = memo(function WorkspaceSplitHistoryPane
           isLoadingMessages={isLoading}
         />
       </Suspense>
-      <WorkspaceSessionComposer
-        compact
-        value={textRef.current}
-        valueRevision={draftRevision}
-        onValueChange={handleTextChange}
-        recoveryDraftKey={recoveryDraftKey('history', session.source, session.id)}
-        onSubmit={handleSubmit}
-        placeholder={t('workspace.splitResumePlaceholder')}
-        canSubmit={hasDraft && !isResuming}
-        isSubmitting={isResuming}
-        submitLabel={t('workspace.composeSend')}
-        loadingLabel={t('common.loading')}
-        provider={provider}
-        workingDir={session.project || null}
-        controls={(
-          <ComposerControls
-            provider={provider}
-            envName={envName}
-            permMode={permMode}
-            effort={effort}
-            model={model}
-            agyModels={agyModels}
-            agyModelsLoading={agyModelsLoading}
-            environments={environments}
-            enabledEnvironments={enabledEnvironments}
-            onEnvChange={setEnvName}
-            onPermModeChange={setPermMode}
-            onEffortChange={handleEffortChange}
-            onModelChange={handleModelChange}
-            onRefreshAgyModels={onRefreshAgyModels}
-          />
-        )}
-      />
+      {readOnly ? (
+        <div
+          data-ccem-archived-readonly="true"
+          className="shrink-0 border-t border-border/40 bg-muted/20 px-3 py-2 text-center text-xs text-muted-foreground"
+        >
+          {t('navigation.archivedReadOnlyHint')}
+        </div>
+      ) : (
+        <WorkspaceSessionComposer
+          compact
+          value={textRef.current}
+          valueRevision={draftRevision}
+          onValueChange={handleTextChange}
+          recoveryDraftKey={recoveryDraftKey('history', session.source, session.id)}
+          onSubmit={handleSubmit}
+          placeholder={t('workspace.splitResumePlaceholder')}
+          canSubmit={hasDraft && !isResuming}
+          isSubmitting={isResuming}
+          submitLabel={t('workspace.composeSend')}
+          loadingLabel={t('common.loading')}
+          provider={provider}
+          workingDir={session.project || null}
+          controls={(
+            <ComposerControls
+              provider={provider}
+              envName={envName}
+              permMode={permMode}
+              effort={effort}
+              model={model}
+              agyModels={agyModels}
+              agyModelsLoading={agyModelsLoading}
+              environments={environments}
+              enabledEnvironments={enabledEnvironments}
+              onEnvChange={setEnvName}
+              onPermModeChange={setPermMode}
+              onEffortChange={handleEffortChange}
+              onModelChange={handleModelChange}
+              onRefreshAgyModels={onRefreshAgyModels}
+            />
+          )}
+        />
+      )}
     </div>
   );
 });

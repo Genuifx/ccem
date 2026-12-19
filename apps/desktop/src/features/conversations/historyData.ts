@@ -11,6 +11,15 @@ import type {
 import { isResumableHistorySource, toSessionKey } from './types';
 
 const HISTORY_CACHE_TTL_MS = 60_000;
+const MAX_CONVERSATION_DETAIL_CACHE_ENTRIES = 20;
+
+export interface CachedConversationDetail {
+  messages: ConversationMessageList;
+  segments: ConversationDetailPayload['segments'];
+  toolResultsMerged: boolean;
+  warnings: unknown[];
+  fetchedAt: number;
+}
 
 /** Diagnostic from a partial source failure (e.g. DSH in source=all). */
 export interface SourceDiagnostic {
@@ -73,7 +82,52 @@ interface FetchHistorySessionsOptions {
 
 const historySessionCache = new Map<string, HistorySessionCacheEntry>();
 const workspaceOverviewCache = new Map<string, WorkspaceOverviewCacheEntry>();
+const conversationDetailCache = new Map<string, CachedConversationDetail>();
+// Only the latest request for each identity may populate or evict its cache.
+const pendingDetailRequests = new Map<string, symbol>();
 let historyCacheGeneration = 0;
+
+export function getCachedConversationDetail(
+  session: Pick<HistorySessionItem, 'id' | 'source' | 'codexIsolated'>,
+): CachedConversationDetail | null {
+  const key = toSessionKey(session);
+  const existing = conversationDetailCache.get(key);
+  if (!existing) {
+    return null;
+  }
+  // Refresh LRU recency in O(1) via Map insertion order.
+  conversationDetailCache.delete(key);
+  conversationDetailCache.set(key, existing);
+  return existing;
+}
+
+export function setCachedConversationDetail(
+  session: Pick<HistorySessionItem, 'id' | 'source' | 'codexIsolated'>,
+  detail: Omit<CachedConversationDetail, 'fetchedAt'>,
+): void {
+  const key = toSessionKey(session);
+  conversationDetailCache.delete(key);
+  conversationDetailCache.set(key, {
+    ...detail,
+    fetchedAt: Date.now(),
+  });
+  while (conversationDetailCache.size > MAX_CONVERSATION_DETAIL_CACHE_ENTRIES) {
+    const oldestKey = conversationDetailCache.keys().next().value;
+    if (oldestKey === undefined) break;
+    conversationDetailCache.delete(oldestKey);
+  }
+}
+
+export function deleteCachedConversationDetail(
+  session: Pick<HistorySessionItem, 'id' | 'source' | 'codexIsolated'>,
+): void {
+  pendingDetailRequests.delete(toSessionKey(session));
+  conversationDetailCache.delete(toSessionKey(session));
+}
+
+export function getConversationDetailCacheSize(): number {
+  return conversationDetailCache.size;
+}
 
 function historySessionCacheKey(
   sourceFilter: HistorySourceFilter,
@@ -259,8 +313,8 @@ export async function fetchWorkspaceOverviewSnapshot(
         data: snapshot,
         fetchedAt: Date.now(),
       });
-      // A local-first inventory must never prime the full History page.
-      if (!cachedOpencode) {
+      // Local-only and full workspace snapshots both omit History sources and diagnostics.
+      if (!cachedOpencode && limit > 0) {
         historySessionCache.set(cacheKey, {
           data: snapshot.sessions,
           diagnostics: [],
@@ -321,22 +375,40 @@ export async function searchHistorySessionsWithDiagnostics(
 }
 
 export async function fetchConversationDetail(session: Pick<HistorySessionItem, 'id' | 'source' | 'codexIsolated'>) {
-  const detail = await invoke<ConversationDetailPayload>('get_conversation_detail', {
-    sessionId: session.id,
-    source: session.source,
-    codexIsolated: session.source === 'codex' ? session.codexIsolated ?? false : null,
-  });
+  const key = toSessionKey(session);
+  const request = Symbol();
+  pendingDetailRequests.set(key, request);
+  let detail: ConversationDetailPayload;
+  let current = false;
+  try {
+    detail = await invoke<ConversationDetailPayload>('get_conversation_detail', {
+      sessionId: session.id,
+      source: session.source,
+      codexIsolated: session.source === 'codex' ? session.codexIsolated ?? false : null,
+    });
+  } finally {
+    current = pendingDetailRequests.get(key) === request;
+    if (current) pendingDetailRequests.delete(key);
+  }
   const messages = detail.messages as ConversationMessageList;
   if (detail.toolResultsMerged) {
     messages.toolResultsMerged = true;
   }
 
-  return {
+  const normalized = {
     messages,
     segments: detail.segments,
     toolResultsMerged: detail.toolResultsMerged === true,
     warnings: (detail as any).warnings ?? [],
   };
+  if (current) {
+    if (messages.length > 0) {
+      setCachedConversationDetail(session, normalized);
+    } else {
+      deleteCachedConversationDetail(session);
+    }
+  }
+  return normalized;
 }
 
 export function primeHistoryPage() {
@@ -347,4 +419,6 @@ export function invalidateHistoryCache() {
   historyCacheGeneration += 1;
   historySessionCache.clear();
   workspaceOverviewCache.clear();
+  pendingDetailRequests.clear();
+  conversationDetailCache.clear();
 }

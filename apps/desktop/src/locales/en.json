@@ -1831,6 +1831,14 @@
     "groupWorkspace": "Workspace",
     "groupInsights": "Insights"
   },
+  "navigation": {
+    "historyControls": "Navigation history",
+    "back": "Back",
+    "forward": "Forward",
+    "entryMissingSkipped": "Previous session no longer exists; skipped",
+    "replayLoadFailed": "Failed to load session from navigation history",
+    "archivedReadOnlyHint": "Archived sessions are read-only"
+  },
   "chat": {
     "bindToChannel": "Bind to Chat Channel",
     "bindToTopic": "Bind to Topic",

@@ -324,6 +324,8 @@ interface WorkspaceNativeSessionViewProps {
   isFocused?: boolean;
   /** Split-view pane: tighter transcript gutters and a compact composer. */
   compact?: boolean;
+  /** Archived session: transcript remains readable, continuation/resume is blocked. */
+  readOnly?: boolean;
   /**
    * When set, an ended session keeps a working composer: sending resumes the
    * provider session into a new runtime (split-view panes).
@@ -1542,6 +1544,7 @@ const WorkspaceNativeSessionViewContent = memo(function WorkspaceNativeSessionVi
   isVisible = true,
   isFocused = isVisible,
   compact = false,
+  readOnly = false,
   onResumeTerminal,
   onSessionUpdate,
   onRetainView,
@@ -4949,6 +4952,14 @@ const WorkspaceNativeSessionViewContent = memo(function WorkspaceNativeSessionVi
         </div>
       </ScrollArea>
 
+      {readOnly ? (
+        <div
+          data-ccem-archived-readonly="true"
+          className="shrink-0 border-t border-border/40 bg-muted/20 px-4 py-2.5 text-center text-xs text-muted-foreground"
+        >
+          {t('navigation.archivedReadOnlyHint')}
+        </div>
+      ) : (
       <WorkspaceSessionComposer
         value={composerTextRef.current}
         suggestedPrompt={suggestedPrompt}
@@ -5219,6 +5230,7 @@ const WorkspaceNativeSessionViewContent = memo(function WorkspaceNativeSessionVi
           </>
         )}
       />
+      )}
     </div>
     <Dialog
       open={Boolean(pendingBackgroundTaskRiskAction)}

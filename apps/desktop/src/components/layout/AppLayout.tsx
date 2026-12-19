@@ -1,7 +1,8 @@
-import { ReactNode, useEffect } from 'react';
-import { LayoutGrid } from '@/lib/lucide-react';
+import { memo, ReactNode, useEffect, useSyncExternalStore } from 'react';
+import { ChevronLeft, ChevronRight, LayoutGrid } from '@/lib/lucide-react';
 import { Button } from '@/components/ui/button';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
 import { SideRail } from './SideRail';
 import { MacFullscreenWindowControls } from './MacFullscreenWindowControls';
 import { AppZoomHud } from './AppZoomHud';
@@ -13,12 +14,19 @@ import {
 } from '@/components/ui/sidebar';
 import { useLocale } from '@/locales';
 import { useNativeBrowserBackdropRef } from '@/lib/nativeBrowserOverlay';
+import { isMacOSPlatform } from '@/lib/navigationInput';
+import type { NavigationCoordinator } from '@/lib/navigationCoordinator';
 
 interface AppLayoutProps {
   children: ReactNode;
   activeTab: string;
   onTabChange: (tab: string) => void;
   onTabPrefetch?: (tab: string) => void;
+  navigationCoordinator?: NavigationCoordinator;
+  canGoBack?: boolean;
+  canGoForward?: boolean;
+  onGoBack?: () => void;
+  onGoForward?: () => void;
   pageActions?: ReactNode;
   fullBleed?: boolean;
 }
@@ -28,6 +36,11 @@ export function AppLayout({
   activeTab,
   onTabChange,
   onTabPrefetch,
+  navigationCoordinator,
+  canGoBack = false,
+  canGoForward = false,
+  onGoBack,
+  onGoForward,
   pageActions,
   fullBleed = false,
 }: AppLayoutProps) {
@@ -42,6 +55,11 @@ export function AppLayout({
         activeTab={activeTab}
         onTabChange={onTabChange}
         onTabPrefetch={onTabPrefetch}
+        navigationCoordinator={navigationCoordinator}
+        canGoBack={canGoBack}
+        canGoForward={canGoForward}
+        onGoBack={onGoBack}
+        onGoForward={onGoForward}
         pageActions={pageActions}
         fullBleed={fullBleed}
       >
@@ -56,6 +74,11 @@ function AppLayoutBody({
   activeTab,
   onTabChange,
   onTabPrefetch,
+  navigationCoordinator,
+  canGoBack = false,
+  canGoForward = false,
+  onGoBack,
+  onGoForward,
   pageActions,
   fullBleed = false,
 }: AppLayoutProps) {
@@ -86,6 +109,13 @@ function AppLayoutBody({
   return (
     <>
       <AppNavigation activeTab={activeTab} onTabChange={onTabChange} onTabPrefetch={onTabPrefetch} />
+      <AppNavHistoryControls
+        navigationCoordinator={navigationCoordinator}
+        canGoBack={canGoBack}
+        canGoForward={canGoForward}
+        onGoBack={onGoBack}
+        onGoForward={onGoForward}
+      />
       <GlobalUpdateIndicator />
       <AppZoomHud />
 
@@ -176,3 +206,91 @@ function AppNavigation({ activeTab, onTabChange, onTabPrefetch }: Pick<AppLayout
     </Popover>
   );
 }
+
+const NOOP_NAV_SUBSCRIBE = () => () => {};
+const EMPTY_NAV_SNAPSHOT = { canGoBack: false, canGoForward: false };
+const GET_EMPTY_NAV_SNAPSHOT = () => EMPTY_NAV_SNAPSHOT;
+
+const AppNavHistoryControls = memo(function AppNavHistoryControls({
+  navigationCoordinator,
+  canGoBack: canGoBackProp = false,
+  canGoForward: canGoForwardProp = false,
+  onGoBack,
+  onGoForward,
+}: {
+  navigationCoordinator?: NavigationCoordinator;
+  canGoBack?: boolean;
+  canGoForward?: boolean;
+  onGoBack?: () => void;
+  onGoForward?: () => void;
+}) {
+  const snapshot = useSyncExternalStore(
+    navigationCoordinator ? navigationCoordinator.subscribe : NOOP_NAV_SUBSCRIBE,
+    navigationCoordinator ? navigationCoordinator.getSnapshot : GET_EMPTY_NAV_SNAPSHOT,
+  );
+  const canGoBack = navigationCoordinator ? snapshot.canGoBack : canGoBackProp;
+  const canGoForward = navigationCoordinator ? snapshot.canGoForward : canGoForwardProp;
+  const { t } = useLocale();
+  const isMac = isMacOSPlatform();
+  const backLabel = t('navigation.back');
+  const forwardLabel = t('navigation.forward');
+  const backShortcut = isMac ? '⌘[' : 'Alt+←';
+  const forwardShortcut = isMac ? '⌘]' : 'Alt+→';
+  const backTooltip = `${backLabel} (${backShortcut})`;
+  const forwardTooltip = `${forwardLabel} (${forwardShortcut})`;
+
+  return (
+    <TooltipProvider delayDuration={350}>
+      <div
+        data-tauri-drag-region
+        data-testid="app-nav-history-controls"
+        role="group"
+        aria-label={t('navigation.historyControls')}
+        className="app-nav-history-anchor absolute z-[120]"
+      >
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <span className="inline-flex" data-tauri-drag-region="false">
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon"
+                data-testid="nav-history-back"
+                aria-label={backLabel}
+                aria-disabled={!canGoBack}
+                disabled={!canGoBack}
+                title={backTooltip}
+                onClick={() => onGoBack?.()}
+                className="h-7 w-7 rounded-md border-none bg-transparent p-0 text-muted-foreground/75 shadow-none hover:bg-foreground/[0.06] hover:text-foreground active:scale-[0.96] disabled:pointer-events-none disabled:opacity-35"
+              >
+                <ChevronLeft className="h-[15px] w-[15px]" />
+              </Button>
+            </span>
+          </TooltipTrigger>
+          <TooltipContent side="bottom">{backTooltip}</TooltipContent>
+        </Tooltip>
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <span className="inline-flex" data-tauri-drag-region="false">
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon"
+                data-testid="nav-history-forward"
+                aria-label={forwardLabel}
+                aria-disabled={!canGoForward}
+                disabled={!canGoForward}
+                title={forwardTooltip}
+                onClick={() => onGoForward?.()}
+                className="h-7 w-7 rounded-md border-none bg-transparent p-0 text-muted-foreground/75 shadow-none hover:bg-foreground/[0.06] hover:text-foreground active:scale-[0.96] disabled:pointer-events-none disabled:opacity-35"
+              >
+                <ChevronRight className="h-[15px] w-[15px]" />
+              </Button>
+            </span>
+          </TooltipTrigger>
+          <TooltipContent side="bottom">{forwardTooltip}</TooltipContent>
+        </Tooltip>
+      </div>
+    </TooltipProvider>
+  );
+});

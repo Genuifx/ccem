@@ -76,6 +76,24 @@ async function harness({ loadedVersion = null } = {}) {
     replacePrecomputedProjectNodes: noop,
     workspaceModeRef: { current: 'history' },
     updateIsLoadingMessages: (loading) => { state.loading = loading; },
+    navigationCoordinator: undefined,
+    pendingSelectionRollbackRef: { current: null },
+    activeLiveRuntimeIdRef: { current: null },
+    historyDiagnosticsRef: { current: { messages: [], historyEvents: [] } },
+    segmentsRef: { current: [] },
+    activeSegmentRef: { current: null },
+    historyRouteResolutionStatusRef: { current: 'ready' },
+    historyRouteDraftRef: { current: {} },
+    selectedHistoryReadOnlyRef: { current: false },
+    selectedHistoryForceHistoryRef: { current: false },
+    historyTranscriptBackfillStateRef: { current: 'idle' },
+    openedArchivedSessionRef: { current: null },
+    archivedAtBySessionKeyRef: { current: {} },
+    getCachedConversationDetail: () => null,
+    isHiddenByArchive: () => false,
+    replaceSessions: noop,
+    restoreSelection: noop,
+    setSelectedHistoryReadOnly: noop,
     historySelectionRequestSeqRef: { current: 0 },
     splitRuntimeIdsRef: { current: [] },
     liveViews: [],
@@ -151,6 +169,7 @@ test('cold rows start a preview on click even if marking read never finishes', a
   const entry = { session: { runtime_id: 'live', is_active: true } };
   const requests = [];
   context.findLiveEntryForSession = () => entry;
+  context.findNativeHistorySessionForSession = async () => entry.session;
   context.markPetNotificationReadForSession = () => new Promise(() => {});
   context.getNativeSessionEvents = async (...args) => { requests.push(args); };
   const row = context.sessionsRef.current[0];

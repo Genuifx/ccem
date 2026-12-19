@@ -590,6 +590,51 @@
   --ccem-titlebar-height: 48px;
   --ccem-sidebar-toggle-size: 28px;
   --ccem-sidebar-toggle-gap: 4px;
+  --ccem-nav-history-gap: 2px;
+  --ccem-nav-history-button-gap: 2px;
+  --ccem-titlebar-control-max-size: 28px;
+  --ccem-titlebar-control-radius: 6px;
+  --ccem-titlebar-control-max-radius: 6px;
+  --ccem-titlebar-control-effective-radius: min(
+    var(--ccem-titlebar-control-radius),
+    var(--ccem-titlebar-control-max-radius)
+  );
+  --ccem-titlebar-gap-max: 4px;
+  --ccem-titlebar-tight-gap-max: 2px;
+  --ccem-titlebar-icon-size: 15px;
+  --ccem-titlebar-icon-max-size: 15px;
+  --ccem-titlebar-icon-effective-size: min(
+    var(--ccem-titlebar-icon-size),
+    var(--ccem-titlebar-icon-max-size)
+  );
+  --ccem-update-dot-size: 5px;
+  --ccem-update-dot-max-size: 5px;
+  --ccem-update-dot-effective-size: min(
+    var(--ccem-update-dot-size),
+    var(--ccem-update-dot-max-size)
+  );
+  --ccem-update-dot-offset: 0.5px;
+  --ccem-update-dot-max-offset: 0.5px;
+  --ccem-update-dot-effective-offset: min(
+    var(--ccem-update-dot-offset),
+    var(--ccem-update-dot-max-offset)
+  );
+  --ccem-titlebar-control-effective-size: min(
+    var(--ccem-sidebar-toggle-size),
+    var(--ccem-titlebar-control-max-size)
+  );
+  --ccem-titlebar-gap-effective: min(
+    var(--ccem-sidebar-toggle-gap),
+    var(--ccem-titlebar-gap-max)
+  );
+  --ccem-titlebar-tight-gap-effective: min(
+    var(--ccem-nav-history-gap),
+    var(--ccem-titlebar-tight-gap-max)
+  );
+  --ccem-nav-history-width: calc(
+    var(--ccem-titlebar-control-effective-size) * 2
+    + var(--ccem-titlebar-tight-gap-effective)
+  );
   --ccem-update-indicator-size: 28px;
   --ccem-update-indicator-gap: 0px;
   --ccem-sidebar-toggle-clearance: 10px;
@@ -598,6 +643,7 @@
   --ccem-window-controls-inset-left: 24px;
   --ccem-window-controls-size: 12px;
   --ccem-window-controls-half-size: 6px;
+  --ccem-window-controls-gap: 8px;
   --ccem-window-controls-top: calc(
     var(--ccem-titlebar-control-center-y) - var(--ccem-window-controls-half-size)
   );
@@ -608,21 +654,27 @@
   --ccem-update-indicator-slot: 0px;
   --ccem-sidebar-toggle-leading-space: calc(
     var(--ccem-window-controls-width, 0px)
-    + var(--ccem-sidebar-toggle-gap)
-    + var(--ccem-sidebar-toggle-size)
+    + var(--ccem-titlebar-gap-effective)
+    + var(--ccem-titlebar-control-effective-size)
+    + var(--ccem-titlebar-tight-gap-effective)
+    + var(--ccem-nav-history-width)
     + var(--ccem-update-indicator-slot)
   );
 }
 
 :root[data-update-indicator-visible='true'] {
   --ccem-update-indicator-slot: calc(
-    var(--ccem-update-indicator-gap) + var(--ccem-update-indicator-size)
+    var(--ccem-update-indicator-gap)
+    + min(var(--ccem-update-indicator-size), var(--ccem-titlebar-control-max-size))
   );
 }
 
 .app-sidebar-toggle-anchor {
   top: var(--ccem-titlebar-action-top);
-  left: calc(var(--ccem-window-controls-width, 0px) + var(--ccem-sidebar-toggle-gap));
+  left: calc(var(--ccem-window-controls-width, 0px) + var(--ccem-titlebar-gap-effective));
+  height: var(--ccem-sidebar-toggle-size);
+  display: flex;
+  align-items: center;
   pointer-events: auto;
   -webkit-app-region: no-drag;
 }
@@ -631,16 +683,73 @@
   -webkit-app-region: no-drag;
 }
 
+.app-nav-history-anchor {
+  top: var(--ccem-titlebar-action-top);
+  left: calc(
+    var(--ccem-window-controls-width, 0px)
+    + var(--ccem-titlebar-gap-effective)
+    + var(--ccem-titlebar-control-effective-size)
+    + var(--ccem-titlebar-tight-gap-effective)
+  );
+  height: var(--ccem-sidebar-toggle-size);
+  display: flex;
+  align-items: center;
+  gap: var(--ccem-titlebar-tight-gap-effective);
+  pointer-events: auto;
+}
+
+.app-nav-history-anchor button,
+.app-nav-history-anchor [data-tauri-drag-region='false'] {
+  -webkit-app-region: no-drag;
+}
+
 .app-update-indicator-anchor {
   top: var(--ccem-titlebar-action-top);
   left: calc(
     var(--ccem-window-controls-width, 0px)
-    + var(--ccem-sidebar-toggle-gap)
-    + var(--ccem-sidebar-toggle-size)
+    + var(--ccem-titlebar-gap-effective)
+    + var(--ccem-titlebar-control-effective-size)
+    + var(--ccem-titlebar-tight-gap-effective)
+    + var(--ccem-nav-history-width)
     + var(--ccem-update-indicator-gap)
   );
+  height: var(--ccem-sidebar-toggle-size);
+  display: flex;
+  align-items: center;
   pointer-events: auto;
   -webkit-app-region: no-drag;
+}
+
+.app-sidebar-toggle-anchor button,
+.app-nav-history-anchor button,
+.app-update-indicator-anchor .global-update-button,
+.workspace-titlebar-icon-btn {
+  width: var(--ccem-titlebar-control-effective-size);
+  height: var(--ccem-titlebar-control-effective-size);
+  border-radius: var(--ccem-titlebar-control-effective-radius);
+}
+
+.app-update-indicator-anchor .global-update-button {
+  overflow: visible;
+}
+
+.app-sidebar-toggle-anchor button svg,
+.app-nav-history-anchor button svg,
+.app-update-indicator-anchor .global-update-button svg,
+.workspace-titlebar-icon-btn svg {
+  width: var(--ccem-titlebar-icon-effective-size);
+  height: var(--ccem-titlebar-icon-effective-size);
+}
+
+.app-update-indicator-anchor .global-update-status-dot {
+  top: var(--ccem-update-dot-effective-offset);
+  right: var(--ccem-update-dot-effective-offset);
+  width: var(--ccem-update-dot-effective-size);
+  height: var(--ccem-update-dot-effective-size);
+}
+
+.workspace-titlebar-new-session-slot {
+  width: var(--ccem-titlebar-control-effective-size);
 }
 
 .app-update-indicator-anchor * {
@@ -654,7 +763,7 @@
   z-index: 130;
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--ccem-window-controls-gap);
   pointer-events: auto;
   -webkit-app-region: no-drag;
 }

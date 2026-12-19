@@ -1,4 +1,5 @@
 import {
+  type MutableRefObject,
   type PointerEvent as ReactPointerEvent,
   Suspense,
   lazy,
@@ -138,9 +139,12 @@ import { useNativeSurfaceOccluded } from '@/lib/nativeSurfaceOcclusion';
 import { createReentryGuard, type ReentryGuard } from '@/lib/asyncGuard';
 import { cn, getProjectName, truncatePath } from '@/lib/utils';
 import {
+  deleteCachedConversationDetail,
   fetchConversationDetail,
   fetchWorkspaceOverviewSnapshot,
+  getCachedConversationDetail,
   invalidateHistoryCache,
+  normalizeHistoryError,
 } from '@/features/conversations/historyData';
 import type {
   ConversationContentBlock,
@@ -290,6 +294,23 @@ import {
 } from '@/components/workspace/sessionLinks';
 import { buildPetNotificationId } from '@/lib/petNotifications';
 import type { PetOpenSessionRequest } from '@/types/pet';
+import {
+  createComposeNavEntry,
+  createSessionNavEntryFromHistory,
+  createSessionNavEntryFromNative,
+  type NavEntry,
+  type NavigationHistoryState,
+  type WorkspaceComposeTarget,
+  type WorkspaceSessionTarget,
+} from '@/lib/navigationHistory';
+import {
+  historySessionMatchesTarget,
+  nativeSessionMatchesTarget,
+  resolveWorkspaceSessionOptimisticTarget,
+  resolveWorkspaceSessionReplayTarget,
+  type NavigationCoordinator,
+} from '@/lib/navigationCoordinator';
+import type { WorkspaceNavigationBridge } from '@/App';
 
 const LazyHistoryDetail = lazy(async () =>
   import('@/components/workspace/WorkspaceConversationDetail').then((m) => ({
@@ -324,6 +345,25 @@ function isHiddenByArchive(
 ) {
   const archivedAt = archivedAtBySessionKey.get(`${session.source}:${session.id}`);
   return archivedAt !== undefined && session.timestamp <= archivedAt;
+}
+
+function isLiveSessionArchived(
+  archivedAtBySessionKey: ReadonlyMap<string, number>,
+  session: Pick<NativeSessionSummary, 'provider' | 'runtime_id' | 'provider_session_id' | 'updated_at'>,
+): boolean {
+  if (archivedAtBySessionKey.size === 0) return false;
+  const updatedMs = Date.parse(session.updated_at);
+  const ts = Number.isFinite(updatedMs) ? updatedMs : 0;
+  const candidateIds = [session.provider_session_id?.trim(), session.runtime_id].filter(
+    (id): id is string => Boolean(id),
+  );
+  for (const id of candidateIds) {
+    const archivedAt = archivedAtBySessionKey.get(`${session.provider}:${id}`);
+    if (archivedAt !== undefined && ts <= archivedAt) {
+      return true;
+    }
+  }
+  return false;
 }
 const NATIVE_ACTIVITY_CONFLICT_RETRY_MS = 3000;
 const NATIVE_ACTIVITY_CONFLICT_MAX_RETRIES = 10;
@@ -462,11 +502,31 @@ interface WorkspaceProps {
   isActive?: boolean;
   onNavigate: (tab: string) => void;
   onLaunchWithDir: (dir: string, client?: LaunchClient) => void;
-  composeSeed?: { id: number; value: string } | null;
-  petOpenRequest?: PetOpenSessionRequest | null;
+  composeSeed?: { id: number; value: string; navToken?: number } | null;
+  petOpenRequest?: (PetOpenSessionRequest & { navToken?: number }) | null;
   onPetOpenHandled?: () => void;
-  sessionLinkRequest?: { id: number; link: string } | null;
+  sessionLinkRequest?: { id: number; link: string; navToken?: number } | null;
   onSessionLinkHandled?: () => void;
+  navigationCoordinator?: NavigationCoordinator;
+  navigationBridgeRef?: MutableRefObject<WorkspaceNavigationBridge | null>;
+  onRevealWorkspace?: () => void;
+}
+
+interface PendingSelectionSnapshot {
+  workspaceMode: WorkspaceViewMode;
+  selectedKey: string | null;
+  activeLiveRuntimeId: string | null;
+  messages: ConversationMessageData[];
+  segments: HistorySegment[];
+  historyEvents: SessionEventRecord[];
+  activeSegment: number | null;
+  historyRouteResolutionStatus: HistoryRouteResolutionStatus;
+  historyRouteDraft: ComposerRouteDraft;
+  selectedHistoryReadOnly: boolean;
+  selectedHistoryForceHistory: boolean;
+  isLoadingMessages: boolean;
+  historyTranscriptBackfillState: WorkspaceTranscriptBackfillState;
+  openedArchivedSession: HistorySessionItem | null;
 }
 
 export function Workspace({
@@ -477,6 +537,9 @@ export function Workspace({
   onPetOpenHandled,
   sessionLinkRequest = null,
   onSessionLinkHandled,
+  navigationCoordinator,
+  navigationBridgeRef,
+  onRevealWorkspace,
 }: WorkspaceProps) {
   const { t } = useLocale();
   const {
@@ -562,11 +625,20 @@ export function Workspace({
   const [archivedAtBySessionKey, setArchivedAtBySessionKey] = useState<ReadonlyMap<string, number>>(
     () => new Map(),
   );
+  const archivedAtBySessionKeyRef = useRef<ReadonlyMap<string, number>>(archivedAtBySessionKey);
+  archivedAtBySessionKeyRef.current = archivedAtBySessionKey;
+  const archiveOverlayLoadedRef = useRef(false);
+  const [selectedHistoryReadOnly, setSelectedHistoryReadOnly] = useState(false);
+  const selectedHistoryReadOnlyRef = useRef(false);
+  selectedHistoryReadOnlyRef.current = selectedHistoryReadOnly;
+  const initialComposeNavTokenRef = useRef<number>(navigationCoordinator?.currentGeneration() ?? 0);
   const [isLoadingSessions, setIsLoadingSessions] = useState(true);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
   const [messages, setMessages] = useState<ConversationMessageData[]>([]);
   const [segments, setSegments] = useState<HistorySegment[]>([]);
+  const segmentsRef = useRef<HistorySegment[]>(segments);
+  segmentsRef.current = segments;
   const [historyEvents, setHistoryEvents] = useState<SessionEventRecord[]>([]);
   const historyDiagnosticsRef = useRef({ historyEvents, messages });
   historyDiagnosticsRef.current = { historyEvents, messages };
@@ -587,7 +659,24 @@ export function Workspace({
   }, false), []);
   const [historyTranscriptBackfillState, setHistoryTranscriptBackfillState] =
     useState<WorkspaceTranscriptBackfillState>('idle');
+  const historyTranscriptBackfillStateRef = useRef<WorkspaceTranscriptBackfillState>(
+    historyTranscriptBackfillState,
+  );
+  historyTranscriptBackfillStateRef.current = historyTranscriptBackfillState;
   const [activeSegment, setActiveSegment] = useState<number | null>(null);
+  const activeSegmentRef = useRef<number | null>(activeSegment);
+  activeSegmentRef.current = activeSegment;
+  const pendingSelectionRollbackRef = useRef<{
+    token: number;
+    snapshot: PendingSelectionSnapshot;
+    rollback: () => void;
+  } | null>(null);
+  const nativeListSnapshotSeqRef = useRef(0);
+  const selectedHistoryForceHistoryRef = useRef(false);
+  const composePromptEditSeqRef = useRef(0);
+  const composeRouteEditSeqRef = useRef(0);
+  const historyDraftEditSeqRef = useRef(0);
+  const historyRouteEditSeqByKeyRef = useRef<Map<string, number>>(new Map());
   const [isLoadingMessages, setIsLoadingMessages] = useState(false);
   const isLoadingMessagesRef = useRef(false);
   const [codexInstalled, setCodexInstalled] = useState(false);
@@ -617,7 +706,7 @@ export function Workspace({
   const [composeProvider, setComposeProvider] = useState<NativeProvider>(
     launchClient === 'codex' ? 'codex' : launchClient === 'agy' ? 'agy' : 'claude'
   );
-  const [composePrompt, setComposePrompt] = useState('');
+  const [, setComposePrompt] = useState('');
   const composePromptRef = useRef('');
   const composeHasDraftRef = useRef(false);
   const [composePromptRevision, setComposePromptRevision] = useState(0);
@@ -625,7 +714,7 @@ export function Workspace({
   const [composePlanModeEnabled, setComposePlanModeEnabled] = useState(false);
   const [composeRouteDraft, setComposeRouteDraft] = useState<ComposerRouteDraft>(createComposerRouteDraft);
   const composeRouteDraftRef = useRef<ComposerRouteDraft>(composeRouteDraft);
-  const [historyComposerText, setHistoryComposerText] = useState('');
+  const [, setHistoryComposerText] = useState('');
   const historyComposerTextRef = useRef('');
   const historyHasDraftRef = useRef(false);
   const [historyComposerRevision, setHistoryComposerRevision] = useState(0);
@@ -637,6 +726,7 @@ export function Workspace({
     useState<HistoryRouteResolutionStatus>('idle');
   const historyRouteResolutionStatusRef = useRef<HistoryRouteResolutionStatus>('idle');
   const historySelectionRequestSeqRef = useRef(0);
+  const optimisticRouteTokenRef = useRef<number | null>(null);
   const [historyEnv, setHistoryEnv] = useState('');
   const [historyPermMode, setHistoryPermMode] = useState<PermissionModeName>(permissionMode);
   const [composeEffort, setComposeEffort] = useState<EffortLevel>('max');
@@ -653,6 +743,8 @@ export function Workspace({
   const liveSessionsByRuntimeIdRef = useRef<WorkspaceLiveSessionsByRuntimeId>(liveSessionsByRuntimeId);
   const nativeSessionRestoreRequestSeqRef = useRef(0);
   const [activeLiveRuntimeId, setActiveLiveRuntimeId] = useState<string | null>(null);
+  const activeLiveRuntimeIdRef = useRef<string | null>(activeLiveRuntimeId);
+  activeLiveRuntimeIdRef.current = activeLiveRuntimeId;
   // Runtime ids shown together in split view. The layout survives opening a
   // non-member session and comes back when a member is focused again.
   const [splitRuntimeIds, setSplitRuntimeIds] = useState<string[]>([]);
@@ -713,6 +805,8 @@ export function Workspace({
   const pendingRefreshForceRef = useRef(false);
   const hasLoadedRef = useRef(false);
   const opencodeBootstrapRef = useRef(false);
+  const isActiveRef = useRef(isActive);
+  isActiveRef.current = isActive;
   const prevIsActiveRef = useRef(isActive);
   const selectedKeyRef = useRef<string | null>(null);
   const persistedGeneratedTitleKeysRef = useRef(new Set<string>());
@@ -724,6 +818,11 @@ export function Workspace({
     composeRouteDraftRef.current = next;
     setComposeRouteDraft(next);
   }, []);
+
+  const handleComposeRouteDraftChange = useCallback((next: ComposerRouteDraft) => {
+    composeRouteEditSeqRef.current += 1;
+    updateComposeRouteDraftState(next);
+  }, [updateComposeRouteDraftState]);
 
   const updateHistoryRouteDraftState = useCallback((next: ComposerRouteDraft) => {
     historyRouteDraftRef.current = next;
@@ -770,6 +869,7 @@ export function Workspace({
   }, [isActive, reviewOwnerKey, setWorkspaceReviewOpen, workspaceReviewOpen]);
 
   const handleComposePromptChange = useCallback((value: string) => {
+    composePromptEditSeqRef.current += 1;
     composePromptRef.current = value;
     const hasDraft = value.trim().length > 0;
     if (composeHasDraftRef.current !== hasDraft) {
@@ -785,6 +885,7 @@ export function Workspace({
   }, [handleComposePromptChange]);
 
   const handleHistoryComposerTextChange = useCallback((value: string) => {
+    historyDraftEditSeqRef.current += 1;
     historyComposerTextRef.current = value;
     const hasDraft = value.trim().length > 0;
     if (historyHasDraftRef.current !== hasDraft) {
@@ -934,16 +1035,26 @@ export function Workspace({
       return;
     }
     lastComposeSeedIdRef.current = composeSeed.id;
+    const seedToken = composeSeed.navToken;
+    if (seedToken !== undefined && navigationCoordinator && !navigationCoordinator.isCurrent(seedToken)) {
+      return;
+    }
+    const nextDir = composeDir || selectedWorkingDir || defaultWorkingDir || null;
     setWorkspaceMode('compose');
+    setSelectedKey(null);
+    selectedKeyRef.current = null;
+    setActiveLiveRuntimeId(null);
+    setSelectedHistoryReadOnly(false);
     resetComposePrompt(composeSeed.value);
     setComposePlanModeEnabled(false);
     // A seeded composer (/ccem-cron etc.) is a fresh Composer: routing opt-in
     // must not leak from a previous unsent draft.
     updateComposeRouteDraftState(createComposerRouteDraft());
-    if (!composeDir && (selectedWorkingDir || defaultWorkingDir)) {
-      setComposeDir(selectedWorkingDir || defaultWorkingDir || null);
+    if (!composeDir && nextDir) {
+      setComposeDir(nextDir);
     }
-  }, [composeDir, composeSeed, defaultWorkingDir, resetComposePrompt, selectedWorkingDir]);
+    navigationCoordinator?.recordNavigation(createComposeNavEntry(nextDir), seedToken);
+  }, [composeDir, composeSeed, defaultWorkingDir, navigationCoordinator, resetComposePrompt, selectedWorkingDir, updateComposeRouteDraftState]);
 
   const updateLiveSessionsByRuntimeId = useCallback((
     updater: (previous: WorkspaceLiveSessionsByRuntimeId) => WorkspaceLiveSessionsByRuntimeId,
@@ -999,6 +1110,20 @@ export function Workspace({
     return () => window.removeEventListener(SESSION_TITLE_UPDATED_EVENT, handleSessionTitleUpdated);
   }, [updateLiveSessionsByRuntimeId]);
 
+  // If a newer navigation invalidates an in-flight history selection (e.g. user
+  // switched to Settings while Claude route lookup was pending), roll back the
+  // cleared intermediate UI immediately so returning to Workspace is never stuck.
+  useEffect(() => {
+    if (!navigationCoordinator) return;
+    return navigationCoordinator.subscribe(() => {
+      const pending = pendingSelectionRollbackRef.current;
+      if (pending && !navigationCoordinator.isCurrent(pending.token)) {
+        pendingSelectionRollbackRef.current = null;
+        pending.rollback();
+      }
+    });
+  }, [navigationCoordinator]);
+
   const upsertLiveSessionEntry = useCallback((
     session: NativeSessionSummary,
     options: {
@@ -1014,10 +1139,85 @@ export function Workspace({
     if (session.router) {
       setSessionRouter(session.runtime_id, session.router);
     }
+    // Bump authoritative list sequence whenever a new live runtime is added so
+    // any older in-flight `listNativeSessions()` response cannot prune it.
+    if (!liveSessionsByRuntimeIdRef.current[session.runtime_id]) {
+      nativeListSnapshotSeqRef.current += 1;
+    }
+    navigationCoordinator?.observeNativeSummaries([session]);
     updateLiveSessionsByRuntimeId((previous) =>
       upsertWorkspaceLiveSessionEntry(previous, session, options)
     );
-  }, [setSessionRouter, updateLiveSessionsByRuntimeId]);
+  }, [navigationCoordinator, setSessionRouter, updateLiveSessionsByRuntimeId]);
+
+  // Synchronize in-memory live summaries against an authoritative
+  // `listNativeSessions()` response so stopped or removed runtimes never remain
+  // stale active entries across ProjectTree clicks, deep links, or pet open.
+  // Only prunes runtimes that already existed in `baselineRuntimeIds` when the
+  // request began so concurrently created runtimes are never erased.
+  const reconcileLiveSessionsFromAuthoritativeList = useCallback((
+    nativeSessions: readonly NativeSessionSummary[],
+    baselineRuntimeIds?: ReadonlySet<string>,
+  ) => {
+    navigationCoordinator?.observeNativeSummaries(nativeSessions);
+    const byRuntimeId = new Map(nativeSessions.map((s) => [s.runtime_id, s]));
+    const splitSet = new Set(splitRuntimeIdsRef.current);
+    updateLiveSessionsByRuntimeId((previous) => {
+      let changed = false;
+      const next: WorkspaceLiveSessionsByRuntimeId = {};
+      for (const [runtimeId, entry] of Object.entries(previous)) {
+        const authoritative = byRuntimeId.get(runtimeId);
+        if (authoritative) {
+          if (
+            authoritative.is_active !== entry.session.is_active
+            || authoritative.status !== entry.session.status
+            || authoritative.updated_at !== entry.session.updated_at
+            || authoritative.provider_session_id !== entry.session.provider_session_id
+            || authoritative.codex_isolated !== entry.session.codex_isolated
+          ) {
+            changed = true;
+            next[runtimeId] = { ...entry, session: authoritative };
+          } else {
+            next[runtimeId] = entry;
+          }
+        } else if (splitSet.has(runtimeId)) {
+          if (entry.session.is_active || entry.session.status !== 'stopped') {
+            changed = true;
+            next[runtimeId] = {
+              ...entry,
+              session: { ...entry.session, is_active: false, status: 'stopped' },
+            };
+          } else {
+            next[runtimeId] = entry;
+          }
+        } else if (baselineRuntimeIds && !baselineRuntimeIds.has(runtimeId)) {
+          // Runtime was created after this list request started; keep it intact.
+          next[runtimeId] = entry;
+        } else {
+          // Prune runtime absent from authoritative backend list so stale
+          // active summaries can never resurrect on subsequent clicks/links.
+          changed = true;
+        }
+      }
+      return changed ? next : previous;
+    });
+  }, [navigationCoordinator, updateLiveSessionsByRuntimeId]);
+
+  const fetchAuthoritativeNativeSessions = useCallback(async (
+    shouldReconcile?: () => boolean,
+  ): Promise<NativeSessionSummary[]> => {
+    const requestSeq = ++nativeListSnapshotSeqRef.current;
+    const baselineRuntimeIds = new Set(Object.keys(liveSessionsByRuntimeIdRef.current));
+    const nativeSessions = await listNativeSessions();
+    navigationCoordinator?.observeNativeSummaries(nativeSessions);
+    if (
+      requestSeq === nativeListSnapshotSeqRef.current
+      && (shouldReconcile ? shouldReconcile() : true)
+    ) {
+      reconcileLiveSessionsFromAuthoritativeList(nativeSessions, baselineRuntimeIds);
+    }
+    return nativeSessions;
+  }, [listNativeSessions, navigationCoordinator, reconcileLiveSessionsFromAuthoritativeList]);
 
   const restoreNativeSessions = useCallback(async ({
     restorePersistedSelection = true,
@@ -1025,12 +1225,19 @@ export function Workspace({
     restorePersistedSelection?: boolean;
   } = {}) => {
     const requestSeq = ++nativeSessionRestoreRequestSeqRef.current;
+    // Cold-start persisted restore must only take over while the app is STILL
+    // at mount-time initial generation (0). If the user already navigated away
+    // during the deferred startup window, never hijack their screen or stack.
+    const restoreNavToken = initialComposeNavTokenRef.current;
     const persistedRuntimeId = localStorage.getItem(ACTIVE_LIVE_RUNTIME_STORAGE_KEY);
     const persistedRuntimeIds = readPersistedLiveRuntimeIds();
     const requestBaseline = liveSessionsByRuntimeIdRef.current;
 
     try {
       const nativeSessions = await listNativeSessions();
+      // Always backfill runtime -> providerSessionId identities from raw summaries
+      // BEFORE stopped runtimes are filtered out.
+      navigationCoordinator?.observeNativeSummaries(nativeSessions);
       // Seed per-session router state from the summaries so the chip/pill render
       // correct state immediately (before any event fires or popover is opened).
       for (const ns of nativeSessions) {
@@ -1050,13 +1257,20 @@ export function Workspace({
       if (Object.keys(reconciledSessions).length === 0) {
         localStorage.removeItem(ACTIVE_LIVE_RUNTIME_STORAGE_KEY);
         localStorage.removeItem(LIVE_RUNTIME_SET_STORAGE_KEY);
-        if (restorePersistedSelection) {
+        if (
+          restorePersistedSelection
+          && (!navigationCoordinator || navigationCoordinator.isCurrent(restoreNavToken))
+        ) {
           setActiveLiveRuntimeId(null);
         }
         return;
       }
 
       if (!restorePersistedSelection || !persistedRuntimeId) {
+        return;
+      }
+
+      if (navigationCoordinator && !navigationCoordinator.isCurrent(restoreNavToken)) {
         return;
       }
 
@@ -1071,6 +1285,10 @@ export function Workspace({
       setComposeDir(target.project_dir);
       setSelectedWorkingDir(target.project_dir);
       setWorkspaceMode('live');
+      navigationCoordinator?.replaceCurrent(
+        createSessionNavEntryFromNative(target),
+        restoreNavToken,
+      );
     } catch (error) {
       if (requestSeq === nativeSessionRestoreRequestSeqRef.current) {
         console.error('Failed to restore native workspace sessions:', error);
@@ -1080,7 +1298,7 @@ export function Workspace({
         setHasAttemptedNativeSessionRestore(true);
       }
     }
-  }, [listNativeSessions, setSelectedWorkingDir, updateLiveSessionsByRuntimeId]);
+  }, [listNativeSessions, navigationCoordinator, setSelectedWorkingDir, setSessionRouter, updateLiveSessionsByRuntimeId]);
 
   useEffect(() => {
     if (
@@ -1298,6 +1516,10 @@ export function Workspace({
         showLoading?: boolean;
         nativeHistorySession?: NativeSessionSummary | null;
         preserveActiveRequest?: boolean;
+        prefetchedProviderHistory?: {
+          messages: ConversationMessageData[];
+          segments: HistorySegment[];
+        };
       } = {}
     ) => {
       const {
@@ -1378,10 +1600,12 @@ export function Workspace({
           };
           const canPreview = showLoading && resetBeforeLoad;
           const previewTimer = canPreview ? setTimeout(loadPreview, 80) : undefined;
-          let providerHistory: Awaited<ReturnType<typeof fetchConversationDetail>> | null = null;
+          let providerHistory = options.prefetchedProviderHistory ?? null;
           let providerHistoryError: unknown = null;
           try {
-            providerHistory = await fetchConversationDetail(session);
+            if (!providerHistory) {
+              providerHistory = await fetchConversationDetail(session);
+            }
           } catch (error) {
             providerHistoryError = error;
           } finally {
@@ -1654,12 +1878,10 @@ export function Workspace({
       return;
     }
 
-    void refreshWorkspaceData({
-      force: true,
-      silent: true,
-      includeSelectedConversation: true,
-    });
-  }, [isActive, refreshWorkspaceData]);
+    // Reuse the fresh frontend snapshot cache and defer refresh slightly off
+    // the tab-switch paint frame so returning to Workspace stays instantaneous.
+    scheduleWorkspaceRefresh(220, false);
+  }, [isActive, scheduleWorkspaceRefresh]);
 
   useEffect(() => {
     if (!isActive) {
@@ -2074,11 +2296,15 @@ export function Workspace({
   useEffect(() => {
     void getSessionArchiveOverlay()
       .then((entries) => {
+        archiveOverlayLoadedRef.current = true;
         setArchivedAtBySessionKey(new Map(
           entries.map((entry) => [`${entry.source}:${entry.sessionId}`, entry.archivedAt]),
         ));
       })
-      .catch((error) => console.error('Failed to load session archive overlay:', error));
+      .catch((error) => {
+        archiveOverlayLoadedRef.current = false;
+        console.error('Failed to load session archive overlay:', error);
+      });
   }, []);
 
   // Live native sessions keep their launch dir in project_dir. When the
@@ -2281,15 +2507,16 @@ export function Workspace({
 
   const findNativeHistorySessionForSession = useCallback(async (
     session: HistorySessionItem,
+    shouldReconcile?: () => boolean,
   ): Promise<NativeSessionSummary | null> => {
     const runtimeId = decorationsBySessionKey[toSessionKey(session)]?.runtimeId;
-    const nativeSessions = await listNativeSessions();
+    const nativeSessions = await fetchAuthoritativeNativeSessions(shouldReconcile);
     return sortNativeSessionsByUpdatedAt(
       nativeSessions.filter((nativeSession) =>
         nativeSessionMatchesHistorySession(nativeSession, session, runtimeId)
       ),
     )[0] ?? null;
-  }, [decorationsBySessionKey, listNativeSessions]);
+  }, [decorationsBySessionKey, fetchAuthoritativeNativeSessions]);
 
   const markPetNotificationReadForSession = useCallback(async (
     session: HistorySessionItem,
@@ -2331,6 +2558,28 @@ export function Workspace({
   }, [activeLiveEntry, hydrateLiveEntryFromHistory, shouldHydrateLiveEntryFromHistory]);
 
   const effectiveComposeDir = composeDir || selectedWorkingDir || defaultWorkingDir || null;
+  const effectiveComposeDirRef = useRef<string | null>(effectiveComposeDir);
+  effectiveComposeDirRef.current = effectiveComposeDir;
+
+  // Cold-start Compose dir hydration: keep the initial stack entry aligned with
+  // the real resolved working directory as long as no user navigation occurred.
+  useEffect(() => {
+    if (!navigationCoordinator || workspaceMode !== 'compose') {
+      return;
+    }
+    if (!navigationCoordinator.isCurrent(initialComposeNavTokenRef.current)) {
+      return;
+    }
+    // Restoring a live session can update the working directory before React
+    // commits the mode change. A late Compose effect must not replace that entry.
+    const { entries, index } = navigationCoordinator.getState();
+    const current = entries[index];
+    if (current?.kind !== 'workspace' || current.target.mode !== 'compose') return;
+    navigationCoordinator.replaceCurrent(
+      createComposeNavEntry(effectiveComposeDir),
+      initialComposeNavTokenRef.current,
+    );
+  }, [effectiveComposeDir, navigationCoordinator, workspaceMode]);
   const composeRecoveryDraftKey = recoveryDraftKey('compose', composeProvider, effectiveComposeDir ?? '');
   useEffect(() => {
     const recovered = readRecoveryDraft(composeRecoveryDraftKey, isRecoveringWebcontent());
@@ -2659,38 +2908,170 @@ export function Workspace({
     [],
   );
 
+  const restoreSelection = useCallback((inheritedSnapshot: PendingSelectionSnapshot) => {
+    conversationRequestSeqRef.current += 1;
+    conversationLoadAbortRef.current?.abort();
+    selectedKeyRef.current = inheritedSnapshot.selectedKey;
+    workspaceModeRef.current = inheritedSnapshot.workspaceMode;
+    activeLiveRuntimeIdRef.current = inheritedSnapshot.activeLiveRuntimeId;
+    historyDiagnosticsRef.current = {
+      historyEvents: inheritedSnapshot.historyEvents,
+      messages: inheritedSnapshot.messages,
+    };
+    segmentsRef.current = inheritedSnapshot.segments;
+    activeSegmentRef.current = inheritedSnapshot.activeSegment;
+    historyTranscriptBackfillStateRef.current = inheritedSnapshot.historyTranscriptBackfillState;
+    selectedHistoryReadOnlyRef.current = inheritedSnapshot.selectedHistoryReadOnly;
+    selectedHistoryForceHistoryRef.current = inheritedSnapshot.selectedHistoryForceHistory;
+    openedArchivedSessionRef.current = inheritedSnapshot.openedArchivedSession;
+    replaceSessions(sessionsRef.current);
+    setSelectedKey(inheritedSnapshot.selectedKey);
+    setWorkspaceMode(inheritedSnapshot.workspaceMode);
+    setActiveLiveRuntimeId(inheritedSnapshot.activeLiveRuntimeId);
+    setMessages(inheritedSnapshot.messages);
+    setSegments(inheritedSnapshot.segments);
+    setHistoryEvents(inheritedSnapshot.historyEvents);
+    setActiveSegment(inheritedSnapshot.activeSegment);
+    setHistoryTranscriptBackfillState(inheritedSnapshot.historyTranscriptBackfillState);
+    updateHistoryRouteResolutionStatus(inheritedSnapshot.historyRouteResolutionStatus);
+    updateHistoryRouteDraftState(inheritedSnapshot.historyRouteDraft);
+    setSelectedHistoryReadOnly(inheritedSnapshot.selectedHistoryReadOnly);
+    updateIsLoadingMessages(inheritedSnapshot.isLoadingMessages);
+  }, [replaceSessions, updateHistoryRouteDraftState, updateHistoryRouteResolutionStatus, updateIsLoadingMessages]);
+
   const handleSelect = useCallback(
     async (
       session: HistorySessionItem,
       options?: {
         forceHistory?: boolean;
+        skipLiveCheck?: boolean;
+        retainSession?: boolean;
         nativeHistorySession?: NativeSessionSummary | null;
+        recordHistory?: boolean;
+        navigationToken?: number;
+        readOnly?: boolean;
+        rollbackSnapshotOverride?: PendingSelectionSnapshot;
+        onRollback?: () => void;
+        prefetchedDetail?: {
+          messages: ConversationMessageData[];
+          segments: HistorySegment[];
+        };
       },
     ) => {
+      if (
+        options?.navigationToken !== undefined
+        && navigationCoordinator
+        && !navigationCoordinator.isCurrent(options.navigationToken)
+      ) {
+        return;
+      }
+
+      // Preserve the last fully committed UI snapshot across consecutive
+      // pending selections (A -> B pending -> C pending -> Settings) so
+      // canceling C rolls back to committed A instead of B's cleared shell.
+      const inheritedSnapshot: PendingSelectionSnapshot =
+        options?.rollbackSnapshotOverride
+        ?? pendingSelectionRollbackRef.current?.snapshot
+        ?? {
+          workspaceMode: workspaceModeRef.current,
+          selectedKey: selectedKeyRef.current,
+          activeLiveRuntimeId: activeLiveRuntimeIdRef.current,
+          messages: historyDiagnosticsRef.current.messages,
+          segments: segmentsRef.current,
+          historyEvents: historyDiagnosticsRef.current.historyEvents,
+          activeSegment: activeSegmentRef.current,
+          historyRouteResolutionStatus: historyRouteResolutionStatusRef.current,
+          historyRouteDraft: historyRouteDraftRef.current,
+          selectedHistoryReadOnly: selectedHistoryReadOnlyRef.current,
+          selectedHistoryForceHistory: selectedHistoryForceHistoryRef.current,
+          isLoadingMessages: isLoadingMessagesRef.current,
+          historyTranscriptBackfillState: historyTranscriptBackfillStateRef.current,
+          openedArchivedSession: openedArchivedSessionRef.current,
+        };
+      // Detach any prior pending rollback before beginNavigation() notifies
+      // subscribers so it cannot clobber refs mid-tick before we register ours.
+      pendingSelectionRollbackRef.current = null;
+
+      const shouldRecordHistory = options?.recordHistory !== false;
+      const navToken = shouldRecordHistory
+        ? (options?.navigationToken ?? navigationCoordinator?.beginNavigation())
+        : options?.navigationToken;
+      if (navToken !== undefined && navigationCoordinator && !navigationCoordinator.isCurrent(navToken)) {
+        return;
+      }
+
       const key = toSessionKey(session);
       const selectionRequestSeq = ++historySelectionRequestSeqRef.current;
       const requiresRouteResolution = session.source === 'claude';
+      const rollbackPendingSelection = () => {
+        if (
+          historySelectionRequestSeqRef.current !== selectionRequestSeq
+          || selectedKeyRef.current !== key
+        ) {
+          return;
+        }
+        restoreSelection(inheritedSnapshot);
+        options?.onRollback?.();
+      };
+      const clearPendingRollback = () => {
+        if (pendingSelectionRollbackRef.current?.token === navToken) {
+          pendingSelectionRollbackRef.current = null;
+        }
+      };
+
+      const cachedDetail = options?.prefetchedDetail ?? getCachedConversationDetail(session);
+      const nextReadOnly = Boolean(
+        options?.readOnly
+        || session.archived
+        || isHiddenByArchive(archivedAtBySessionKeyRef.current, session),
+      );
+      setSelectedHistoryReadOnly(nextReadOnly);
       updateHistoryRouteResolutionStatus(requiresRouteResolution ? 'resolving' : 'ready');
       // Invalidate any transcript request started by the previously selected
       // session before awaiting native/history lookups for this one. Without
       // this, a slow A request can still overwrite B after B becomes live.
       conversationRequestSeqRef.current += 1;
       conversationLoadAbortRef.current?.abort();
-      // Clear A synchronously as soon as B is selected. Merely invalidating
-      // A's request is not enough: its already-rendered transcript would sit
-      // under B's title while B's native lookup is pending (or if it fails).
-      setMessages([]);
-      setSegments([]);
-      setHistoryEvents([]);
-      setHistoryTranscriptBackfillState('idle');
-      setActiveSegment(null);
-      updateIsLoadingMessages(true);
+      if (cachedDetail) {
+        // Bounded LRU cache hit: paint immediately with zero white flash while
+        // authoritative metadata/incremental refresh proceeds seamlessly.
+        setMessages(cachedDetail.messages);
+        setSegments(cachedDetail.segments);
+        setHistoryEvents([]);
+        setHistoryTranscriptBackfillState('idle');
+        setActiveSegment(null);
+        updateIsLoadingMessages(false);
+      } else {
+        // Clear A synchronously as soon as an uncached B is selected so A's
+        // transcript never sits under B's title while B loads.
+        setMessages([]);
+        setSegments([]);
+        setHistoryEvents([]);
+        setHistoryTranscriptBackfillState('idle');
+        setActiveSegment(null);
+        updateIsLoadingMessages(true);
+      }
       const selectionIsCurrent = () =>
         historySelectionRequestSeqRef.current === selectionRequestSeq
-        && selectedKeyRef.current === key;
+        && selectedKeyRef.current === key
+        && (navToken === undefined || !navigationCoordinator || navigationCoordinator.isCurrent(navToken));
       setSelectedKey(key);
       selectedKeyRef.current = key;
+      if (
+        options?.retainSession
+        || !sessionsRef.current.some((candidate) => toSessionKey(candidate) === key)
+      ) {
+        openedArchivedSessionRef.current = session;
+        replaceSessions(sessionsRef.current);
+      }
       setSelectedHistoryNativeRuntimeId(null);
+      if (navToken !== undefined && navigationCoordinator) {
+        pendingSelectionRollbackRef.current = {
+          token: navToken,
+          snapshot: inheritedSnapshot,
+          rollback: rollbackPendingSelection,
+        };
+      }
 
       // Apply the user's unsubmitted per-history choice synchronously with
       // selection. If none exists, start off until the authoritative native
@@ -2701,7 +3082,10 @@ export function Workspace({
 
       // The native lookup scans all records. Reuse its authoritative result
       // (including an explicit null) for both restoration and history routing.
-      const known = options?.forceHistory ? null : findLiveEntryForSession(session)?.session;
+      const preferLive = !options?.forceHistory && !options?.skipLiveCheck;
+      const known = preferLive && options?.nativeHistorySession === undefined
+        ? findLiveEntryForSession(session)?.session
+        : null;
       let liveSession = known && (
         canRestoreWorkspaceLiveSession(known)
         // An ended split member stays in its pane (it resumes on send).
@@ -2709,19 +3093,26 @@ export function Workspace({
       ) ? known : null;
       let nativeHistoryLookupFailed = false;
       const nativeHistorySession = !liveSession && options?.nativeHistorySession === undefined
-        ? await findNativeHistorySessionForSession(session).catch((error) => {
+        ? await findNativeHistorySessionForSession(session, selectionIsCurrent).catch((error) => {
           nativeHistoryLookupFailed = true;
           console.error('Failed to resolve routed history state:', error);
           return null;
         })
         : options?.nativeHistorySession ?? null;
-      if (!selectionIsCurrent()) return;
-      if (!options?.forceHistory && !known && nativeHistorySession
+      if (!selectionIsCurrent()) {
+        clearPendingRollback();
+        rollbackPendingSelection();
+        return;
+      }
+      if (preferLive && !liveSession && nativeHistorySession
         && canRestoreWorkspaceLiveSession(nativeHistorySession)) {
         liveSession = nativeHistorySession;
         upsertLiveSessionEntry(liveSession);
       }
       if (liveSession) {
+        clearPendingRollback();
+        selectedHistoryForceHistoryRef.current = false;
+        setSelectedHistoryReadOnly(false);
         const runtimeId = liveSession.runtime_id;
         if (!liveViews.some((view) => view.session.runtime_id === runtimeId)) {
           primeInitialTranscriptReplay(runtimeId, () =>
@@ -2734,10 +3125,27 @@ export function Workspace({
         setComposeDir(liveSession.project_dir);
         setSelectedWorkingDir(liveSession.project_dir);
         setWorkspaceMode('live');
+        if (shouldRecordHistory) {
+          navigationCoordinator?.recordNavigation(createSessionNavEntryFromNative(liveSession), navToken);
+        }
         void markPetNotificationReadForSession(session, liveSession);
+        // Cached runtimes paint immediately. Reuse the single authoritative
+        // lookup on a downgrade instead of scanning every record a second time.
+        if (known === liveSession && !splitRuntimeIdsRef.current.includes(runtimeId)) {
+          void findNativeHistorySessionForSession(session, selectionIsCurrent).then((current) => {
+            if (!selectionIsCurrent()) return;
+            if (current?.runtime_id === runtimeId && canRestoreWorkspaceLiveSession(current)) return;
+            return handleSelectRef.current(session, {
+              nativeHistorySession: current,
+              navigationToken: navToken,
+              recordHistory: false,
+            });
+          }).catch((error) => console.error('Failed to verify selected live session:', error));
+        }
         return;
       }
 
+      selectedHistoryForceHistoryRef.current = Boolean(options?.forceHistory);
       void markPetNotificationReadForSession(session, known);
       const historyBrowserAgentSessionId = resolveHistoryBrowserAgentSessionId(
         session,
@@ -2751,6 +3159,19 @@ export function Workspace({
         setSelectedHistoryNativeRuntimeId(nativeHistorySession.runtime_id);
       }
 
+      const recordHistoryNavEntry = () => {
+        if (!shouldRecordHistory) return;
+        navigationCoordinator?.recordNavigation(
+          createSessionNavEntryFromHistory(session, {
+            runtimeId: nativeHistorySession?.runtime_id ?? null,
+            providerSessionId: nativeHistorySession?.provider_session_id ?? session.id,
+            forceHistory: options?.forceHistory,
+            archived: nextReadOnly && Boolean(session.archived || isHiddenByArchive(archivedAtBySessionKeyRef.current, session)),
+          }),
+          navToken,
+        );
+      };
+
       if (requiresRouteResolution && nativeHistoryLookupFailed) {
         updateHistoryRouteResolutionStatus('failed');
         setWorkspaceMode('history');
@@ -2759,6 +3180,13 @@ export function Workspace({
           resetBeforeLoad: true,
           showLoading: true,
         });
+        if (selectionIsCurrent()) {
+          clearPendingRollback();
+          recordHistoryNavEntry();
+        } else {
+          clearPendingRollback();
+          rollbackPendingSelection();
+        }
         return;
       }
 
@@ -2780,11 +3208,37 @@ export function Workspace({
 
       updateHistoryRouteResolutionStatus('ready');
       setWorkspaceMode('history');
+      if (options?.prefetchedDetail) {
+        setMessages(options.prefetchedDetail.messages);
+        setSegments(options.prefetchedDetail.segments);
+        loadedConversationVersionRef.current = toLoadedHistorySessionVersion(session);
+        updateIsLoadingMessages(false);
+        clearPendingRollback();
+        recordHistoryNavEntry();
+        if (nativeHistorySession) {
+          // Backfill supplementary native events in the background so replay
+          // commits UI and coordinator cursor atomically without a desync window.
+          void loadConversation(session, {
+            resetBeforeLoad: false,
+            showLoading: false,
+            nativeHistorySession,
+            prefetchedProviderHistory: options.prefetchedDetail,
+          });
+        }
+        return;
+      }
       await loadConversation(session, {
-        resetBeforeLoad: true,
-        showLoading: true,
+        resetBeforeLoad: !cachedDetail,
+        showLoading: !cachedDetail,
         nativeHistorySession,
       });
+      if (selectionIsCurrent()) {
+        clearPendingRollback();
+        recordHistoryNavEntry();
+      } else {
+        clearPendingRollback();
+        rollbackPendingSelection();
+      }
     },
     [
       findLiveEntryForSession,
@@ -2793,6 +3247,9 @@ export function Workspace({
       getNativeSessionEvents,
       loadConversation,
       markPetNotificationReadForSession,
+      navigationCoordinator,
+      replaceSessions,
+      restoreSelection,
       setSelectedWorkingDir,
       t,
       upsertLiveSessionEntry,
@@ -2802,7 +3259,18 @@ export function Workspace({
     ]
   );
 
-  const selectNativeSessionSummary = useCallback((session: NativeSessionSummary) => {
+  const selectNativeSessionSummary = useCallback((
+    session: NativeSessionSummary,
+    options?: { recordHistory?: boolean; navigationToken?: number },
+  ) => {
+    const shouldRecordHistory = options?.recordHistory !== false;
+    const navToken = shouldRecordHistory
+      ? (options?.navigationToken ?? navigationCoordinator?.beginNavigation())
+      : options?.navigationToken;
+    if (navToken !== undefined && navigationCoordinator && !navigationCoordinator.isCurrent(navToken)) {
+      return;
+    }
+
     const existingEntry = liveSessionsByRuntimeIdRef.current[session.runtime_id];
     upsertLiveSessionEntry(session, {
       initialPrompt: existingEntry?.initialPrompt ?? null,
@@ -2822,11 +3290,16 @@ export function Workspace({
       setSelectedKey(nextKey);
     }
 
+    selectedHistoryForceHistoryRef.current = false;
+    setSelectedHistoryReadOnly(false);
     setActiveLiveRuntimeId(session.runtime_id);
     setComposeDir(session.project_dir);
     setSelectedWorkingDir(session.project_dir);
     setWorkspaceMode('live');
-  }, [setSelectedWorkingDir, upsertLiveSessionEntry]);
+    if (shouldRecordHistory) {
+      navigationCoordinator?.recordNavigation(createSessionNavEntryFromNative(session), navToken);
+    }
+  }, [navigationCoordinator, setSelectedWorkingDir, upsertLiveSessionEntry]);
 
   // A session joins as a live pane when it has a native record: a restorable
   // runtime, or an ended one whose composer resumes it. Otherwise it joins as
@@ -2846,7 +3319,9 @@ export function Workspace({
     }
     if (session.source !== 'claude' && session.source !== 'codex' && session.source !== 'agy') return null;
     const paneId = toSplitHistoryPaneId(toSessionKey(session));
-    setSplitHistorySessions((current) => ({ ...current, [paneId]: session }));
+    const nextHistoryMap = { ...splitHistorySessionsRef.current, [paneId]: session };
+    splitHistorySessionsRef.current = nextHistoryMap;
+    setSplitHistorySessions(nextHistoryMap);
     return paneId;
   }, [
     findLiveEntryForSession,
@@ -2854,6 +3329,22 @@ export function Workspace({
     hydrateLiveEntryFromHistory,
     upsertLiveSessionEntry,
   ]);
+
+  const getNavEntryForSplitPane = useCallback((paneId: string): NavEntry | null => {
+    const historySession = splitHistorySessionsRef.current[paneId];
+    if (historySession) {
+      return createSessionNavEntryFromHistory(historySession, {
+        archived: Boolean(
+          historySession.archived || isHiddenByArchive(archivedAtBySessionKeyRef.current, historySession),
+        ),
+      });
+    }
+    const liveEntry = liveSessionsByRuntimeIdRef.current[paneId];
+    if (liveEntry) {
+      return createSessionNavEntryFromNative(liveEntry.session);
+    }
+    return null;
+  }, []);
 
   const focusSplitPane = useCallback((paneId: string) => {
     setActiveLiveRuntimeId(paneId);
@@ -2865,8 +3356,20 @@ export function Workspace({
     }
   }, []);
 
+  const focusSplitPaneWithHistory = useCallback((paneId: string) => {
+    focusSplitPane(paneId);
+    const entry = getNavEntryForSplitPane(paneId);
+    if (entry) {
+      navigationCoordinator?.recordNavigation(entry);
+    }
+  }, [focusSplitPane, getNavEntryForSplitPane, navigationCoordinator]);
+
   const handleToggleSplitSession = useCallback(async (session: HistorySessionItem) => {
+    const navToken = navigationCoordinator?.beginNavigation();
     const paneId = await resolveSplitPaneForSession(session);
+    if (navToken !== undefined && navigationCoordinator && !navigationCoordinator.isCurrent(navToken)) {
+      return;
+    }
     if (!paneId) {
       toast.info(t('workspace.historyContinueUnsupported'));
       return;
@@ -2880,7 +3383,7 @@ export function Workspace({
     // Nothing on screen to pair with: a lone history pane would never render
     // (split needs two), so just open the session the normal way.
     if (result.kind === 'added' && result.paneIds.length < 2 && isSplitHistoryPaneId(paneId)) {
-      void handleSelect(session);
+      void handleSelect(session, { navigationToken: navToken });
       return;
     }
     setSplitRuntimeIds(result.paneIds);
@@ -2894,17 +3397,33 @@ export function Workspace({
     if (nextActive) {
       focusSplitPane(nextActive);
       setWorkspaceMode('live');
+      const nextEntry = getNavEntryForSplitPane(nextActive);
+      if (nextEntry) {
+        navigationCoordinator?.recordNavigation(nextEntry, navToken);
+      }
     }
-  }, [activeLiveRuntimeId, focusSplitPane, handleSelect, resolveSplitPaneForSession, splitRuntimeIds, t, workspaceMode]);
+  }, [
+    activeLiveRuntimeId,
+    focusSplitPane,
+    getNavEntryForSplitPane,
+    handleSelect,
+    navigationCoordinator,
+    resolveSplitPaneForSession,
+    splitRuntimeIds,
+    t,
+    workspaceMode,
+  ]);
 
   const handleCloseSplitPane = useCallback((paneId: string) => {
     const nextActive = focusAfterClosingPane(splitRuntimeIds, paneId, activeLiveRuntimeId);
-    if (nextActive && nextActive !== activeLiveRuntimeId) focusSplitPane(nextActive);
+    if (nextActive && nextActive !== activeLiveRuntimeId) {
+      focusSplitPaneWithHistory(nextActive);
+    }
     setSplitRuntimeIds((current) => {
       const remaining = current.filter((id) => id !== paneId);
       return remaining.length >= 2 ? remaining : [];
     });
-  }, [activeLiveRuntimeId, focusSplitPane, splitRuntimeIds]);
+  }, [activeLiveRuntimeId, focusSplitPaneWithHistory, splitRuntimeIds]);
 
   // First send in a pane without a running runtime: resume the provider
   // session into a new runtime, then swap the pane over to it in place.
@@ -3034,6 +3553,9 @@ export function Workspace({
       toast.error(t('workspace.nativeCreateFailed'));
       return false;
     }
+    if (isLiveSessionArchived(archivedAtBySessionKeyRef.current, ended)) {
+      return false;
+    }
     const seedMessages = await fetchConversationDetail({
       id: ended.provider_session_id,
       source: ended.provider,
@@ -3067,6 +3589,12 @@ export function Workspace({
     seedMessages: ConversationMessageData[],
   ): Promise<ComposerSubmitResult> => {
     const session = splitHistorySessionsRef.current[paneId];
+    if (
+      session
+      && (session.archived || isHiddenByArchive(archivedAtBySessionKeyRef.current, session))
+    ) {
+      return false;
+    }
     if (!session || (session.source !== 'claude' && session.source !== 'codex' && session.source !== 'agy')) return false;
     return resumeIntoSplitPane(paneId, {
       provider: session.source,
@@ -3117,7 +3645,14 @@ export function Workspace({
     ]),
   ), [splitRuntimeIds]);
 
-  const openCcemSessionLink = useCallback(async (link: string) => {
+  const openCcemSessionLink = useCallback(async (link: string, providedNavToken?: number) => {
+    const navToken = providedNavToken ?? navigationCoordinator?.beginNavigation();
+    const isLinkCurrent = () =>
+      navToken === undefined || !navigationCoordinator || navigationCoordinator.isCurrent(navToken);
+    if (!isLinkCurrent()) {
+      return;
+    }
+
     const parsed = parseCcemSessionLink(link);
     if (!parsed) {
       toast.error(t('workspace.sessionLinkInvalid'));
@@ -3128,36 +3663,107 @@ export function Workspace({
     const targetProviderSessionId = parsed.providerSessionId || (parsed.idKind === 'provider' ? parsed.id : null);
     const preferLiveSession = shouldPreferLiveSessionForCcemLink(parsed);
     let matchingNativeSession: NativeSessionSummary | null = null;
+    let authoritativeNativeSessions: NativeSessionSummary[] = [];
+    let expectedCodexIsolated: boolean | null = null;
+    let cachedProviderSessionId: string | null = null;
 
-    if (preferLiveSession && targetRuntimeId) {
-      const liveEntry = liveSessionsByRuntimeIdRef.current[targetRuntimeId];
-      if (liveEntry && canRestoreWorkspaceLiveSession(liveEntry.session)) {
-        selectNativeSessionSummary(liveEntry.session);
-        return;
+    if (targetRuntimeId) {
+      const cachedLive = liveSessionsByRuntimeIdRef.current[targetRuntimeId]?.session;
+      const cachedIdentity = navigationCoordinator?.getIdentityCache().getByRuntimeId(targetRuntimeId);
+      cachedProviderSessionId = cachedLive?.provider_session_id?.trim()
+        || cachedIdentity?.providerSessionId?.trim()
+        || null;
+      if (cachedLive && parsed.source === 'codex') {
+        expectedCodexIsolated = Boolean(cachedLive.codex_isolated);
+      } else if (parsed.source === 'codex' && cachedIdentity && cachedIdentity.source === 'codex') {
+        expectedCodexIsolated = cachedIdentity.codexIsolated;
       }
     }
 
     if (targetRuntimeId || targetProviderSessionId) {
-      const nativeSessions = await listNativeSessions().catch((error) => {
-        console.error('Failed to list native sessions for ccem link:', error);
-        return [] as NativeSessionSummary[];
-      });
-      matchingNativeSession = sortNativeSessionsByUpdatedAt(
-        nativeSessions.filter((session) => nativeSessionMatchesCcemSessionLink(parsed, session)),
-      )[0] ?? null;
+      // Always consult authoritative `listNativeSessions()` rather than short-circuiting
+      // on potentially stale in-memory live summaries (D4-A: background-ended runtimes
+      // must downgrade to history even for focus=live / Cron links).
+      const nativeSessions = await fetchAuthoritativeNativeSessions(isLinkCurrent)
+        .then((list) => {
+          authoritativeNativeSessions = list;
+          return list;
+        })
+        .catch((error) => {
+          console.error('Failed to list native sessions for ccem link:', error);
+          return [] as NativeSessionSummary[];
+        });
+      if (!isLinkCurrent()) {
+        return;
+      }
+      // When a link explicitly names a runtimeId, prioritize exact runtimeId match
+      // over providerSessionId fallback so dual Codex shared/isolated runtimes with
+      // the same provider_session_id never cross-match.
+      const exactRuntimeMatch = targetRuntimeId
+        ? nativeSessions.find((session) => (
+          session.provider === parsed.source
+          && session.runtime_id === targetRuntimeId
+          && (
+            !parsed.cwd
+            || normalizeHistoryRouteProject(session.project_dir)
+              === normalizeHistoryRouteProject(parsed.cwd)
+          )
+        )) ?? null
+        : null;
+      if (exactRuntimeMatch && parsed.source === 'codex') {
+        expectedCodexIsolated = Boolean(exactRuntimeMatch.codex_isolated);
+      }
 
+      // Whenever `expectedCodexIsolated` is known (e.g. from exact runtime match
+      // or identity cache for a vanished runtime), strictly constrain fallback
+      // native candidates so an isolated runtime link never falls back to a
+      // shared live runtime (or vice versa).
+      matchingNativeSession = exactRuntimeMatch
+        ?? sortNativeSessionsByUpdatedAt(
+          nativeSessions.filter((session) => (
+            nativeSessionMatchesCcemSessionLink(parsed, session)
+            && (
+              parsed.source !== 'codex'
+              || expectedCodexIsolated === null
+              || Boolean(session.codex_isolated) === expectedCodexIsolated
+            )
+          )),
+        )[0]
+        ?? null;
+
+      const matchingNativeArchived = matchingNativeSession
+        ? isHiddenByArchive(archivedAtBySessionKeyRef.current, {
+          source: matchingNativeSession.provider,
+          id: matchingNativeSession.provider_session_id?.trim() || matchingNativeSession.runtime_id,
+          timestamp: Date.parse(matchingNativeSession.updated_at) || 0,
+        })
+        : false;
       if (
         preferLiveSession
         && matchingNativeSession
         && canRestoreWorkspaceLiveSession(matchingNativeSession)
+        && !matchingNativeArchived
       ) {
-        selectNativeSessionSummary(matchingNativeSession);
+        onRevealWorkspace?.();
+        selectNativeSessionSummary(matchingNativeSession, { navigationToken: navToken });
         return;
       }
     }
 
+    const resolvedProviderId = targetProviderSessionId
+      || matchingNativeSession?.provider_session_id?.trim()
+      || cachedProviderSessionId
+      || null;
+
     const matchesParsedSession = (session: HistorySessionItem) => {
       if (session.source !== parsed.source) {
+        return false;
+      }
+      if (
+        parsed.source === 'codex'
+        && expectedCodexIsolated !== null
+        && Boolean(session.codexIsolated) !== expectedCodexIsolated
+      ) {
         return false;
       }
       if (
@@ -3170,7 +3776,7 @@ export function Workspace({
       if (session.id === parsed.id) {
         return true;
       }
-      if (targetProviderSessionId && session.id === targetProviderSessionId) {
+      if (resolvedProviderId && session.id === resolvedProviderId) {
         return true;
       }
       if (targetRuntimeId && session.id === targetRuntimeId) {
@@ -3179,12 +3785,56 @@ export function Workspace({
       return false;
     };
 
-    const matchingSession = sidebarSessions.find(matchesParsedSession);
-    if (matchingSession) {
-      await handleSelect(matchingSession, {
-        forceHistory: !preferLiveSession,
-        nativeHistorySession: matchingNativeSession,
+    const pickHistoryMatch = (candidates: HistorySessionItem[] | null | undefined): HistorySessionItem | undefined => {
+      if (!candidates || candidates.length === 0) return undefined;
+      const matches = candidates.filter(matchesParsedSession);
+      if (matches.length <= 1) return matches[0];
+      if (parsed.source === 'codex' && matchingNativeSession) {
+        const preferred = matches.find(
+          (candidate) => Boolean(candidate.codexIsolated) === Boolean(matchingNativeSession?.codex_isolated),
+        );
+        if (preferred) return preferred;
+      }
+      return matches[0];
+    };
+
+    const openResolvedHistorySession = async (
+      session: HistorySessionItem,
+      isArchived = false,
+    ) => {
+      const targetSession: HistorySessionItem = isArchived ? { ...session, archived: true } : session;
+      const pairedNativeHistory = (
+        matchingNativeSession
+        && (
+          targetSession.source !== 'codex'
+          || Boolean(matchingNativeSession.codex_isolated) === Boolean(targetSession.codexIsolated)
+        )
+      )
+        ? matchingNativeSession
+        : sortNativeSessionsByUpdatedAt(
+          authoritativeNativeSessions.filter((candidate) =>
+            nativeSessionMatchesHistorySession(candidate, targetSession),
+          ),
+        )[0] ?? null;
+      onRevealWorkspace?.();
+      await handleSelect(targetSession, {
+        forceHistory: !preferLiveSession || isArchived,
+        skipLiveCheck: true,
+        retainSession: true,
+        nativeHistorySession: pairedNativeHistory,
+        navigationToken: navToken,
+        readOnly: isArchived,
       });
+    };
+
+    // The sidebar also includes synthetic rows for running sessions. Prefer
+    // persisted history before using runtime recency to disambiguate Codex.
+    const matchingSession = pickHistoryMatch(sessionsRef.current) ?? pickHistoryMatch(sidebarSessions);
+    if (matchingSession) {
+      const isArchived = Boolean(
+        matchingSession.archived || isHiddenByArchive(archivedAtBySessionKeyRef.current, matchingSession),
+      );
+      await openResolvedHistorySession(matchingSession, isArchived);
       return;
     }
 
@@ -3193,19 +3843,51 @@ export function Workspace({
       silent: true,
       includeSelectedConversation: false,
     });
-    const refreshedMatchingSession = refreshedSessions?.find(matchesParsedSession);
+    if (!isLinkCurrent()) {
+      return;
+    }
+    const refreshedMatchingSession = pickHistoryMatch(refreshedSessions);
     if (refreshedMatchingSession) {
-      await handleSelect(refreshedMatchingSession, {
-        forceHistory: !preferLiveSession,
-        nativeHistorySession: matchingNativeSession,
-      });
+      const isArchived = Boolean(
+        refreshedMatchingSession.archived
+        || isHiddenByArchive(archivedAtBySessionKeyRef.current, refreshedMatchingSession),
+      );
+      await openResolvedHistorySession(
+        refreshedMatchingSession,
+        isArchived,
+      );
+      return;
+    }
+
+    // Beyond the 240-session overview limit or archived: query unlimited
+    // workspace snapshot (limit=0, isolated from History cache) + archive list.
+    const [fullSnapshot, archivedList] = await Promise.all([
+      fetchWorkspaceOverviewSnapshot(0, true).catch(() => null),
+      getArchivedSessions().catch(() => null),
+    ]);
+    if (!isLinkCurrent()) {
+      return;
+    }
+    const fullMatch = pickHistoryMatch(fullSnapshot?.sessions);
+    if (fullMatch) {
+      const isArchived = Boolean(
+        fullMatch.archived || isHiddenByArchive(archivedAtBySessionKeyRef.current, fullMatch),
+      );
+      await openResolvedHistorySession(fullMatch, isArchived);
+      return;
+    }
+    const archivedMatch = pickHistoryMatch(archivedList);
+    if (archivedMatch) {
+      await openResolvedHistorySession(archivedMatch, true);
       return;
     }
 
     toast.error(t('workspace.sessionLinkNotFound'));
   }, [
+    fetchAuthoritativeNativeSessions,
     handleSelect,
-    listNativeSessions,
+    navigationCoordinator,
+    onRevealWorkspace,
     refreshWorkspaceData,
     selectNativeSessionSummary,
     sidebarSessions,
@@ -3213,49 +3895,118 @@ export function Workspace({
   ]);
 
   useEffect(() => {
-    if (!isActive || !sessionLinkRequest) {
+    if (!sessionLinkRequest) {
       return;
     }
 
-    void openCcemSessionLink(sessionLinkRequest.link)
+    void openCcemSessionLink(sessionLinkRequest.link, sessionLinkRequest.navToken)
       .finally(() => {
         onSessionLinkHandled?.();
       });
   }, [
-    isActive,
     onSessionLinkHandled,
     openCcemSessionLink,
     sessionLinkRequest,
   ]);
 
   useEffect(() => {
-    if (!isActive || !petOpenRequest) {
+    if (!petOpenRequest) {
       return;
     }
 
+    const petNavToken = petOpenRequest.navToken;
+    const isPetRequestCurrent = () =>
+      petNavToken === undefined || !navigationCoordinator || navigationCoordinator.isCurrent(petNavToken);
+
     const openFromRequest = async () => {
-      const liveEntry = liveSessionsByRuntimeId[petOpenRequest.runtimeId];
-      if (liveEntry && canRestoreWorkspaceLiveSession(liveEntry.session)) {
-        setActiveLiveRuntimeId(liveEntry.session.runtime_id);
-        setComposeDir(liveEntry.session.project_dir);
-        setSelectedWorkingDir(liveEntry.session.project_dir);
-        setWorkspaceMode('live');
+      if (!isPetRequestCurrent()) {
         onPetOpenHandled?.();
         return;
       }
 
-      const matchingSession = sidebarSessions.find((session) => {
+      // Capture any known identity hints (e.g. Codex isolation) BEFORE reconciling
+      // away vanished runtimes so history fallback stays strictly mode-locked.
+      const cachedRuntimeHint = liveSessionsByRuntimeIdRef.current[petOpenRequest.runtimeId]?.session ?? null;
+      const cachedIdentityHint = navigationCoordinator?.getIdentityCache().getByRuntimeId(petOpenRequest.runtimeId) ?? null;
+
+      // Always consult authoritative `listNativeSessions()` rather than trusting
+      // potentially stale in-memory live summaries (D4-A).
+      const nativeSessions = await fetchAuthoritativeNativeSessions(isPetRequestCurrent)
+        .catch(() => [] as NativeSessionSummary[]);
+      if (!isPetRequestCurrent()) {
+        onPetOpenHandled?.();
+        return;
+      }
+      const matchedNative = nativeSessions.find((s) => s.runtime_id === petOpenRequest.runtimeId) ?? null;
+      const matchedNativeArchived = matchedNative
+        ? isHiddenByArchive(archivedAtBySessionKeyRef.current, {
+          source: matchedNative.provider,
+          id: matchedNative.provider_session_id?.trim() || matchedNative.runtime_id,
+          timestamp: Date.parse(matchedNative.updated_at) || 0,
+        })
+        : false;
+      if (matchedNative && canRestoreWorkspaceLiveSession(matchedNative) && !matchedNativeArchived) {
+        onRevealWorkspace?.();
+        selectNativeSessionSummary(matchedNative, { navigationToken: petNavToken });
+        onPetOpenHandled?.();
+        return;
+      }
+
+      const expectedProvider = petOpenRequest.provider?.trim().toLowerCase()
+        || matchedNative?.provider
+        || cachedRuntimeHint?.provider
+        || cachedIdentityHint?.source
+        || null;
+      const expectedCodexIsolated = expectedProvider === 'codex'
+        ? (
+          matchedNative
+            ? Boolean(matchedNative.codex_isolated)
+            : cachedRuntimeHint && cachedRuntimeHint.provider === 'codex'
+              ? Boolean(cachedRuntimeHint.codex_isolated)
+              : cachedIdentityHint && cachedIdentityHint.source === 'codex'
+                ? cachedIdentityHint.codexIsolated
+                : null
+        )
+        : null;
+      const resolvedProviderSessionId = petOpenRequest.providerSessionId
+        || matchedNative?.provider_session_id
+        || cachedRuntimeHint?.provider_session_id
+        || cachedIdentityHint?.providerSessionId
+        || null;
+
+      const matchesPetSession = (session: HistorySessionItem) => {
+        if (expectedProvider && session.source !== expectedProvider) {
+          return false;
+        }
+        if (
+          expectedCodexIsolated !== null
+          && Boolean(session.codexIsolated) !== expectedCodexIsolated
+        ) {
+          return false;
+        }
         if (session.id === petOpenRequest.runtimeId) {
           return true;
         }
-        if (petOpenRequest.providerSessionId && session.id === petOpenRequest.providerSessionId) {
+        if (resolvedProviderSessionId && session.id === resolvedProviderSessionId) {
           return true;
         }
         return false;
-      });
+      };
+
+      const matchingSession = sidebarSessions.find(matchesPetSession);
 
       if (matchingSession) {
-        await handleSelect(matchingSession);
+        const isArchived = Boolean(
+          matchingSession.archived || isHiddenByArchive(archivedAtBySessionKeyRef.current, matchingSession),
+        );
+        onRevealWorkspace?.();
+        await handleSelect(matchingSession, {
+          forceHistory: isArchived,
+          skipLiveCheck: true,
+          nativeHistorySession: matchedNative,
+          navigationToken: petNavToken,
+          readOnly: isArchived,
+        });
         onPetOpenHandled?.();
         return;
       }
@@ -3265,30 +4016,66 @@ export function Workspace({
         silent: true,
         includeSelectedConversation: false,
       });
-      const refreshedMatchingSession = refreshedSessions?.find((session) => {
-        if (session.id === petOpenRequest.runtimeId) {
-          return true;
-        }
-        if (petOpenRequest.providerSessionId && session.id === petOpenRequest.providerSessionId) {
-          return true;
-        }
-        return false;
-      });
+      if (!isPetRequestCurrent()) {
+        onPetOpenHandled?.();
+        return;
+      }
+      const refreshedMatchingSession = refreshedSessions?.find(matchesPetSession);
       if (refreshedMatchingSession) {
+        onRevealWorkspace?.();
         await handleSelect(refreshedMatchingSession);
+        onPetOpenHandled?.();
+        return;
+      }
+
+      // Beyond the 240-session overview limit or archived: query unlimited
+      // workspace snapshot (limit=0, isolated from History cache) + archive list.
+      const [fullSnapshot, archivedList] = await Promise.all([
+        fetchWorkspaceOverviewSnapshot(0, true).catch(() => null),
+        getArchivedSessions().catch(() => null),
+      ]);
+      if (!isPetRequestCurrent()) {
+        onPetOpenHandled?.();
+        return;
+      }
+      const openPetOverflowSession = async (session: HistorySessionItem, isArchived: boolean) => {
+        const targetSession: HistorySessionItem = isArchived ? { ...session, archived: true } : session;
+        onRevealWorkspace?.();
+        await handleSelect(targetSession, {
+          forceHistory: isArchived,
+          skipLiveCheck: true,
+          retainSession: true,
+          nativeHistorySession: matchedNative,
+          navigationToken: petNavToken,
+          readOnly: isArchived,
+        });
+      };
+      const fullMatch = fullSnapshot?.sessions.find(matchesPetSession);
+      if (fullMatch) {
+        const isArchived = Boolean(
+          fullMatch.archived || isHiddenByArchive(archivedAtBySessionKeyRef.current, fullMatch),
+        );
+        await openPetOverflowSession(fullMatch, isArchived);
+        onPetOpenHandled?.();
+        return;
+      }
+      const archivedMatch = archivedList?.find(matchesPetSession);
+      if (archivedMatch) {
+        await openPetOverflowSession(archivedMatch, true);
       }
       onPetOpenHandled?.();
     };
 
     void openFromRequest();
   }, [
+    fetchAuthoritativeNativeSessions,
     handleSelect,
-    isActive,
-    liveSessionsByRuntimeId,
+    navigationCoordinator,
     onPetOpenHandled,
+    onRevealWorkspace,
     petOpenRequest,
     refreshWorkspaceData,
-    setSelectedWorkingDir,
+    selectNativeSessionSummary,
     sidebarSessions,
   ]);
 
@@ -3298,13 +4085,18 @@ export function Workspace({
     setWorkspaceMode('compose');
     setSelectedKey(null);
     selectedKeyRef.current = null;
+    setActiveLiveRuntimeId(null);
+    setSelectedHistoryReadOnly(false);
+    selectedHistoryForceHistoryRef.current = false;
     // A fresh Composer always starts with Dynamic Routing opted out.
     updateComposeRouteDraftState(createComposerRouteDraft());
+    const targetDir = dir ?? effectiveComposeDirRef.current;
     if (dir) {
       setComposeDir(dir);
       setSelectedWorkingDir(dir);
     }
-  }, [setLaunchClient, setSelectedWorkingDir]);
+    navigationCoordinator?.recordNavigation(createComposeNavEntry(targetDir));
+  }, [navigationCoordinator, setLaunchClient, setSelectedWorkingDir, updateComposeRouteDraftState]);
 
   const handleNewSession = useCallback(async (client: LaunchClient = 'claude') => {
     if (client === 'opencode') {
@@ -3331,22 +4123,40 @@ export function Workspace({
     t,
   ]);
 
-  const applyComposeDir = useCallback((dir: string) => {
+  const applyComposeDir = useCallback((dir: string, expectedToken?: number) => {
+    if (
+      expectedToken !== undefined
+      && navigationCoordinator
+      && !navigationCoordinator.isCurrent(expectedToken)
+    ) {
+      return;
+    }
     setComposeDir(dir);
     setSelectedWorkingDir(dir);
+    if (isActiveRef.current && workspaceModeRef.current === 'compose') {
+      const currentState = navigationCoordinator?.getState();
+      const currentEntry = currentState ? currentState.entries[currentState.index] : null;
+      if (
+        !navigationCoordinator
+        || (currentEntry?.kind === 'workspace' && currentEntry.target.mode === 'compose')
+      ) {
+        navigationCoordinator?.replaceCurrent(createComposeNavEntry(dir), expectedToken);
+      }
+    }
     void recordRecentProject(dir);
-  }, [recordRecentProject, setSelectedWorkingDir]);
+  }, [navigationCoordinator, recordRecentProject, setSelectedWorkingDir]);
 
   const handlePickComposeDir = useCallback(async () => {
+    const pickToken = navigationCoordinator?.currentGeneration();
     try {
       const dir = await openDirectoryPicker();
       if (dir) {
-        applyComposeDir(dir);
+        applyComposeDir(dir, pickToken);
       }
     } catch (error) {
       console.error('Failed to open directory dialog:', error);
     }
-  }, [applyComposeDir, openDirectoryPicker]);
+  }, [applyComposeDir, navigationCoordinator, openDirectoryPicker]);
 
   const showWorkspaceTerminalLaunchError = useCallback((error: unknown) => {
     if (!isInteractiveSessionTerminalOpenError(error)) {
@@ -3551,7 +4361,16 @@ export function Workspace({
     setSessionTitle,
   ]);
 
-  const runCreateNativeConversation = useCallback(async (payload?: ComposerSubmitPayload): Promise<ComposerSubmitResult> => {
+  const runCreateNativeConversation = useCallback(async (
+    payload?: ComposerSubmitPayload,
+    launchContext?: {
+      isStillCurrent?: () => boolean;
+      shouldClearDraft?: () => boolean;
+      shouldClearPrompt?: () => boolean;
+      shouldClearRoute?: () => boolean;
+      onSummary?: (summary: NativeSessionSummary) => void;
+    },
+  ): Promise<ComposerSubmitResult> => {
     if (isCreatingNativeSession) {
       return false;
     }
@@ -3656,6 +4475,10 @@ export function Workspace({
         return false;
       }
       const summary = launch.value;
+      launchContext?.onSummary?.(summary);
+      const keepFocus = launchContext?.isStillCurrent?.() ?? true;
+      const clearPrompt = launchContext?.shouldClearPrompt?.() ?? launchContext?.shouldClearDraft?.() ?? keepFocus;
+      const clearRoute = launchContext?.shouldClearRoute?.() ?? launchContext?.shouldClearDraft?.() ?? keepFocus;
 
       const liveBrowserSessionId = browserPanelSessionKeyRegistryRef.current.resolveLive({
         provider: summary.provider,
@@ -3675,25 +4498,31 @@ export function Workspace({
         initialAnnotations: payload?.annotations ?? null,
         seedMessages: [],
       });
-      const liveItem = toLiveHistorySessionItem({
-        session: summary,
-        initialPrompt: previewPrompt,
-      });
-      if (liveItem) {
-        const nextKey = toSessionKey(liveItem);
-        selectedKeyRef.current = nextKey;
-        setSelectedKey(nextKey);
-      }
       requestWorkspaceSessionTitle(summary, previewPrompt);
-      captureComposerLaunchSource(composeViewRef.current, summary.runtime_id);
-      setActiveLiveRuntimeId(summary.runtime_id);
-      setWorkspaceMode('live');
-      resetComposePrompt('');
-      setComposePlanModeEnabled(false);
-      // The next Composer starts opted out again; the launch just created
-      // carries this draft's routing snapshot in its authoritative state.
-      updateComposeRouteDraftState(createComposerRouteDraft());
-      setSelectedWorkingDir(workingDir);
+      if (keepFocus) {
+        const liveItem = toLiveHistorySessionItem({
+          session: summary,
+          initialPrompt: previewPrompt,
+        });
+        if (liveItem) {
+          const nextKey = toSessionKey(liveItem);
+          selectedKeyRef.current = nextKey;
+          setSelectedKey(nextKey);
+        }
+        captureComposerLaunchSource(composeViewRef.current, summary.runtime_id);
+        setActiveLiveRuntimeId(summary.runtime_id);
+        setWorkspaceMode('live');
+        setSelectedWorkingDir(workingDir);
+      }
+      if (clearPrompt) {
+        resetComposePrompt('');
+        setComposePlanModeEnabled(false);
+      }
+      if (clearRoute) {
+        // The next Composer starts opted out again; the launch just created
+        // carries this draft's routing snapshot in its authoritative state.
+        updateComposeRouteDraftState(createComposerRouteDraft());
+      }
       scheduleWorkspaceRefresh(1200);
       return true;
     } catch (error) {
@@ -3751,14 +4580,43 @@ export function Workspace({
     if (!guard || !guard.begin()) {
       return false;
     }
+    const launchToken = navigationCoordinator?.currentGeneration() ?? 0;
+    const submittedPromptEditSeq = composePromptEditSeqRef.current;
+    const submittedRouteEditSeq = composeRouteEditSeqRef.current;
+    let createdSummary: NativeSessionSummary | null = null;
     try {
-      return await runCreateNativeConversation(payload);
+      const result = await runCreateNativeConversation(payload, {
+        isStillCurrent: () => !navigationCoordinator || navigationCoordinator.isCurrent(launchToken),
+        shouldClearPrompt: () => composePromptEditSeqRef.current === submittedPromptEditSeq,
+        shouldClearRoute: () => composeRouteEditSeqRef.current === submittedRouteEditSeq,
+        onSummary: (summary) => {
+          createdSummary = summary;
+        },
+      });
+      if (
+        result === true
+        && createdSummary
+        && (!navigationCoordinator || navigationCoordinator.isCurrent(launchToken))
+      ) {
+        selectedHistoryForceHistoryRef.current = false;
+        setSelectedHistoryReadOnly(false);
+        navigationCoordinator?.recordNavigation(createSessionNavEntryFromNative(createdSummary));
+      }
+      return result;
     } finally {
       guard.end();
     }
-  }, [runCreateNativeConversation]);
+  }, [navigationCoordinator, runCreateNativeConversation]);
 
-  const runContinueHistorySession = useCallback(async (payload?: ComposerSubmitPayload): Promise<ComposerSubmitResult> => {
+  const runContinueHistorySession = useCallback(async (
+    payload?: ComposerSubmitPayload,
+    launchContext?: {
+      isStillCurrent?: () => boolean;
+      shouldClearDraft?: () => boolean;
+      shouldClearPersistedRoute?: () => boolean;
+      onSummary?: (summary: NativeSessionSummary) => void;
+    },
+  ): Promise<ComposerSubmitResult> => {
     if (isResumingHistorySession) {
       return false;
     }
@@ -3906,24 +4764,34 @@ export function Workspace({
         return false;
       }
       const summary = launch.value;
+      launchContext?.onSummary?.(summary);
+      const keepFocus = launchContext?.isStillCurrent?.() ?? true;
+      const clearDraft = launchContext?.shouldClearDraft?.() ?? keepFocus;
+      const clearPersistedRoute = launchContext?.shouldClearPersistedRoute?.() ?? clearDraft;
 
-      setLaunchClient(provider);
       upsertLiveSessionEntry(summary, {
         initialPrompt: previewPrompt,
         initialImages: images.length > 0 ? images : null,
         initialAnnotations: payload?.annotations ?? null,
         seedMessages: messages,
       });
-      setActiveLiveRuntimeId(summary.runtime_id);
-      setWorkspaceMode('live');
-      resetHistoryComposerText('');
-      setHistoryPlanModeEnabled(false);
-      clearHistoryRouteDraft(
-        window.localStorage,
-        historyRouteDraftKey(selectedSession),
-      );
-      updateHistoryRouteDraftState(createComposerRouteDraft());
-      setSelectedWorkingDir(selectedSession.project);
+      if (keepFocus) {
+        setLaunchClient(provider);
+        setActiveLiveRuntimeId(summary.runtime_id);
+        setWorkspaceMode('live');
+        setSelectedWorkingDir(selectedSession.project);
+      }
+      if (clearPersistedRoute) {
+        clearHistoryRouteDraft(
+          window.localStorage,
+          historyRouteDraftKey(selectedSession),
+        );
+      }
+      if (clearDraft) {
+        resetHistoryComposerText('');
+        setHistoryPlanModeEnabled(false);
+        updateHistoryRouteDraftState(createComposerRouteDraft());
+      }
       scheduleWorkspaceRefresh(1200);
       return true;
     } catch (error) {
@@ -4081,7 +4949,13 @@ export function Workspace({
     setForkDialog((current) => (isForkingTurn ? current : null));
   }, [isForkingTurn]);
 
-  const runForkFromTurn = useCallback(async (firstPrompt: string) => {
+  const runForkFromTurn = useCallback(async (
+    firstPrompt: string,
+    forkContext?: {
+      isStillCurrent?: () => boolean;
+      onSummary?: (summary: NativeSessionSummary) => void;
+    },
+  ) => {
     if (!forkDialog || isForkingTurn) {
       return;
     }
@@ -4099,15 +4973,19 @@ export function Workspace({
         effort: request.effort ?? null,
         seedBoundaryMessageCount: request.seedMessages.length,
       });
-      setLaunchClient('claude');
+      forkContext?.onSummary?.(summary);
+      const keepFocus = forkContext?.isStillCurrent?.() ?? true;
       upsertLiveSessionEntry(summary, {
         initialPrompt: firstPrompt,
         initialImages: null,
         initialAnnotations: null,
         seedMessages: request.seedMessages,
       });
-      setActiveLiveRuntimeId(summary.runtime_id);
-      setWorkspaceMode('live');
+      if (keepFocus) {
+        setLaunchClient('claude');
+        setActiveLiveRuntimeId(summary.runtime_id);
+        setWorkspaceMode('live');
+      }
       scheduleWorkspaceRefresh(1200);
       setForkDialog(null);
     } catch (error) {
@@ -4167,7 +5045,13 @@ export function Workspace({
   // the keyed store stays in sync (A/B/A retention). UI edits never carry a
   // restored snapshot by construction; the restore path saves its own entry.
   const updateHistoryRouteDraft = useCallback((next: ComposerRouteDraft) => {
+    historyDraftEditSeqRef.current += 1;
     if (selectedSession) {
+      const sessionKey = toSessionKey(selectedSession);
+      historyRouteEditSeqByKeyRef.current.set(
+        sessionKey,
+        (historyRouteEditSeqByKeyRef.current.get(sessionKey) ?? 0) + 1,
+      );
       writeHistoryRouteDraft(
         window.localStorage,
         historyRouteDraftKey(selectedSession),
@@ -4188,11 +5072,61 @@ export function Workspace({
       return false;
     }
     try {
-      return await runContinueHistorySession(payload);
+      if (
+        selectedSession
+        && (
+          selectedSession.archived
+          || isHiddenByArchive(archivedAtBySessionKeyRef.current, selectedSession)
+          || selectedHistoryReadOnlyRef.current
+        )
+      ) {
+        return false;
+      }
+      const launchToken = navigationCoordinator?.currentGeneration() ?? 0;
+      const resumedSession = selectedSession;
+      const submittedKey = resumedSession ? toSessionKey(resumedSession) : null;
+      const submittedEditSeq = historyDraftEditSeqRef.current;
+      const submittedRouteSeq = submittedKey
+        ? (historyRouteEditSeqByKeyRef.current.get(submittedKey) ?? 0)
+        : 0;
+      let promotedSummary: NativeSessionSummary | null = null;
+      const result = await runContinueHistorySession(payload, {
+        isStillCurrent: () => !navigationCoordinator || navigationCoordinator.isCurrent(launchToken),
+        shouldClearDraft: () => (
+          selectedKeyRef.current === submittedKey
+          && historyDraftEditSeqRef.current === submittedEditSeq
+        ),
+        shouldClearPersistedRoute: () => (
+          !submittedKey
+          || (historyRouteEditSeqByKeyRef.current.get(submittedKey) ?? 0) === submittedRouteSeq
+        ),
+        onSummary: (summary) => {
+          promotedSummary = summary;
+        },
+      });
+      if (result === true && resumedSession && resumedSession.source !== 'dsh' && promotedSummary) {
+        const promoted: NativeSessionSummary = promotedSummary;
+        const isStillCurrent = !navigationCoordinator || navigationCoordinator.isCurrent(launchToken);
+        if (isStillCurrent) {
+          selectedHistoryForceHistoryRef.current = false;
+          setSelectedHistoryReadOnly(false);
+        }
+        navigationCoordinator?.promoteHistoryToLive(
+          {
+            source: resumedSession.source,
+            codexIsolated: resumedSession.source === 'codex' && Boolean(resumedSession.codexIsolated),
+            providerSessionId: promoted.provider_session_id?.trim() || resumedSession.id,
+            runtimeId: promoted.runtime_id,
+            project: promoted.project_dir || resumedSession.project,
+          },
+          { allowPush: isStillCurrent, preserveExplicitHistory: !isStillCurrent },
+        );
+      }
+      return result;
     } finally {
       guard.end();
     }
-  }, [runContinueHistorySession]);
+  }, [navigationCoordinator, runContinueHistorySession, selectedSession]);
 
   const handleLiveSessionUpdate = useCallback((session: NativeSessionSummary) => {
     upsertLiveSessionEntry(session);
@@ -4200,10 +5134,15 @@ export function Workspace({
 
   const handleLiveStartNew = useCallback(() => {
     setWorkspaceMode('compose');
+    setSelectedKey(null);
+    selectedKeyRef.current = null;
     setActiveLiveRuntimeId(null);
+    setSelectedHistoryReadOnly(false);
+    selectedHistoryForceHistoryRef.current = false;
     // A fresh Composer must not inherit an unsent session's routing opt-in.
     updateComposeRouteDraftState(createComposerRouteDraft());
-  }, [updateComposeRouteDraftState]);
+    navigationCoordinator?.recordNavigation(createComposeNavEntry(effectiveComposeDirRef.current));
+  }, [navigationCoordinator, updateComposeRouteDraftState]);
 
   const handleNavigateEnvironments = useCallback(() => {
     onNavigate('environments');
@@ -4213,7 +5152,10 @@ export function Workspace({
     onNavigate('chat-app');
   }, [onNavigate]);
 
-  const selectedHistorySupportsInline = selectedSession?.source !== 'opencode';
+  const isSelectedHistoryArchived = Boolean(selectedSession?.archived)
+    || Boolean(selectedSession && isHiddenByArchive(archivedAtBySessionKey, selectedSession));
+  const isSelectedHistoryReadOnly = isSelectedHistoryArchived || selectedHistoryReadOnly;
+  const selectedHistorySupportsInline = selectedSession?.source !== 'opencode' && !isSelectedHistoryReadOnly;
 
   useEffect(() => {
     if (workspaceMode !== 'live' || !activeLiveEntry) {
@@ -4457,7 +5399,7 @@ export function Workspace({
       <div className="w-full max-w-3xl">
         <WorkspaceSessionComposer
           hero
-          value={composePrompt}
+          value={composePromptRef.current}
           valueRevision={composePromptRevision}
           onValueChange={handleComposePromptChange}
           recoveryDraftKey={composeRecoveryDraftKey}
@@ -4476,7 +5418,7 @@ export function Workspace({
           planModeEnabled={composePlanModeEnabled}
           onPlanModeEnabledChange={setComposePlanModeEnabled}
           routeDraft={composeRouteDraft}
-          onRouteDraftChange={updateComposeRouteDraftState}
+          onRouteDraftChange={handleComposeRouteDraftChange}
           codexInstalled={codexInstalled}
           agyInstalled={agyInstalled}
           opencodeInstalled={opencodeInstalled}
@@ -4566,20 +5508,28 @@ export function Workspace({
               isLoadingMessages={isLoadingMessages}
               transcriptBackfillState={historyTranscriptBackfillState}
               onTranscriptRetry={() => {
-                void handleSelect(selectedSession, { forceHistory: true });
+                void handleSelect(selectedSession, { forceHistory: true, readOnly: isSelectedHistoryReadOnly, recordHistory: false });
               }}
               canAddAnnotation={selectedHistorySupportsInline && historyAnnotations.canAddAnnotation}
               annotations={historyAnnotations.annotations}
               onAddAnnotation={selectedHistorySupportsInline ? historyAnnotations.addAnnotation : undefined}
               onUpdateAnnotation={selectedHistorySupportsInline ? historyAnnotations.updateAnnotation : undefined}
               onRemoveAnnotation={selectedHistorySupportsInline ? historyAnnotations.removeAnnotation : undefined}
-              onForkTurn={selectedSession.source === 'claude' ? handleForkHistoryTurn : undefined}
+              onForkTurn={selectedHistorySupportsInline && selectedSession.source === 'claude' ? handleForkHistoryTurn : undefined}
             />
           </WorkspaceHistoryErrorBoundary>
         </Suspense>
 
+        {isSelectedHistoryReadOnly ? (
+          <div
+            data-ccem-archived-readonly="true"
+            className="shrink-0 border-t border-border/40 bg-muted/20 px-4 py-2.5 text-center text-xs text-muted-foreground"
+          >
+            {t('navigation.archivedReadOnlyHint')}
+          </div>
+        ) : (
         <WorkspaceSessionComposer
-          value={historyComposerText}
+          value={historyComposerTextRef.current}
           valueRevision={historyComposerRevision}
           onValueChange={handleHistoryComposerTextChange}
           recoveryDraftKey={recoveryDraftKey('history', selectedSession.source, selectedSession.id)}
@@ -4678,6 +5628,7 @@ export function Workspace({
             </>
           )}
         />
+        )}
       </div>
     );
   };
@@ -4688,18 +5639,34 @@ export function Workspace({
   useLayoutEffect(() => {
     handleSelectRef.current = handleSelect;
   }, [handleSelect]);
+  // Leaving for another tab cancels verification. A menu return can reveal
+  // the cached transcript again without traversing the stack.
+  useEffect(() => {
+    const token = optimisticRouteTokenRef.current;
+    if (!isActive || workspaceMode !== 'history' || !selectedSession
+      || historyRouteResolutionStatus !== 'resolving' || pendingSelectionRollbackRef.current
+      || token === null || !navigationCoordinator || navigationCoordinator.isCurrent(token)) return;
+    optimisticRouteTokenRef.current = null;
+    void handleSelectRef.current(selectedSession, {
+      forceHistory: selectedHistoryForceHistoryRef.current,
+      readOnly: selectedHistoryReadOnlyRef.current,
+      recordHistory: false,
+      navigationToken: navigationCoordinator.currentGeneration(),
+    });
+  }, [isActive, workspaceMode, selectedSession, historyRouteResolutionStatus, navigationCoordinator]);
+
   const handleProjectTreeSelect = useCallback(
     (...args: Parameters<typeof handleSelect>) => {
       // A session shown in a history pane is focused there, not reopened alone.
       const historyPaneId = toSplitHistoryPaneId(toSessionKey(args[0]));
       if (splitRuntimeIdsRef.current.includes(historyPaneId)) {
-        focusSplitPane(historyPaneId);
+        focusSplitPaneWithHistory(historyPaneId);
         setWorkspaceMode('live');
         return Promise.resolve();
       }
       return handleSelectRef.current(...args);
     },
-    [focusSplitPane],
+    [focusSplitPaneWithHistory],
   );
 
   // The leads are fixed rows atop the tree, keeping the live status and
@@ -4878,6 +5845,17 @@ export function Workspace({
           void setSessionsArchived(targets, null)
             .then(() => {
               updateArchivedAt(targets, null);
+              for (const target of targets) {
+                navigationCoordinator?.observeSessionUnarchived({
+                  source: target.source,
+                  codexIsolated: target.source === 'codex' && Boolean(target.codexIsolated),
+                  sessionId: target.id,
+                });
+                if (selectedKeyRef.current === toSessionKey(target)) {
+                  setSelectedHistoryReadOnly(false);
+                  selectedHistoryForceHistoryRef.current = false;
+                }
+              }
               return handleProjectTreeSessionsChanged();
             })
             .catch((error) => {
@@ -4887,21 +5865,433 @@ export function Workspace({
         },
       },
     });
-  }, [handleProjectTreeSessionsChanged, t, updateArchivedAt]);
+  }, [handleProjectTreeSessionsChanged, navigationCoordinator, t, updateArchivedAt]);
 
   const handleUnarchiveSession = useCallback(async (session: HistorySessionItem) => {
     await setSessionsArchived([session], false);
     updateArchivedAt([session], null);
+    navigationCoordinator?.observeSessionUnarchived({
+      source: session.source,
+      codexIsolated: session.source === 'codex' && Boolean(session.codexIsolated),
+      sessionId: session.id,
+    });
+    const unarchivedKey = toSessionKey(session);
+    if (openedArchivedSessionRef.current && toSessionKey(openedArchivedSessionRef.current) === unarchivedKey) {
+      openedArchivedSessionRef.current = { ...openedArchivedSessionRef.current, archived: false };
+      replaceSessions(sessionsRef.current.map((candidate) => (
+        toSessionKey(candidate) === unarchivedKey
+          ? { ...candidate, archived: false }
+          : candidate
+      )));
+    }
+    if (selectedKeyRef.current === unarchivedKey) {
+      setSelectedHistoryReadOnly(false);
+      selectedHistoryForceHistoryRef.current = false;
+    }
     await handleProjectTreeSessionsChanged();
-  }, [handleProjectTreeSessionsChanged, updateArchivedAt]);
+  }, [handleProjectTreeSessionsChanged, navigationCoordinator, replaceSessions, updateArchivedAt]);
 
   const handleOpenArchivedSession = useCallback((session: HistorySessionItem) => {
-    const key = toSessionKey(session);
-    openedArchivedSessionRef.current = session;
-    selectedKeyRef.current = key;
-    replaceSessions(sessionsRef.current);
-    void handleSelectRef.current(session);
-  }, [replaceSessions]);
+    const archivedSession: HistorySessionItem = { ...session, archived: true };
+    void handleSelectRef.current(archivedSession, {
+      forceHistory: true,
+      readOnly: true,
+      retainSession: true,
+    });
+  }, []);
+
+  // Register navigation replay bridge so AppLayout's Back/Forward controls can
+  // inspect and replay Workspace Compose, Live, History, Archived, and Split targets.
+  useEffect(() => {
+    if (!navigationBridgeRef) {
+      return;
+    }
+
+    const findMatchingSplitPane = (target: WorkspaceSessionTarget) => {
+      const currentSplitIds = splitRuntimeIdsRef.current;
+      const effectiveProviderId = target.providerSessionId
+        || navigationCoordinator?.getIdentityCache().findProviderSessionId(
+          target.source,
+          target.codexIsolated,
+          target.runtimeId,
+        )
+        || null;
+
+      for (const paneId of currentSplitIds) {
+        if (isSplitHistoryPaneId(paneId)) {
+          const historySession = splitHistorySessionsRef.current[paneId];
+          if (historySession && historySessionMatchesTarget(historySession, target, effectiveProviderId)) {
+            return { paneId, sessionKey: toSessionKey(historySession) };
+          }
+          continue;
+        }
+        // Live pane (including stopped runtime panes still mounted in split view).
+        const liveEntry = liveSessionsByRuntimeIdRef.current[paneId];
+        if (liveEntry && nativeSessionMatchesTarget(liveEntry.session, target, effectiveProviderId)) {
+          const liveItem = toLiveHistorySessionItem(liveEntry);
+          return { paneId, sessionKey: liveItem ? toSessionKey(liveItem) : null };
+        }
+      }
+      return null;
+    };
+
+    const bridge: WorkspaceNavigationBridge = {
+      getCurrentEntry: () => {
+        if (workspaceModeRef.current === 'live') {
+          const activeId = activeLiveRuntimeIdRef.current;
+          if (activeId) {
+            const paneEntry = getNavEntryForSplitPane(activeId);
+            if (paneEntry) {
+              return paneEntry;
+            }
+          }
+        }
+        if (workspaceModeRef.current === 'history' && selectedKeyRef.current) {
+          const currentSession = sessionsRef.current.find(
+            (item) => toSessionKey(item) === selectedKeyRef.current,
+          );
+          if (currentSession) {
+            return createSessionNavEntryFromHistory(currentSession, {
+              forceHistory: selectedHistoryForceHistoryRef.current || undefined,
+              archived: Boolean(
+                currentSession.archived
+                || isHiddenByArchive(archivedAtBySessionKeyRef.current, currentSession),
+              ),
+            });
+          }
+        }
+        return createComposeNavEntry(effectiveComposeDirRef.current);
+      },
+      activateCompose: (target: WorkspaceComposeTarget, _token: number) => {
+        if (splitRuntimeIdsRef.current.length > 0) {
+          setSplitRuntimeIds([]);
+        }
+        onRevealWorkspace?.();
+        setWorkspaceMode('compose');
+        setSelectedKey(null);
+        selectedKeyRef.current = null;
+        setActiveLiveRuntimeId(null);
+        setSelectedHistoryReadOnly(false);
+        selectedHistoryForceHistoryRef.current = false;
+        // Preserve existing composePrompt & composeRouteDraft when navigating back/forward to Compose.
+        // Explicitly restore `null` workingDir as well so returning to an empty-directory
+        // cold-start Compose does not retain a later session's project directory.
+        setComposeDir(target.workingDir ?? null);
+        setSelectedWorkingDir(target.workingDir ?? null);
+      },
+      replaySessionSync: (
+        target: WorkspaceSessionTarget,
+        token: number,
+        preTraversalState: NavigationHistoryState,
+      ) => {
+        if (!navigationCoordinator) {
+          return null;
+        }
+        const optimistic = resolveWorkspaceSessionOptimisticTarget(target, {
+          isSplitViewActive: () => isSplitViewShown(
+            splitRuntimeIdsRef.current,
+            activeLiveRuntimeIdRef.current,
+          ),
+          findMatchingSplitPaneId: findMatchingSplitPane,
+          getLiveSessions: () => Object.values(liveSessionsByRuntimeIdRef.current).map((e) => e.session),
+          canRestoreLive: canRestoreWorkspaceLiveSession,
+          getLoadedHistorySessions: () => sessionsRef.current,
+          getCachedConversationDetail,
+          isLocallyArchived: (session) => isHiddenByArchive(archivedAtBySessionKeyRef.current, session),
+          isArchiveOverlayLoaded: () => archiveOverlayLoadedRef.current,
+          lookupCachedProviderSessionId: (source, codexIsolated, runtimeId) =>
+            navigationCoordinator.getIdentityCache().findProviderSessionId(source, codexIsolated, runtimeId),
+        });
+        if (!optimistic) {
+          return null;
+        }
+
+        // Capture pre-traversal UI snapshot synchronously before mutating UI
+        // so any canceled background SWR downgrade cleanly restores the prior view.
+        const preOptimisticSnapshot: PendingSelectionSnapshot = {
+          workspaceMode: workspaceModeRef.current,
+          selectedKey: selectedKeyRef.current,
+          activeLiveRuntimeId: activeLiveRuntimeIdRef.current,
+          messages: historyDiagnosticsRef.current.messages,
+          segments: segmentsRef.current,
+          historyEvents: historyDiagnosticsRef.current.historyEvents,
+          activeSegment: activeSegmentRef.current,
+          historyRouteResolutionStatus: historyRouteResolutionStatusRef.current,
+          historyRouteDraft: historyRouteDraftRef.current,
+          selectedHistoryReadOnly: selectedHistoryReadOnlyRef.current,
+          selectedHistoryForceHistory: selectedHistoryForceHistoryRef.current,
+          isLoadingMessages: isLoadingMessagesRef.current,
+          historyTranscriptBackfillState: historyTranscriptBackfillStateRef.current,
+          openedArchivedSession: openedArchivedSessionRef.current,
+        };
+
+        const previousSplit = splitRuntimeIdsRef.current;
+        const rollback = () => {
+          restoreSelection(preOptimisticSnapshot);
+          if (previousSplit.length) setSplitRuntimeIds(previousSplit);
+        };
+        const runAuthoritativeRevalidate = async () => {
+          const resolved = await resolveWorkspaceSessionReplayTarget(target, token, {
+            isCurrent: (t) => navigationCoordinator.isCurrent(t),
+            isSplitViewActive: () => isSplitViewShown(
+              splitRuntimeIdsRef.current,
+              activeLiveRuntimeIdRef.current,
+            ),
+            findMatchingSplitPaneId: findMatchingSplitPane,
+            getLiveSessions: () => Object.values(liveSessionsByRuntimeIdRef.current).map((e) => e.session),
+            canRestoreLive: canRestoreWorkspaceLiveSession,
+            getLoadedHistorySessions: () => sessionsRef.current,
+            isLocallyArchived: (session) => isHiddenByArchive(archivedAtBySessionKeyRef.current, session),
+            isArchiveOverlayLoaded: () => archiveOverlayLoadedRef.current,
+            lookupCachedProviderSessionId: (source, codexIsolated, runtimeId) =>
+              navigationCoordinator.getIdentityCache().findProviderSessionId(source, codexIsolated, runtimeId),
+            observeNativeSummaries: (summaries) => navigationCoordinator.observeNativeSummaries(summaries),
+            listNativeSessions: () => fetchAuthoritativeNativeSessions(() => navigationCoordinator.isCurrent(token)),
+            fetchFullOverviewSnapshot: () => fetchWorkspaceOverviewSnapshot(0, true),
+            getArchivedSessions,
+            fetchConversationDetail,
+            normalizeError: normalizeHistoryError,
+          });
+          if (resolved.kind === 'stale' || !navigationCoordinator.isCurrent(token)) {
+            return { status: 'stale' as const };
+          }
+          if (resolved.kind === 'not_found') {
+            if (optimistic.kind === 'history') {
+              deleteCachedConversationDetail(optimistic.session);
+            }
+            return { status: 'not_found' as const };
+          }
+          if (resolved.kind === 'error') {
+            return { status: 'error' as const, error: resolved.error };
+          }
+          if (resolved.kind === 'split_pane') {
+            return { status: 'applied' as const };
+          }
+          if (resolved.kind === 'live') {
+            if (
+              optimistic.kind !== 'live'
+              || optimistic.session.runtime_id !== resolved.session.runtime_id
+            ) {
+              onRevealWorkspace?.();
+              if (splitRuntimeIdsRef.current.length > 0) {
+                setSplitRuntimeIds([]);
+              }
+              selectNativeSessionSummary(resolved.session, { recordHistory: false, navigationToken: token });
+            }
+            return {
+              status: 'applied' as const,
+              enrichedEntry: createSessionNavEntryFromNative(resolved.session),
+            };
+          }
+
+          // Commit the verified route, browser runtime and event backfill
+          // through the same selection path as a direct history click.
+          await handleSelectRef.current(resolved.session, {
+            forceHistory: Boolean(target.forceHistory || resolved.isArchived),
+            skipLiveCheck: true,
+            retainSession: true,
+            nativeHistorySession: resolved.nativeHistorySession,
+            recordHistory: false,
+            navigationToken: token,
+            readOnly: resolved.readOnly,
+            prefetchedDetail: resolved.prefetchedDetail,
+            rollbackSnapshotOverride: preOptimisticSnapshot,
+            onRollback: () => {
+              navigationCoordinator.restoreState(preTraversalState);
+            },
+          });
+          if (!navigationCoordinator.isCurrent(token)) {
+            return { status: 'stale' as const };
+          }
+          return {
+            status: 'applied' as const,
+            enrichedEntry: createSessionNavEntryFromHistory(resolved.session, {
+              runtimeId: resolved.nativeHistorySession?.runtime_id ?? null,
+              providerSessionId: resolved.nativeHistorySession?.provider_session_id ?? resolved.session.id,
+              forceHistory: target.forceHistory || resolved.isArchived ? true : undefined,
+              archived: resolved.isArchived,
+            }),
+          };
+        };
+
+        if (optimistic.kind === 'split_pane') {
+          onRevealWorkspace?.();
+          focusSplitPane(optimistic.paneId);
+          setWorkspaceMode('live');
+          return { status: 'applied' as const };
+        }
+
+        if (optimistic.kind === 'live') {
+          onRevealWorkspace?.();
+          if (splitRuntimeIdsRef.current.length > 0) {
+            setSplitRuntimeIds([]);
+          }
+          selectNativeSessionSummary(optimistic.session, { recordHistory: false, navigationToken: token });
+          return {
+            status: 'applied' as const,
+            enrichedEntry: createSessionNavEntryFromNative(optimistic.session),
+            rollback,
+            backgroundVerify: runAuthoritativeRevalidate,
+          };
+        }
+
+        // Render the cached transcript before starting background verification.
+        onRevealWorkspace?.();
+        if (splitRuntimeIdsRef.current.length > 0) {
+          setSplitRuntimeIds([]);
+        }
+        const historyKey = toSessionKey(optimistic.session);
+        conversationRequestSeqRef.current += 1;
+        conversationLoadAbortRef.current?.abort();
+        historySelectionRequestSeqRef.current += 1;
+        pendingSelectionRollbackRef.current = null;
+        selectedKeyRef.current = historyKey;
+        setSelectedKey(historyKey);
+        if (
+          optimistic.isArchived
+          || !sessionsRef.current.some((candidate) => toSessionKey(candidate) === historyKey)
+        ) {
+          openedArchivedSessionRef.current = optimistic.session;
+          replaceSessions(sessionsRef.current);
+        }
+        setSelectedHistoryNativeRuntimeId(null);
+        setSelectedHistoryReadOnly(optimistic.readOnly);
+        selectedHistoryForceHistoryRef.current = Boolean(target.forceHistory || optimistic.isArchived);
+        optimisticRouteTokenRef.current = token;
+        updateHistoryRouteResolutionStatus(optimistic.session.source === 'claude' ? 'resolving' : 'ready');
+        const explicitChoice = readHistoryRouteDraft(
+          window.localStorage,
+          historyRouteDraftKey(optimistic.session),
+        );
+        updateHistoryRouteDraftState(explicitChoice ?? createComposerRouteDraft());
+        setWorkspaceMode('history');
+        setMessages(optimistic.cachedDetail.messages);
+        setSegments(optimistic.cachedDetail.segments);
+        setHistoryEvents([]);
+        setHistoryTranscriptBackfillState('idle');
+        setActiveSegment(null);
+        loadedConversationVersionRef.current = toLoadedHistorySessionVersion(optimistic.session);
+        updateIsLoadingMessages(false);
+
+        return {
+          status: 'applied' as const,
+          enrichedEntry: createSessionNavEntryFromHistory(optimistic.session, {
+            runtimeId: target.runtimeId,
+            providerSessionId: optimistic.session.id,
+            forceHistory: target.forceHistory || optimistic.isArchived ? true : undefined,
+            archived: optimistic.isArchived,
+          }),
+          rollback,
+          backgroundVerify: runAuthoritativeRevalidate,
+        };
+      },
+      replaySession: async (target: WorkspaceSessionTarget, token: number) => {
+        if (!navigationCoordinator) {
+          return { status: 'not_found' };
+        }
+        const resolved = await resolveWorkspaceSessionReplayTarget(target, token, {
+          isCurrent: (t) => navigationCoordinator.isCurrent(t),
+          isSplitViewActive: () => isSplitViewShown(
+            splitRuntimeIdsRef.current,
+            activeLiveRuntimeIdRef.current,
+          ),
+          findMatchingSplitPaneId: findMatchingSplitPane,
+          getLiveSessions: () => Object.values(liveSessionsByRuntimeIdRef.current).map((e) => e.session),
+          canRestoreLive: canRestoreWorkspaceLiveSession,
+          getLoadedHistorySessions: () => sessionsRef.current,
+          isLocallyArchived: (session) => isHiddenByArchive(archivedAtBySessionKeyRef.current, session),
+          isArchiveOverlayLoaded: () => archiveOverlayLoadedRef.current,
+          lookupCachedProviderSessionId: (source, codexIsolated, runtimeId) =>
+            navigationCoordinator.getIdentityCache().findProviderSessionId(source, codexIsolated, runtimeId),
+          observeNativeSummaries: (summaries) => navigationCoordinator.observeNativeSummaries(summaries),
+          listNativeSessions: () => fetchAuthoritativeNativeSessions(() => navigationCoordinator.isCurrent(token)),
+          fetchFullOverviewSnapshot: () => fetchWorkspaceOverviewSnapshot(0, true),
+          getArchivedSessions,
+          fetchConversationDetail,
+          normalizeError: normalizeHistoryError,
+        });
+
+        if (resolved.kind === 'stale' || !navigationCoordinator.isCurrent(token)) {
+          return { status: 'stale' };
+        }
+        if (resolved.kind === 'not_found') {
+          return { status: 'not_found' };
+        }
+        if (resolved.kind === 'error') {
+          return { status: 'error', error: resolved.error };
+        }
+
+        if (resolved.kind === 'split_pane') {
+          onRevealWorkspace?.();
+          focusSplitPane(resolved.paneId);
+          setWorkspaceMode('live');
+          return { status: 'applied' };
+        }
+
+        if (resolved.kind === 'live') {
+          onRevealWorkspace?.();
+          if (splitRuntimeIdsRef.current.length > 0) {
+            setSplitRuntimeIds([]);
+          }
+          selectNativeSessionSummary(resolved.session, { recordHistory: false, navigationToken: token });
+          return {
+            status: 'applied',
+            enrichedEntry: createSessionNavEntryFromNative(resolved.session),
+          };
+        }
+
+        // resolved.kind === 'history' (covers normal, >240 older, and archived read-only sessions)
+        onRevealWorkspace?.();
+        if (splitRuntimeIdsRef.current.length > 0) {
+          setSplitRuntimeIds([]);
+        }
+        await handleSelectRef.current(resolved.session, {
+          forceHistory: Boolean(target.forceHistory || resolved.isArchived),
+          skipLiveCheck: true,
+          retainSession: true,
+          nativeHistorySession: resolved.nativeHistorySession,
+          recordHistory: false,
+          navigationToken: token,
+          readOnly: resolved.readOnly,
+          prefetchedDetail: resolved.prefetchedDetail,
+        });
+        if (!navigationCoordinator.isCurrent(token)) {
+          return { status: 'stale' };
+        }
+        return {
+          status: 'applied',
+          enrichedEntry: createSessionNavEntryFromHistory(resolved.session, {
+            runtimeId: resolved.nativeHistorySession?.runtime_id ?? null,
+            providerSessionId: resolved.nativeHistorySession?.provider_session_id ?? resolved.session.id,
+            forceHistory: target.forceHistory || resolved.isArchived ? true : undefined,
+            archived: resolved.isArchived,
+          }),
+        };
+      },
+    };
+
+    navigationBridgeRef.current = bridge;
+    return () => {
+      if (navigationBridgeRef.current === bridge) {
+        navigationBridgeRef.current = null;
+      }
+    };
+  }, [
+    fetchAuthoritativeNativeSessions,
+    focusSplitPane,
+    getNavEntryForSplitPane,
+    loadConversation,
+    navigationBridgeRef,
+    navigationCoordinator,
+    onRevealWorkspace,
+    replaceSessions,
+    restoreSelection,
+    selectNativeSessionSummary,
+    setSelectedWorkingDir,
+    updateHistoryRouteDraftState,
+    updateHistoryRouteResolutionStatus,
+    updateIsLoadingMessages,
+  ]);
 
   const handleProjectTreeNewSession = useCallback(() => {
     void handleNewSession(launchClient);
@@ -5067,6 +6457,7 @@ export function Workspace({
                           || workspaceCommandsContextKey === entrySkillsContextKey)
                         ? workspaceCommands
                         : EMPTY_WORKSPACE_COMMANDS);
+                    const isEntryArchived = isLiveSessionArchived(archivedAtBySessionKey, entry.session);
                     // Keep one stable element tree per entry so switching
                     // between single and split layouts never remounts a view.
                     return (
@@ -5076,10 +6467,13 @@ export function Workspace({
                         data-ccem-split-pane-focused={isSplitPane && isActiveLiveEntry ? 'true' : undefined}
                         style={isSplitPane ? { order: splitIndex } : undefined}
                         onPointerDownCapture={isSplitPane && !isActiveLiveEntry
-                          ? () => setActiveLiveRuntimeId(runtimeId)
+                          ? (event) => {
+                              if (event.button !== 0) return;
+                              focusSplitPaneWithHistory(runtimeId);
+                            }
                           : undefined}
                         onFocusCapture={isSplitPane && !isActiveLiveEntry
-                          ? () => setActiveLiveRuntimeId(runtimeId)
+                          ? () => focusSplitPaneWithHistory(runtimeId)
                           : undefined}
                         className={cn(
                           'min-h-0',
@@ -5111,7 +6505,8 @@ export function Workspace({
                           isVisible={isActive && (isActiveLiveEntry || isSplitPane)}
                           isFocused={isActive && isActiveLiveEntry}
                           compact={isSplitPane}
-                          onResumeTerminal={isSplitPane ? resumeSplitPaneHandlers[runtimeId] : undefined}
+                          readOnly={isEntryArchived}
+                          onResumeTerminal={isSplitPane && !isEntryArchived ? resumeSplitPaneHandlers[runtimeId] : undefined}
                           onSessionUpdate={handleLiveSessionUpdate}
                           onRetainView={retainView}
                           codexInstalled={codexInstalled}
@@ -5147,8 +6542,11 @@ export function Workspace({
                         data-ccem-split-pane={paneId}
                         data-ccem-split-pane-focused={isFocusedPane ? 'true' : undefined}
                         style={{ order: index }}
-                        onPointerDownCapture={isFocusedPane ? undefined : () => focusSplitPane(paneId)}
-                        onFocusCapture={isFocusedPane ? undefined : () => focusSplitPane(paneId)}
+                        onPointerDownCapture={isFocusedPane ? undefined : (event) => {
+                          if (event.button !== 0) return;
+                          focusSplitPaneWithHistory(paneId);
+                        }}
+                        onFocusCapture={isFocusedPane ? undefined : () => focusSplitPaneWithHistory(paneId)}
                         className="workspace-split-pane group/split-pane relative flex min-h-0 min-w-0 flex-col overflow-hidden"
                       >
                         {renderSplitPaneHeader(
@@ -5161,6 +6559,7 @@ export function Workspace({
                           <WorkspaceSplitHistoryPane
                             session={historySession}
                             initialControls={splitHistoryPaneControls[paneId]}
+                            readOnly={Boolean(historySession.archived) || isHiddenByArchive(archivedAtBySessionKey, historySession)}
                             agyModels={agyModels}
                             agyModelsLoading={agyModelsLoading}
                             onRefreshAgyModels={handleRefreshAgyModels}
@@ -5239,7 +6638,20 @@ export function Workspace({
           }
         }}
         onSubmit={(firstPrompt) => {
-          void runForkFromTurn(firstPrompt);
+          const forkToken = navigationCoordinator?.currentGeneration() ?? 0;
+          let createdSummary: NativeSessionSummary | null = null;
+          void runForkFromTurn(firstPrompt, {
+            isStillCurrent: () => !navigationCoordinator || navigationCoordinator.isCurrent(forkToken),
+            onSummary: (summary) => { createdSummary = summary; },
+          }).then(() => {
+            if (
+              createdSummary
+              && (!navigationCoordinator || navigationCoordinator.isCurrent(forkToken))
+            ) {
+              setSelectedHistoryReadOnly(false);
+              navigationCoordinator?.recordNavigation(createSessionNavEntryFromNative(createdSummary));
+            }
+          });
         }}
       />
 

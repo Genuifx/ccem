@@ -198,12 +198,12 @@ export function GlobalUpdateIndicator() {
                 <span className="pointer-events-none absolute inset-[5px] rounded-full bg-background/90" />
               </>
             ) : null}
-            <Icon className={cn('relative h-[15px] w-[15px]', model.tone === 'downloading' && 'animate-spin')} />
+            <Icon data-update-icon="true" className={cn('relative h-[15px] w-[15px]', model.tone === 'downloading' && 'animate-spin')} />
             {model.tone === 'available' || model.tone === 'error' ? (
-              <span className="absolute right-1 top-1 h-1.5 w-1.5 rounded-full bg-rose-500 shadow-[0_0_0_2px_hsl(var(--background))]" />
+              <span data-update-status-dot="true" className="global-update-status-dot absolute right-1 top-1 h-1.5 w-1.5 rounded-full bg-rose-500 shadow-[0_0_0_1px_hsl(var(--background))]" />
             ) : null}
             {model.tone === 'ready' ? (
-              <span className="absolute right-1 top-1 h-1.5 w-1.5 rounded-full bg-emerald-500 shadow-[0_0_0_2px_hsl(var(--background))]" />
+              <span data-update-status-dot="true" className="global-update-status-dot absolute right-1 top-1 h-1.5 w-1.5 rounded-full bg-emerald-500 shadow-[0_0_0_1px_hsl(var(--background))]" />
             ) : null}
           </button>
         </PopoverTrigger>

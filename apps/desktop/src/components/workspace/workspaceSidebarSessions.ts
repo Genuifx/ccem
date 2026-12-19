@@ -77,6 +77,7 @@ export function areHistorySessionItemsEqual(
     && previous.taskStage === next.taskStage
     && previous.taskSticker === next.taskSticker
     && previous.taskLabel === next.taskLabel
+    && Boolean(previous.archived) === Boolean(next.archived)
     && previous.launchMode === next.launchMode;
 }
 

@@ -1,4 +1,4 @@
-import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, lazy, memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { listen } from '@tauri-apps/api/event';
 import { invoke } from '@tauri-apps/api/core';
 import { DeleteEnvConfirmDialog } from '@/components/DeleteEnvConfirmDialog';
@@ -45,6 +45,58 @@ import {
   formatInteractiveSessionLaunchError,
   isInteractiveSessionTerminalOpenError,
 } from '@/lib/interactiveSessionLaunch';
+import {
+  createComposeNavEntry,
+  createTabNavEntry,
+  type NavEntry,
+  type NavigationDirection,
+  type NavigationHistoryState,
+  type NonWorkspaceTab,
+  type WorkspaceComposeTarget,
+  type WorkspaceSessionTarget,
+} from '@/lib/navigationHistory';
+import {
+  createNavigationCoordinator,
+  type NavigationCoordinator,
+  type OptimisticWorkspaceReplayResult,
+  type WorkspaceSessionReplayOutcome,
+} from '@/lib/navigationCoordinator';
+import {
+  createMouseSideButtonTracker,
+  isEventInsideBrowserPanel,
+  isMacOSPlatform,
+  resolveNavigationKeyDirection,
+} from '@/lib/navigationInput';
+
+export interface WorkspaceNavigationBridge {
+  getCurrentEntry: () => NavEntry;
+  activateCompose: (target: WorkspaceComposeTarget, token: number) => void;
+  replaySessionSync?: (
+    target: WorkspaceSessionTarget,
+    token: number,
+    preTraversalState: NavigationHistoryState,
+  ) => OptimisticWorkspaceReplayResult | null;
+  replaySession: (
+    target: WorkspaceSessionTarget,
+    token: number,
+  ) => Promise<WorkspaceSessionReplayOutcome>;
+}
+
+const NON_WORKSPACE_TABS: ReadonlySet<string> = new Set([
+  'sessions',
+  'environments',
+  'skills',
+  'history',
+  'cron',
+  'chat-app',
+  'analytics',
+  'proxy-debug',
+  'settings',
+]);
+
+function isNonWorkspaceTab(tab: string): tab is NonWorkspaceTab {
+  return NON_WORKSPACE_TABS.has(tab);
+}
 
 interface CcemControlRequest {
   kind?: string;
@@ -58,6 +110,9 @@ interface TrayOpenTabRequest {
 const EnvironmentDialogComponent = lazy(async () =>
   import('@/components/EnvironmentDialog').then((m) => ({ default: m.EnvironmentDialog }))
 );
+
+// Keep hidden Workspace from re-rendering when switching among non-Workspace tabs.
+const MemoizedWorkspace = memo(Workspace);
 
 function normalizeAppPermissionMode(value: unknown): PermissionModeName | null {
   return typeof value === 'string' ? resolvePermissionModeName(value) : null;
@@ -79,13 +134,30 @@ function AppContent() {
   // the same tick, so a fast double-submit would hit the backend twice.
   const deleteEnvGuardRef = useRef(createDeleteGuard());
   const [startupSplashVisible, setStartupSplashVisible] = useState(true);
-  const [petOpenRequest, setPetOpenRequest] = useState<PetOpenSessionRequest | null>(null);
-  const [workspaceSessionLinkRequest, setWorkspaceSessionLinkRequest] = useState<{ id: number; link: string } | null>(null);
-  const [workspaceComposeSeed, setWorkspaceComposeSeed] = useState<{ id: number; value: string } | null>(null);
+  const [petOpenRequest, setPetOpenRequest] = useState<(PetOpenSessionRequest & { navToken?: number }) | null>(null);
+  const [workspaceSessionLinkRequest, setWorkspaceSessionLinkRequest] = useState<{ id: number; link: string; navToken?: number } | null>(null);
+  const [workspaceComposeSeed, setWorkspaceComposeSeed] = useState<{ id: number; value: string; navToken?: number } | null>(null);
   const appPageMotionRef = useRef<HTMLDivElement | null>(null);
   const hasAnimatedAppPageRef = useRef(false);
   const lastFocusSyncAtRef = useRef(0);
   const launchInFlightRef = useRef<Set<string>>(new Set());
+  const workspaceNavBridgeRef = useRef<WorkspaceNavigationBridge | null>(null);
+  const navigationCoordinatorRef = useRef<NavigationCoordinator | null>(null);
+  if (!navigationCoordinatorRef.current) {
+    const storeState = useAppStore.getState();
+    navigationCoordinatorRef.current = createNavigationCoordinator(
+      createComposeNavEntry(storeState.selectedWorkingDir || storeState.defaultWorkingDir || null),
+    );
+  }
+  const navigationCoordinator = navigationCoordinatorRef.current;
+
+  const handlePetOpenHandled = useCallback(() => {
+    setPetOpenRequest(null);
+  }, []);
+
+  const handleSessionLinkHandled = useCallback(() => {
+    setWorkspaceSessionLinkRequest(null);
+  }, []);
 
   const { setEnvironments, setCurrentEnv, setPermissionMode, setDefaultMode, setContinuousUsageDays, setCompanion, environments, launchClient, error, setError } = useAppStore(
     (state) => ({
@@ -249,6 +321,11 @@ function AppContent() {
     }
   }, []);
 
+  const revealWorkspaceTab = useCallback(() => {
+    prefetchTab('workspace');
+    setActiveTab('workspace');
+  }, [prefetchTab]);
+
   // Tab switches must stay urgent. Wrapping setActiveTab in startTransition
   // let the 140ms active-session poll (urgent setEvents batches) interrupt the
   // transition render faster than it could finish, so long transcripts starved
@@ -257,9 +334,112 @@ function AppContent() {
   // retry will commit. Import primary pages up front so the same urgent commit
   // includes their content, even when deferred transcript work is delayed.
   const navigateToTab = useCallback((tab: string) => {
+    if (isNonWorkspaceTab(tab)) {
+      navigationCoordinator.recordNavigation(createTabNavEntry(tab));
+    } else if (tab === 'workspace') {
+      const storeState = useAppStore.getState();
+      const entry = workspaceNavBridgeRef.current?.getCurrentEntry()
+        ?? createComposeNavEntry(storeState.selectedWorkingDir || storeState.defaultWorkingDir || null);
+      navigationCoordinator.recordNavigation(entry);
+    }
     prefetchTab(tab);
     setActiveTab(tab);
-  }, [prefetchTab]);
+  }, [navigationCoordinator, prefetchTab]);
+
+  const traverseNavigationHistory = useCallback((direction: NavigationDirection) => {
+    void navigationCoordinator.traverse(direction, {
+      activateTab: (tab) => {
+        prefetchTab(tab);
+        setActiveTab(tab);
+      },
+      activateWorkspaceCompose: (target, token) => {
+        prefetchTab('workspace');
+        setActiveTab('workspace');
+        workspaceNavBridgeRef.current?.activateCompose(target, token);
+      },
+      replayWorkspaceSessionSync: (target, token, preTraversalState) =>
+        workspaceNavBridgeRef.current?.replaySessionSync?.(target, token, preTraversalState) ?? null,
+      replayWorkspaceSession: async (target, token) => {
+        const bridge = workspaceNavBridgeRef.current;
+        if (!bridge) {
+          return { status: 'not_found' };
+        }
+        return bridge.replaySession(target, token);
+      },
+      onSkippedMissing: () => {
+        toast.info(t('navigation.entryMissingSkipped'));
+      },
+      onReplayError: () => {
+        toast.error(t('navigation.replayLoadFailed'));
+      },
+    });
+  }, [navigationCoordinator, prefetchTab, t]);
+
+  const handleGoBack = useCallback(() => {
+    traverseNavigationHistory('back');
+  }, [traverseNavigationHistory]);
+
+  const handleGoForward = useCallback(() => {
+    traverseNavigationHistory('forward');
+  }, [traverseNavigationHistory]);
+
+  // Keyboard shortcuts (⌘[/⌘] on macOS, Alt+←/Alt+→ elsewhere) and mouse side
+  // buttons (button 3/4) for back/forward navigation. Both ignore events inside
+  // the embedded BrowserPanel so webpage navigation is never hijacked.
+  useEffect(() => {
+    const isMac = isMacOSPlatform();
+    const mouseTracker = createMouseSideButtonTracker();
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      const direction = resolveNavigationKeyDirection(event, {
+        isMac,
+        activeElement: document.activeElement,
+      });
+      if (!direction) return;
+      event.preventDefault();
+      traverseNavigationHistory(direction);
+    };
+
+    const handleMouseDown = (event: MouseEvent) => {
+      const insideBrowser = isEventInsideBrowserPanel(event.target, document.activeElement);
+      if (mouseTracker.handleMouseDown(event.button, insideBrowser)) {
+        event.preventDefault();
+      }
+    };
+
+    const handleMouseUp = (event: MouseEvent) => {
+      const insideBrowser = isEventInsideBrowserPanel(event.target, document.activeElement);
+      const direction = mouseTracker.handleMouseUp(event.button, insideBrowser);
+      if (!direction) return;
+      event.preventDefault();
+      traverseNavigationHistory(direction);
+    };
+
+    const handleAuxClick = (event: MouseEvent) => {
+      const insideBrowser = isEventInsideBrowserPanel(event.target, document.activeElement);
+      const direction = mouseTracker.handleAuxClick(event.button, insideBrowser);
+      if (!direction) return;
+      event.preventDefault();
+      traverseNavigationHistory(direction);
+    };
+
+    const handleBlur = () => {
+      mouseTracker.reset();
+    };
+
+    window.addEventListener('keydown', handleKeyDown);
+    window.addEventListener('mousedown', handleMouseDown);
+    window.addEventListener('mouseup', handleMouseUp);
+    window.addEventListener('auxclick', handleAuxClick);
+    window.addEventListener('blur', handleBlur);
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown);
+      window.removeEventListener('mousedown', handleMouseDown);
+      window.removeEventListener('mouseup', handleMouseUp);
+      window.removeEventListener('auxclick', handleAuxClick);
+      window.removeEventListener('blur', handleBlur);
+    };
+  }, [traverseNavigationHistory]);
 
   const handleStartupSplashExitComplete = useCallback(() => {
     setStartupSplashVisible(false);
@@ -305,14 +485,17 @@ function AppContent() {
   }, { dependencies: [activeTab, startupReady], scope: appPageMotionRef, revertOnUpdate: true });
 
   const openWorkspaceCronCreate = useCallback(() => {
-    setWorkspaceComposeSeed({ id: Date.now(), value: '/ccem-cron ' });
-    navigateToTab('workspace');
-  }, [navigateToTab]);
+    const navToken = navigationCoordinator.beginNavigation();
+    setWorkspaceComposeSeed({ id: Date.now(), value: '/ccem-cron ', navToken });
+    revealWorkspaceTab();
+  }, [navigationCoordinator, revealWorkspaceTab]);
 
   const openCronRunSessionLink = useCallback((link: string) => {
-    setWorkspaceSessionLinkRequest({ id: Date.now(), link });
-    navigateToTab('workspace');
-  }, [navigateToTab]);
+    const navToken = navigationCoordinator.beginNavigation();
+    // Stay on Cron until Workspace confirms the link resolves (including >240
+    // older sessions); on failure, Cron remains visible and cursor stays intact.
+    setWorkspaceSessionLinkRequest({ id: Date.now(), link, navToken });
+  }, [navigationCoordinator]);
 
   useEffect(() => {
     if (!perfAutopilotEnabled) {
@@ -393,8 +576,8 @@ function AppContent() {
         unlisteners.push(listener4);
 
         const listener5 = await listen<PetOpenSessionRequest>('pet-open-session', (event) => {
-          setPetOpenRequest(event.payload);
-          navigateToTab('workspace');
+          const navToken = navigationCoordinator.beginNavigation();
+          setPetOpenRequest({ ...event.payload, navToken });
         });
         if (cancelled) {
           listener5();
@@ -406,8 +589,8 @@ function AppContent() {
           if (event.payload?.kind !== 'openSession' || typeof event.payload.link !== 'string') {
             return;
           }
-          setWorkspaceSessionLinkRequest({ id: Date.now(), link: event.payload.link });
-          navigateToTab('workspace');
+          const navToken = navigationCoordinator.beginNavigation();
+          setWorkspaceSessionLinkRequest({ id: Date.now(), link: event.payload.link, navToken });
         });
         if (cancelled) {
           listener6();
@@ -438,6 +621,8 @@ function AppContent() {
     };
   }, [
     navigateToTab,
+    navigationCoordinator,
+    revealWorkspaceTab,
     setCurrentEnv,
     setPermissionMode,
     surfaceBackgroundTerminalPartial,
@@ -734,6 +919,9 @@ function AppContent() {
               activeTab={activeTab}
               onTabChange={navigateToTab}
               onTabPrefetch={prefetchTab}
+              navigationCoordinator={navigationCoordinator}
+              onGoBack={handleGoBack}
+              onGoForward={handleGoForward}
               fullBleed={isFullBleedTab}
             >
               <div
@@ -746,15 +934,18 @@ function AppContent() {
                   hidden={activeTab !== 'workspace'}
                   aria-hidden={activeTab !== 'workspace'}
                 >
-                  <Workspace
+                  <MemoizedWorkspace
                     isActive={activeTab === 'workspace'}
                     onNavigate={navigateToTab}
                     onLaunchWithDir={handleLaunchWithDir}
                     composeSeed={workspaceComposeSeed}
                     petOpenRequest={petOpenRequest}
-                    onPetOpenHandled={() => setPetOpenRequest(null)}
+                    onPetOpenHandled={handlePetOpenHandled}
                     sessionLinkRequest={workspaceSessionLinkRequest}
-                    onSessionLinkHandled={() => setWorkspaceSessionLinkRequest(null)}
+                    onSessionLinkHandled={handleSessionLinkHandled}
+                    navigationCoordinator={navigationCoordinator}
+                    navigationBridgeRef={workspaceNavBridgeRef}
+                    onRevealWorkspace={revealWorkspaceTab}
                   />
                 </div>
 

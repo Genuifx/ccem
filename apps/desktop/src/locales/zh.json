@@ -1831,6 +1831,14 @@
     "groupWorkspace": "工作区",
     "groupInsights": "洞察"
   },
+  "navigation": {
+    "historyControls": "历史导航",
+    "back": "后退",
+    "forward": "前进",
+    "entryMissingSkipped": "原会话已不存在，已跳过该记录",
+    "replayLoadFailed": "无法加载历史记录中的会话，请稍后重试",
+    "archivedReadOnlyHint": "已归档会话仅支持只读回看"
+  },
   "chat": {
     "bindToChannel": "绑定到聊天频道",
     "bindToTopic": "绑定到 Topic",
