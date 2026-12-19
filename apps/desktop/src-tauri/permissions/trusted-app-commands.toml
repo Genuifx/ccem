@@ -94,6 +94,8 @@ commands.allow = [
   "preflight_codex_model_migration",
   "create_native_session",
   "list_native_sessions",
+  "list_shared_memories",
+  "change_shared_memory",
   "list_workspace_session_references",
   "read_workspace_session_reference",
   "send_workspace_session_handoff",

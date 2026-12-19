@@ -22,7 +22,7 @@ pub(crate) fn strip_internal_system_tips(raw: &str) -> &str {
         };
         prompt = user_prompt.trim_start();
     }
-    prompt
+    crate::shared_memory::strip(prompt)
 }
 
 /// Recover the user-authored part of a persisted prompt without truncating it.

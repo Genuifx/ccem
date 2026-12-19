@@ -210,6 +210,7 @@ async function importHarness() {
         import { Button } from '@/components/ui/button';
         const ProcessingActionIcon = () => <span>stop</span>;
         import { WorkspaceSessionComposer } from '@/components/workspace/WorkspaceSessionComposer';
+        import { recall, reference as memoryReference } from '@/components/workspace/sharedMemory';
         import { COMPOSER_DELIVERY_UNCERTAIN_TOAST_ID, nativeComposerFailureResult, nativeCreateFailure } from '@/components/workspace/composerSubmissionResult';
         import { isClaudeRuntimeRequiredError } from '@/lib/claude-runtime';
         import { readRecoveryDraft, writeRecoveryDraft, recoveryDraftDiagnostics } from '@/lib/recoveryDrafts';
@@ -448,6 +449,10 @@ async function importHarness() {
             const effectiveComposeDir = route.noWorkingDir ? null : '/tmp';
             const composeRouteDraftRef = { current: { optIn: false } };
             const historyRouteDraftRef = composeRouteDraftRef;
+            const sharedMemory = { select: text => recall(route.memories ?? [], text), reload: () => { state.reloaded = true; } };
+            const effectiveComposeAgyModel = 'fixture';
+            const agyModels = [];
+            const resolveAgyEffortLevels = () => [];
             const composeProvider = route.provider ?? 'claude';
             const currentEnv = 'fixture';
             const historyEnv = currentEnv;
@@ -1877,3 +1882,26 @@ test('cancelling an optimistic agy queued row waits for in-flight enqueue settle
   assert.equal(rejectMount.rowsCount(), 0, 'rejected enqueue rolls back without cancelling or toasting');
   rejectMount.unmount();
 });
+
+for (const provider of ['claude', 'codex', 'agy']) {
+  test(provider + ' sends only matching memory references with a fresh workspace prompt', async (t) => {
+    const { container, restore } = installDom();
+    t.after(() => { mounted.unmount(); restore(); });
+    const harness = await (importedHarnessPromise ??= importHarness());
+    const memories = [
+      { id: 11, revision: 2, enabled: true, kind: 'experience', text: 'valuable fact' },
+      { id: 12, revision: 1, enabled: true, kind: 'experience', text: 'unrelated' },
+    ];
+    const mounted = harness.mountFailure(container, false, null, null, { launch: 'compose', provider, memories });
+    await mounted.submit();
+    assert.equal(mounted.state.calls, 1);
+    const payload = mounted.state.payloads[0];
+    assert.equal(payload.provider, provider);
+    assert.deepEqual(payload.sharedMemories, [{ id: 11, revision: 2 }]);
+    assert.equal(payload.initialDisplayPrompt, 'valuable follow-up draft');
+    assert.equal(payload.initialPrompt, 'valuable follow-up draft');
+    await mounted.reject('NATIVE_CREATE_REJECTED: STALE_MEMORY');
+    assert.equal(mounted.state.reloaded, true);
+    assert.match(mounted.text(), /valuable follow-up draft/);
+  });
+}
