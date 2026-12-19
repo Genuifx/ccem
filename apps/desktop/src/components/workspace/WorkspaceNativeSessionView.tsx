@@ -330,6 +330,7 @@ interface WorkspaceNativeSessionViewProps {
    */
   onResumeTerminal?: (payload: ComposerSubmitPayload) => Promise<ComposerSubmitResult>;
   onSessionUpdate: (session: NativeSessionSummary) => void;
+  onRetainView?: (runtimeId: string, retain: boolean) => void;
   onStartNew: () => void;
   codexInstalled?: boolean;
   agyInstalled?: boolean;
@@ -385,6 +386,21 @@ const NATIVE_EVENT_CACHE_LIMIT = 1500;
 // margin, so a session hovering at the boundary does not thrash setEvents.
 const RAW_TAIL_PRUNE_MARGIN = 512;
 const GUIDANCE_QUEUE_STORAGE_PREFIX = 'ccem:workspace-native-guidance-queue:v1:';
+
+// Legacy queued guidance drains in the view, unlike native queues owned by
+// the runtime. Restore just those owners even if they have never been opened.
+export function readPendingGuidanceQueueIds(): Set<string> {
+  const ids = new Set<string>();
+  try {
+    for (let i = 0; i < sessionStorage.length; i++) {
+      const key = sessionStorage.key(i);
+      if (key?.startsWith(GUIDANCE_QUEUE_STORAGE_PREFIX)) {
+        ids.add(key.slice(GUIDANCE_QUEUE_STORAGE_PREFIX.length));
+      }
+    }
+  } catch { /* Session storage is optional. */ }
+  return ids;
+}
 
 class PromptAnnotationLimitError extends Error {}
 
@@ -663,7 +679,7 @@ function writeCachedNativeEvents(
     }
 
     const key = nativeEventCacheKey(runtimeId);
-    for (const limit of [NATIVE_EVENT_CACHE_LIMIT, 3000, 1000]) {
+    for (const limit of [NATIVE_EVENT_CACHE_LIMIT, 1000, 500]) {
       try {
         const cached = selectCachedWorkspaceEvents(events, limit);
         // Seams only matter for seqs present in the retained window. A
@@ -1528,6 +1544,7 @@ const WorkspaceNativeSessionViewContent = memo(function WorkspaceNativeSessionVi
   compact = false,
   onResumeTerminal,
   onSessionUpdate,
+  onRetainView,
   onStartNew,
   codexInstalled = false,
   agyInstalled = false,
@@ -1603,12 +1620,15 @@ const WorkspaceNativeSessionViewContent = memo(function WorkspaceNativeSessionVi
   const [composerPlanModeEnabled, setComposerPlanModeEnabled] = useState(
     () => isNativeSessionPlanRuntime(session),
   );
-  const [events, setEvents] = useState<SessionEventRecord[]>(() =>
-    readCachedNativeEvents(session.runtime_id).events,
-  );
-  const observedUserPromptClientMessageIdsRef = useRef<Set<string>>(
-    observedUserPromptClientMessageIds(events),
-  );
+  // The first render and runtime reset share one parse of the storage mirror.
+  // Release it after the reset so this ref cannot retain the old raw tail.
+  const initialCacheRef = useRef<NativeEventCacheRead | null>(null);
+  const [events, setEvents] = useState<SessionEventRecord[]>(() => {
+    const cached = readCachedNativeEvents(session.runtime_id);
+    initialCacheRef.current = cached;
+    return cached.events;
+  });
+  const observedUserPromptClientMessageIdsRef = useRef<Set<string>>(new Set());
   const [transcriptBackfillView, setTranscriptBackfillView] = useState<{
     runtimeId: string;
     state: WorkspaceTranscriptBackfillState;
@@ -1741,7 +1761,7 @@ const WorkspaceNativeSessionViewContent = memo(function WorkspaceNativeSessionVi
   const hasActiveAttentionRef = useRef(false);
   // Seqs where a jump in the CURRENT events array is a prune/anchor seam, not
   // a real gap. Set by cache reads and pruning; consumed by reset derivations.
-  const rawTailSeamsRef = useRef<number[]>([]);
+  const rawTailSeamsRef = useRef<number[]>(initialCacheRef.current?.seams ?? []);
   // Exact seq boundaries omitted by the backend's limited replay. Unlike a
   // raw seq jump, each entry is proven to have persisted rows behind it.
   const initialReplayUnloadedGapStartsRef = useRef<number[]>([]);
@@ -1854,7 +1874,7 @@ const WorkspaceNativeSessionViewContent = memo(function WorkspaceNativeSessionVi
     pendingTranscriptPartialObservationRef.current = null;
   }, []);
 
-  // Workspace keeps inactive live views mounted. Stop historical pagination
+  // Workspace keeps recent inactive views mounted. Stop historical pagination
   // as soon as this view is hidden so opening several long sessions cannot
   // leave several background readers competing for SQLite and the WebView.
   // An interrupted view restarts from a fresh bounded snapshot when shown;
@@ -2281,7 +2301,8 @@ const WorkspaceNativeSessionViewContent = memo(function WorkspaceNativeSessionVi
     }
     activeCacheRuntimeRef.current = session.runtime_id;
 
-    const cached = readCachedNativeEvents(session.runtime_id);
+    const cached = initialCacheRef.current ?? readCachedNativeEvents(session.runtime_id);
+    initialCacheRef.current = null;
     const cachedEvents = cached.events;
     const initialPrompts = createInitialLocalUserPrompts(
       initialPrompt,
@@ -2455,10 +2476,8 @@ const WorkspaceNativeSessionViewContent = memo(function WorkspaceNativeSessionVi
     // initial limited replay is still being recovered, its sparse anchors are
     // presentation-only too: show one recovery status instead of inserting a
     // transcript message for every temporary sequence jump.
-    const suppressedGapStarts = (isMount: boolean) => {
-      const knownSeams = authoritativeReplay ? [] : rawTailSeamsRef.current.length > 0
-        ? rawTailSeamsRef.current
-        : (isMount ? readCachedNativeEvents(session.runtime_id).seams : []);
+    const suppressedGapStarts = () => {
+      const knownSeams = authoritativeReplay ? [] : rawTailSeamsRef.current;
       // The poll marker and events render together, before the layout effect
       // copies the marker into refs. Reading only the refs here would fold an
       // unloaded seam into a gap message that incremental appends then retain.
@@ -2480,23 +2499,23 @@ const WorkspaceNativeSessionViewContent = memo(function WorkspaceNativeSessionVi
       ]);
       return suppressed.size > 0 ? suppressed : undefined;
     };
-    const resetState = (isMount: boolean) => deriveTranscriptReset(
+    const resetState = () => deriveTranscriptReset(
       baseMessages,
       replayLocalPrompts.remainingPrompts,
       events,
       transcriptTerminalError,
-      { tokens, suppressGapBeforeSeqs: suppressedGapStarts(isMount) },
+      { tokens, suppressGapBeforeSeqs: suppressedGapStarts() },
     );
 
     const previousState = transcriptDerivationRef.current;
     let state: TranscriptDerivationState;
     if (!previousState) {
-      state = resetState(true);
+      state = resetState();
     } else if (authoritativeReplay
       && !transcriptBackfillCommitMatches(transcriptDerivationBackfillMarkerRef.current, authoritativeReplay)) {
       // A full snapshot can confirm that a cached seam is a real hole, even
       // when its last seq/count match the cache. Refold with its own metadata.
-      state = resetState(false);
+      state = resetState();
     } else if (
       previousState.seedMessages !== seedMessages
       || previousState.prompts !== replayLocalPrompts
@@ -2509,17 +2528,17 @@ const WorkspaceNativeSessionViewContent = memo(function WorkspaceNativeSessionVi
         events,
         replayLocalPrompts.remainingPrompts,
         tokens,
-        suppressedGapStarts(false),
+        suppressedGapStarts(),
       );
     } else {
       const selection = selectTranscriptAppendEvents(events, previousState);
       if (selection.mode === 'reset') {
-        state = resetState(false);
+        state = resetState();
       } else if (selection.mode === 'append') {
         state = deriveTranscriptAppend(
           previousState,
           selection.appended,
-          suppressedGapStarts(false),
+          suppressedGapStarts(),
         );
       } else {
         state = previousState;
@@ -2810,7 +2829,7 @@ const WorkspaceNativeSessionViewContent = memo(function WorkspaceNativeSessionVi
     }
   }, [getNativeSessionSummary, isRuntimeRequestCurrent, onSessionUpdate, session.runtime_id]);
 
-  const backfillInitialReplay = useCallback(async (automatic = false) => {
+  const backfillInitialReplay = useCallback(async (automatic = false, previewEnd?: number | null) => {
     const requestScope = {
       runtimeId: session.runtime_id,
       generation: runtimeRequestScopeRef.current.generation,
@@ -2835,15 +2854,24 @@ const WorkspaceNativeSessionViewContent = memo(function WorkspaceNativeSessionVi
     rawTailSettledRef.current = false;
     if (!automatic) setTranscriptBackfillView({ runtimeId: requestScope.runtimeId, state: 'loading' });
 
+    // The preview and live drain retain exact events. Only coalesce old text
+    // before the raw tail and before any outstanding local prompt's anchor.
+    const end = request.startedWithSeq ?? previewEnd ?? 0;
+    const foldThrough = localUserPrompts.reduce(
+      (cutoff, prompt) => Math.min(cutoff, prompt.afterEventSeq ?? cutoff),
+      Math.max(0, end - RAW_TAIL_LIMIT - RAW_TAIL_PRUNE_MARGIN),
+    );
     const result = await runTranscriptPagedBackfill({
       loadPage: (afterSeq, snapshotNewestSeq) => getNativeSessionEventPage(
         requestScope.runtimeId,
         afterSeq,
         snapshotNewestSeq,
         NATIVE_TRANSCRIPT_REPLAY_PAGE_LIMIT,
+        foldThrough || undefined,
       ),
       isComplete: replayBatchCoversAvailableSequenceRange,
-      physicalRequestKey: requestScope.runtimeId,
+      physicalRequestKey: `${requestScope.runtimeId}:display:${foldThrough}`,
+      physicalRequestScope: requestScope.runtimeId,
       signal: request.controller.signal,
     });
 
@@ -2920,6 +2948,7 @@ const WorkspaceNativeSessionViewContent = memo(function WorkspaceNativeSessionVi
   }, [
     getNativeSessionEventPage,
     captureBackfillReadingAnchor,
+    localUserPrompts,
     isRuntimeRequestCurrent,
     isVisible,
     refreshSummary,
@@ -3121,7 +3150,7 @@ const WorkspaceNativeSessionViewContent = memo(function WorkspaceNativeSessionVi
     }
 
     if (isInitialReplay && !initialReplayComplete) {
-      void backfillInitialReplay();
+      void backfillInitialReplay(false, latestEventSeq(batch.events));
     }
 
     return sessionEventsNeedSummaryRefresh(batch.events);
@@ -4776,6 +4805,22 @@ const WorkspaceNativeSessionViewContent = memo(function WorkspaceNativeSessionVi
   ]);
 
   const hasComposerDraft = composerHasDraft;
+  const [hasLocalEdits, setHasLocalEdits] = useState(false);
+  const retainLocalState = hasLocalEdits || hasComposerDraft
+    || composerPlanModeEnabled !== isNativeSessionPlanRuntime(session)
+    || sessionAnnotations.pendingAnnotations.length > 0
+    || unconfirmedLocalUserPrompts.length > 0 || queuedMessages.length > 0
+    || hasBlockingAttention || isSending || isStopping || isSteering || isHandingOff
+    || isRewindingFiles || isRestoreDialogOpen || isHermesBindDialogOpen || isWecomBindDialogOpen
+    || Boolean(pendingBackgroundTaskRiskAction);
+  useLayoutEffect(() => {
+    // A reader who scrolled up should return to the same message. Normal
+    // bottom-following sessions can rebuild from the native log on demand.
+    onRetainView?.(session.runtime_id, retainLocalState || (!isVisible && autoScrollDetachedRef.current));
+  }, [isVisible, onRetainView, retainLocalState, session.runtime_id]);
+  useLayoutEffect(() => () => {
+    onRetainView?.(session.runtime_id, false);
+  }, [onRetainView, session.runtime_id]);
   const hasComposerInput = hasComposerDraft || sessionAnnotations.pendingAnnotations.length > 0;
   const shouldGuideModel = isQueueManagedProvider
     && !isTerminalStatus(session.status)
@@ -4820,7 +4865,11 @@ const WorkspaceNativeSessionViewContent = memo(function WorkspaceNativeSessionVi
         </Suspense>
       ) : null}
 
-      <ScrollArea viewportRef={containerRef} className="workspace-transcript-scroll flex-1 bg-background/30">
+      <ScrollArea
+        viewportRef={containerRef}
+        viewportClassName={transcriptBackfillState === 'loading' ? 'workspace-transcript-preview' : undefined}
+        className="workspace-transcript-scroll flex-1 bg-background/30"
+      >
         <div className={cn('overflow-x-clip', compact ? 'px-3' : 'px-2 sm:px-4')}>
           <div
             ref={contentRef}
@@ -4906,6 +4955,7 @@ const WorkspaceNativeSessionViewContent = memo(function WorkspaceNativeSessionVi
         valueRevision={composerDraftRevision}
         recoveryDraftKey={recoveryDraftKey('live', session.runtime_id)}
         onValueChange={handleComposerTextChange}
+        onLocalEditsChange={setHasLocalEdits}
         onSubmit={canResumeTerminal ? onResumeTerminal : handleSend}
         placeholder={canResumeTerminal
           ? t('workspace.splitResumePlaceholder')

@@ -1923,6 +1923,21 @@ fn should_reuse_usage_stats(
     collected_at.elapsed() < USAGE_STATS_MEMO_TTL
 }
 
+// The workspace badge needs one number, not a scan of every provider or the
+// tray's truncated 14-day history. Opening usage details requests fresh stats.
+#[tauri::command]
+pub async fn get_cached_usage_streak() -> Result<Option<u32>, String> {
+    run_blocking(|| {
+        if let Some(days) = usage_stats_memo().try_lock().ok().and_then(|memo| {
+            memo.by_source.get("all").map(|cached| calculate_streak(&cached.stats.daily_history))
+        }) {
+            return Ok(Some(days));
+        }
+        Ok(read_usage_summary_from(&usage_summary_path())
+            .map(|summary| calculate_streak(&summary.daily_history)))
+    }).await
+}
+
 fn read_tray_usage_stats() -> Option<UsageStats> {
     if let Some(stats) = usage_stats_memo()
         .try_lock()
@@ -2525,24 +2540,16 @@ fn parse_opencode_session_items(value: &Value) -> Option<Vec<OpenCodeSessionItem
         value.get("sessions")?.as_array()?
     };
 
+    let metadata_by_id = opencode::read_session_metadata_map();
     let mut sessions = Vec::new();
     for item in items {
         let Some(id) = extract_opencode_string(item, &["id", "sessionId", "session_id"]) else {
             continue;
         };
 
-        let metadata = opencode::read_session_metadata(&id);
+        let metadata = metadata_by_id.get(&id);
         let environment = extract_opencode_string(item, &["envName", "environment", "env"])
-            .or_else(|| metadata.as_ref().map(|entry| entry.env_name.clone()))
-            .or_else(|| {
-                extract_opencode_string(item, &["configSource"]).and_then(|source| {
-                    if source.eq_ignore_ascii_case("native") {
-                        Some(OPENCODE_NATIVE_ENV_NAME.to_string())
-                    } else {
-                        metadata.as_ref().map(|entry| entry.env_name.clone())
-                    }
-                })
-            })
+            .or_else(|| metadata.map(|entry| entry.env_name.clone()))
             .unwrap_or_else(|| OPENCODE_NATIVE_ENV_NAME.to_string());
 
         sessions.push(OpenCodeSessionItem {

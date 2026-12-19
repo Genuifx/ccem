@@ -243,27 +243,38 @@ export async function fetchWorkspaceOverviewSnapshot(
     return cached.promise;
   }
 
-  const request = invoke<WorkspaceOverviewSnapshotPayload>('get_workspace_overview_snapshot', {
+  // Only the cold start uses the local inventory. TTL expiry and explicit
+  // refreshes still reconcile the provider even if the page stayed open.
+  const cachedOpencode = !force && !cached;
+  const request: Promise<WorkspaceOverviewSnapshot> = invoke<WorkspaceOverviewSnapshotPayload>('get_workspace_overview_snapshot', {
     limit,
+    cachedOpencode,
   })
     .then(normalizeWorkspaceOverviewSnapshot)
     .then((snapshot) => {
-      if (generation !== historyCacheGeneration) return snapshot;
+      if (generation !== historyCacheGeneration || workspaceOverviewCache.get(cacheKey)?.promise !== request) {
+        return snapshot;
+      }
       workspaceOverviewCache.set(cacheKey, {
         data: snapshot,
         fetchedAt: Date.now(),
       });
-      historySessionCache.set(cacheKey, {
-        data: snapshot.sessions,
-        diagnostics: [],
-        fetchedAt: Date.now(),
-      });
+      // A local-first inventory must never prime the full History page.
+      if (!cachedOpencode) {
+        historySessionCache.set(cacheKey, {
+          data: snapshot.sessions,
+          diagnostics: [],
+          fetchedAt: Date.now(),
+        });
+      }
       return snapshot;
     })
     .catch((err) => {
-      if (generation !== historyCacheGeneration) throw err;
-      if (cached?.data) {
-        workspaceOverviewCache.set(cacheKey, cached);
+      if (generation !== historyCacheGeneration || workspaceOverviewCache.get(cacheKey)?.promise !== request) {
+        throw err;
+      }
+      if (cached?.fetchedAt) {
+        workspaceOverviewCache.set(cacheKey, { data: cached.data, fetchedAt: cached.fetchedAt });
       } else {
         workspaceOverviewCache.delete(cacheKey);
       }

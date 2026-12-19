@@ -188,6 +188,7 @@ interface WorkspaceSessionComposerProps {
   valueRevision?: number;
   recoveryDraftKey?: string;
   onValueChange: (value: string) => void;
+  onLocalEditsChange?: (hasEdits: boolean) => void;
   onSubmit: (payload: ComposerSubmitPayload) => ComposerSubmitResult | Promise<ComposerSubmitResult>;
   placeholder: string;
   suggestedPrompt?: { anchorKey: string; prompt: string } | null;
@@ -799,6 +800,7 @@ function WorkspaceSessionComposer({
   valueRevision = 0,
   recoveryDraftKey,
   onValueChange,
+  onLocalEditsChange,
   onSubmit,
   placeholder,
   suggestedPrompt,
@@ -975,6 +977,11 @@ function WorkspaceSessionComposer({
   const [previewingImageId, setPreviewingImageId] = useState<string | null>(null);
   const [previewImageSize, setPreviewImageSize] = useState<{ width: number; height: number } | null>(null);
   const composerPlainText = useMemo(() => segmentsToPlainText(composerSegments), [composerSegments]);
+  const hasLocalEdits = composerPlainText.length > 0 || attachments.length > 0
+    || rejectedDrafts.length > 0 || recoveryBlocked || sessionReferences.length > 0;
+  useLayoutEffect(() => {
+    onLocalEditsChange?.(hasLocalEdits);
+  }, [hasLocalEdits, onLocalEditsChange]);
   const [dismissedPrompt, setDismissedPrompt] = useState<string | null>(null);
   const showSuggestion = suggestedPrompt && suggestedPrompt.anchorKey !== dismissedPrompt
     && isVisible && !disabled && !isSubmitting && !triggerPanelState && !composerPlainText

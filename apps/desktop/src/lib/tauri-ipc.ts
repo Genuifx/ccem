@@ -458,6 +458,7 @@ export interface TauriCommands extends RelayCommands {
       afterSeq?: number | null;
       snapshotNewestSeq?: number | null;
       limit: number;
+      foldTextThroughSeq?: number;
     },
     NativeEventReplayPage
   ];
@@ -1364,6 +1365,9 @@ export interface SessionEventRecord {
   runtime_id: string;
   seq: number;
   occurred_at: string;
+  /** Historical display pages only. The regular fields name the last delta. */
+  delta_start_seq?: number;
+  delta_started_at?: string;
   payload: SessionEventPayload;
 }
 

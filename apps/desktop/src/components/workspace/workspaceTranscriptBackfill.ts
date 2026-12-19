@@ -385,7 +385,7 @@ export async function runTranscriptPagedBackfill({
       const previous = events[events.length - 1];
       if (previous && (
         event.runtime_id !== previous.runtime_id
-        || event.seq <= previous.seq
+        || (event.delta_start_seq ?? event.seq) <= previous.seq
       )) {
         return {
           status: 'error',

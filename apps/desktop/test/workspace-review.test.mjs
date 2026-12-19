@@ -70,7 +70,7 @@ function event(seq, payload) {
 }
 
 test('builds review model from Claude task, file, artifact, and git evidence', async () => {
-  const { buildWorkspaceReviewModel } = await importWorkspaceReview();
+  const { buildWorkspaceReviewModel, buildWorkspaceReviewSummary, isHistoryReviewEvent } = await importWorkspaceReview();
   const events = [
     event(1, {
       type: 'claude_json',
@@ -152,6 +152,20 @@ test('builds review model from Claude task, file, artifact, and git evidence', a
   assert.equal(model.changedFiles[0].source, 'matched');
   assert.equal(model.artifacts[0].kind, 'html');
   assert.equal(model.failedTools.length, 1);
+
+  const replay = [
+    event(0, { type: 'user_prompt', text: 'run' }),
+    ...events,
+    ...Array.from({ length: 10_000 }, (_, i) => event(6 + i, i % 2
+      ? { type: 'assistant_chunk', text: 'x' }
+      : { type: 'system_message', message: 'thinking' })),
+  ];
+  const retained = replay.filter(isHistoryReviewEvent);
+  assert.deepEqual(retained.map(item => item.seq), [0, 1, 2, 3, 4, 5]);
+  const review = events => buildWorkspaceReviewModel({ session: session(), messages, gitSnapshot, events });
+  const summary = events => buildWorkspaceReviewSummary({ events, gitSnapshot, workingDir: '/repo' });
+  assert.deepEqual(review(retained), review(replay));
+  assert.deepEqual(summary(retained), summary(replay));
 });
 
 test('builds lightweight review summary without message or todo scans', async () => {
@@ -542,7 +556,7 @@ test('native history carries replay events into review and provider-only history
   );
   assert.match(
     source,
-    /return \{[\s\S]*messages: nativeMessages,[\s\S]*segments: \[\],[\s\S]*events: replayBatch\.events,[\s\S]*\}/,
+    /return \{[\s\S]*messages: nativeMessages,[\s\S]*segments: \[\],[\s\S]*events: replayBatch\.events\.filter\(isHistoryReviewEvent\),[\s\S]*\}/,
   );
   assert.match(
     source,

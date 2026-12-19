@@ -1914,11 +1914,12 @@ async fn get_native_session_event_page(
     after_seq: Option<u64>,
     snapshot_newest_seq: Option<u64>,
     limit: u64,
+    fold_text_through_seq: Option<u64>,
 ) -> Result<tauri::ipc::Response, String> {
     let native_state = native_state.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
         native_state
-            .replay_event_page_json(&runtime_id, after_seq, snapshot_newest_seq, limit)
+            .replay_event_page_json(&runtime_id, after_seq, snapshot_newest_seq, limit, fold_text_through_seq)
             .map(tauri::ipc::Response::new)
     })
     .await
@@ -6523,6 +6524,7 @@ pub fn run_desktop_app() -> i32 {
             sync_vscode_projects,
             sync_jetbrains_projects,
             get_usage_stats,
+            analytics::get_cached_usage_streak,
             analytics::get_tray_usage_stats,
             get_usage_history,
             get_usage_model_breakdown,
@@ -6548,6 +6550,7 @@ pub fn run_desktop_app() -> i32 {
             get_conversation_detail,
             get_conversation_history,
             get_workspace_overview_snapshot,
+            opencode::refresh_workspace_opencode,
             get_conversation_messages,
             get_conversation_segments,
             get_session_subagents,

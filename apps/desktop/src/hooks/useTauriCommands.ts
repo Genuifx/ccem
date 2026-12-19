@@ -1150,12 +1150,14 @@ export function useTauriCommands() {
     afterSeq: number | null,
     snapshotNewestSeq: number | null,
     limit: number,
+    foldTextThroughSeq?: number,
   ): Promise<NativeEventReplayPage> => {
     return invoke<NativeEventReplayPage>('get_native_session_event_page', {
       runtimeId,
       afterSeq,
       snapshotNewestSeq,
       limit,
+      foldTextThroughSeq,
     });
   }, []);
 

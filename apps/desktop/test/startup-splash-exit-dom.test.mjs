@@ -309,7 +309,7 @@ test('fast startup never shows progress and failed recovery never opens the work
     delete globalThis.__startupInvoke; delete globalThis.__startupLoadConfig;
   });
   await harness.act(async () => {});
-  await clock.advance(760, harness.act);
+  // A ready native host and loaded config must not wait for a branding timer.
   assert.ok(container.querySelector('[data-testid="workspace"]'));
   assert.equal(container.querySelector('[role="progressbar"]'), null);
   mounted.unmount();

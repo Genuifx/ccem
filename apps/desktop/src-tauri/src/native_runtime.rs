@@ -3179,10 +3179,11 @@ impl NativeRuntimeManager {
         after_seq: Option<u64>,
         snapshot_newest_seq: Option<u64>,
         limit: u64,
+        fold_text_through_seq: Option<u64>,
     ) -> Result<String, String> {
         if after_seq.is_none() || snapshot_newest_seq.is_some() {
             if let Some(page) = self.event_log.replay_page_json(
-                runtime_id, after_seq, snapshot_newest_seq, limit,
+                runtime_id, after_seq, snapshot_newest_seq, limit, fold_text_through_seq,
             ) {
                 return Ok(page);
             }

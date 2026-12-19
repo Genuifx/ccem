@@ -61,6 +61,30 @@ const SESSION_LIST_CACHE_TTL: Duration = Duration::from_secs(30);
 type SessionListCache = Mutex<Option<(Instant, Option<Value>)>>;
 
 static SESSION_LIST_CACHE: SessionListCache = Mutex::new(None);
+static SESSION_LIST_REFRESH: Mutex<()> = Mutex::new(());
+
+/// Workspace startup can use a previous inventory without waiting for a CLI
+/// process. Local databases are always scanned independently of this cache.
+pub(crate) fn peek_session_list() -> Option<Value> {
+    SESSION_LIST_CACHE.lock().ok()?.as_ref()?.1.clone()
+}
+
+#[tauri::command]
+pub async fn refresh_workspace_opencode() -> Result<bool, String> {
+    tauri::async_runtime::spawn_blocking(|| {
+        // Another reader can populate the cache between the first snapshot
+        // and this request. Even a cache hit can add rows to that snapshot.
+        let had_inventory = SESSION_LIST_CACHE.lock().ok()
+            .is_some_and(|cache| cache.as_ref().is_some_and(|(_, value)| value.is_some()));
+        let updated = load_session_list_value_cached()?;
+        Ok(had_inventory || updated.as_ref().is_some_and(|value| {
+            value.as_array().or_else(|| value.get("sessions")?.as_array())
+                .is_some_and(|items| !items.is_empty())
+        }))
+    })
+    .await
+    .map_err(|error| format!("OpenCode inventory refresh failed: {error}"))?
+}
 
 /// Cached `opencode session list` for read-only overview/analytics paths.
 /// Spawning the CLI on every workspace snapshot is expensive, and a missing
@@ -69,11 +93,14 @@ pub fn load_session_list_value_cached() -> Result<Option<Value>, String> {
     if fixture_dir().is_some() {
         return load_session_list_value_from_cli_or_fixture();
     }
+    // History, analytics and the workspace can miss the cache together. Only
+    // serialize readers here; explicit launch tracking still probes directly.
+    let _refresh = SESSION_LIST_REFRESH.lock().unwrap_or_else(|e| e.into_inner());
     load_with_ttl_cache(
         &SESSION_LIST_CACHE,
         SESSION_LIST_CACHE_TTL,
         Instant::now(),
-        load_session_list_value_from_cli_or_fixture,
+        load_session_list_value_uncached,
     )
 }
 
@@ -92,7 +119,8 @@ fn load_with_ttl_cache(
     }
     let value = loader()?;
     if let Ok(mut guard) = cache.lock() {
-        *guard = Some((now, value.clone()));
+        // A slow CLI can take most of the TTL. Measure from completion.
+        *guard = Some((now.max(Instant::now()), value.clone()));
     }
     Ok(value)
 }
@@ -267,10 +295,6 @@ pub fn track_launched_session(
             thread::sleep(Duration::from_millis(400));
         }
     });
-}
-
-pub fn read_session_metadata(session_id: &str) -> Option<OpenCodeSessionMetadata> {
-    read_session_metadata_map().remove(session_id)
 }
 
 pub fn list_local_sessions() -> Result<Vec<LocalOpenCodeSession>, String> {
@@ -459,7 +483,7 @@ fn upsert_session_metadata(
     Ok(())
 }
 
-fn read_session_metadata_map() -> HashMap<String, OpenCodeSessionMetadata> {
+pub(crate) fn read_session_metadata_map() -> HashMap<String, OpenCodeSessionMetadata> {
     let Ok(path) = metadata_file_path() else {
         return HashMap::new();
     };
@@ -764,7 +788,7 @@ fn current_timestamp_millis() -> u64 {
 mod tests {
     use super::{
         extract_text_from_parts_json, load_with_ttl_cache, SessionListCache, list_local_sessions, load_local_messages,
-        read_session_metadata, scan_local_sessions, storage_project_from_db_path,
+        read_session_metadata_map, scan_local_sessions, storage_project_from_db_path,
         track_launched_session, OPENCODE_NATIVE_ENV_NAME,
     };
     use rusqlite::Connection;
@@ -985,7 +1009,7 @@ mod tests {
             Some("ccem-session".to_string()),
         );
 
-        let metadata = read_session_metadata("resume-session").expect("metadata");
+        let metadata = read_session_metadata_map().remove("resume-session").expect("metadata");
         assert_eq!(metadata.env_name, "Fixture Anthropic");
         assert_eq!(metadata.config_source, "ccem");
         assert_eq!(metadata.project.as_deref(), Some("/tmp/project"));

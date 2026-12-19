@@ -392,11 +392,21 @@ test('ProjectTree keeps three ready active rows visible through runtime-to-provi
   const selectedSessions = [];
 
   mounted = await harness.mountProjectTree(container, {
+    historySessions: [],
+    liveEntries: initialLiveEntries,
+    isLoading: true,
+    onSelect: (session) => selectedSessions.push(session),
+  });
+
+  const earlyRow = rowsWithKey(container, `claude:${MISSING_RUNTIME_ID}`)[0];
+  assert.ok(earlyRow, 'the first restored runtimes must not wait for history providers');
+  await mounted.click(earlyRow);
+  assert.equal(selectedSessions.pop().id, MISSING_RUNTIME_ID);
+  mounted.render({
     historySessions: ordinarySessions,
     liveEntries: initialLiveEntries,
     onSelect: (session) => selectedSessions.push(session),
   });
-
   assert.equal(rowsWithKey(container, `claude:${MISSING_RUNTIME_ID}`).length, 1);
 
   const providerSession = historySession({

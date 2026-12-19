@@ -9,27 +9,49 @@ use super::{
     event_row_to_record, event_seq_bounds, validate_event_replay_page_request, NativeEventLog,
     EVENT_REPLAY_PAGE_ENVELOPE_BYTES, MAX_EVENT_REPLAY_PAGE_BYTES, MAX_EVENT_REPLAY_PAGE_SIZE,
 };
-use chrono::{DateTime, SecondsFormat};
+use chrono::{DateTime, FixedOffset, SecondsFormat};
 use rusqlite::params;
 use std::fmt::Write;
 
 const ASSISTANT: &str = r#"{"type":"assistant_chunk","text":"#;
 const THINKING: &str = r#"{"type":"system_message","message":"#;
 
-fn is_text_delta(json: &str) -> bool {
-    let Some(value) = json
-        .strip_prefix(ASSISTANT)
-        .or_else(|| json.strip_prefix(THINKING))
-        .and_then(|tail| tail.strip_suffix('}'))
-    else {
-        return false;
-    };
-    // Validate the entire value, including escapes and the closing quote.
-    // Extra fields, non-strings and future schemas go through typed serde.
+fn text_delta(json: &str) -> Option<(&'static str, &str)> {
+    let prefix = if json.starts_with(ASSISTANT) { ASSISTANT } else { THINKING };
+    let value = json.strip_prefix(prefix)?.strip_suffix('}')?;
+    // Validate the whole literal before joining its escaped inner bytes.
+    // Extra fields, invalid escapes and future schemas go through typed serde.
     if value.contains('\\') {
-        serde_json::from_str::<String>(value).is_ok()
+        serde_json::from_str::<String>(value).ok()?;
     } else {
-        serde_json::from_str::<&str>(value).is_ok()
+        serde_json::from_str::<&str>(value).ok()?;
+    }
+    Some((prefix, value.strip_prefix('"')?.strip_suffix('"')?))
+}
+
+// Only the historical display projection may join adjacent, nonempty deltas.
+// seq/occurred_at still name the final row for cursor purposes. The first
+// row owns the stable turn id and the beginning of a thinking interval.
+struct TextRun {
+    prefix: &'static str,
+    start_seq: u64,
+    started: DateTime<FixedOffset>,
+    latest: DateTime<FixedOffset>,
+    inner: String,
+}
+
+impl TextRun {
+    fn write_to(self, out: &mut String, id: &str, seq: u64) {
+        if !out.ends_with('[') {
+            out.push(',');
+        }
+        let time = self.latest.to_utc().to_rfc3339_opts(SecondsFormat::AutoSi, true);
+        write!(out, r#"{{"runtime_id":{id},"seq":{seq},"occurred_at":"{time}","#).unwrap();
+        if self.start_seq != seq {
+            let start = self.started.to_utc().to_rfc3339_opts(SecondsFormat::AutoSi, true);
+            write!(out, r#""delta_start_seq":{},"delta_started_at":"{start}","#, self.start_seq).unwrap();
+        }
+        write!(out, r#""payload":{}"{}"}}}}"#, self.prefix, self.inner).unwrap();
     }
 }
 
@@ -40,6 +62,7 @@ impl NativeEventLog {
         after_seq: Option<u64>,
         snapshot: Option<u64>,
         limit: u64,
+        fold_text_through_seq: Option<u64>,
     ) -> Option<String> {
         validate_event_replay_page_request(after_seq, snapshot).ok()?;
         self.flush_pending().ok()?;
@@ -75,6 +98,7 @@ impl NativeEventLog {
             let last_byte = json.len() + budget - 1;
             let mut byte_limited = false;
             let mut cursor = after;
+            let mut run: Option<TextRun> = None;
             while let Some(row) = rows.next().map_err(|e| e.to_string())? {
                 let seq: u64 = row.get(0).map_err(|e| e.to_string())?;
                 if seq != cursor + 1 {
@@ -86,11 +110,38 @@ impl NativeEventLog {
                 let Ok(payload) = payload.as_str() else {
                     return Ok(None);
                 };
+                let delta = text_delta(payload);
+                if let Some((prefix, text)) = delta.filter(|(_, text)| {
+                    !text.is_empty() && seq <= fold_text_through_seq.unwrap_or(0)
+                }) {
+                    let Ok(time) = DateTime::parse_from_rfc3339(timestamp) else {
+                        return Ok(None);
+                    };
+                    if run.as_ref().is_some_and(|pending| pending.prefix != prefix) {
+                        run.take().unwrap().write_to(&mut json, &id, cursor);
+                    }
+                    let pending = run.get_or_insert_with(|| TextRun {
+                        prefix, start_seq: seq, started: time, latest: time, inner: String::new(),
+                    });
+                    if json.len() + pending.inner.len() + text.len() > last_byte {
+                        return Ok(None);
+                    }
+                    pending.inner.push_str(text);
+                    pending.latest = time;
+                    cursor = seq;
+                    continue;
+                }
+                if let Some(pending) = run.take() {
+                    pending.write_to(&mut json, &id, cursor);
+                    if json.len() > last_byte {
+                        return Ok(None);
+                    }
+                }
                 let before = json.len();
                 if cursor != after {
                     json.push(',');
                 }
-                if is_text_delta(payload) {
+                if delta.is_some() {
                     let Ok(time) = DateTime::parse_from_rfc3339(timestamp) else {
                         return Ok(None);
                     };
@@ -114,6 +165,12 @@ impl NativeEventLog {
                     break;
                 }
                 cursor = seq;
+            }
+            if let Some(pending) = run.take() {
+                pending.write_to(&mut json, &id, cursor);
+                if json.len() > last_byte {
+                    return Ok(None);
+                }
             }
             if !byte_limited && cursor < after + count {
                 // A missing tail must not be mistaken for a short final page.
@@ -152,6 +209,49 @@ mod tests {
                 text: format!("line {seq} 🦀\n\t\"\\\0"),
             },
         )
+    }
+
+    #[test]
+    fn display_projection_joins_only_verified_contiguous_deltas_before_the_live_tail() {
+        let dir = tempfile::tempdir().unwrap();
+        let log = NativeEventLog::new(dir.path().join("events.sqlite"));
+        let id = "fixture\"\\";
+        for seq in 1..=10 {
+            let mut event = match seq {
+                3 | 4 => record(id, seq, SessionEventPayload::SystemMessage { message: "想法".into() }),
+                5 => record(id, seq, SessionEventPayload::AssistantChunk { text: String::new() }),
+                6 => record(id, seq, SessionEventPayload::StdErrLine { line: "err".into() }),
+                _ => chunk(id, seq),
+            };
+            event.occurred_at = DateTime::from_timestamp(1_700_000_000 + seq as i64, 0).unwrap();
+            log.append(&event).unwrap();
+        }
+        let page = |after, limit| -> serde_json::Value {
+            let raw = log.replay_page_json(id, after, Some(10), limit, Some(8)).unwrap();
+            serde_json::from_str(&raw).unwrap()
+        };
+        let first = page(None, 7);
+        assert_eq!(first["next_cursor"], 7);
+        assert_eq!(first["has_more"], true);
+        let rows = first["events"].as_array().unwrap();
+        assert_eq!(rows.len(), 5);
+        assert_eq!(rows[0]["runtime_id"], id);
+        assert_eq!(rows[0]["delta_start_seq"], 1);
+        assert_eq!(rows[0]["seq"], 2);
+        assert_eq!(rows[0]["delta_started_at"], "2023-11-14T22:13:21Z");
+        assert_eq!(rows[0]["occurred_at"], "2023-11-14T22:13:22Z");
+        assert_eq!(rows[0]["payload"]["text"], "line 1 🦀\n\t\"\\\0line 2 🦀\n\t\"\\\0");
+        assert_eq!(rows[1]["payload"]["message"], "想法想法");
+        assert_eq!(rows[2]["payload"]["text"], "");
+        assert_eq!(rows[3]["payload"]["line"], "err");
+        let all = page(None, 10);
+        assert_eq!(all["events"][4]["delta_start_seq"], 7);
+        assert_eq!(all["events"][4]["seq"], 8);
+        assert_eq!(all["events"][5]["seq"], 9);
+        assert_eq!(all["events"][6]["seq"], 10);
+        assert_eq!(page(Some(7), 10)["events"].as_array().unwrap().len(), 3);
+        let raw = log.replay_page_json(id, None, None, 10, None).unwrap();
+        assert_eq!(serde_json::from_str::<NativeEventReplayPage>(&raw).unwrap().events.len(), 10);
     }
 
     #[test]
@@ -210,7 +310,7 @@ mod tests {
         let mut cursor = None;
         let mut snapshot = None;
         for limit in [3, 2, 5000] {
-            let json = log.replay_page_json(id, cursor, snapshot, limit).unwrap();
+            let json = log.replay_page_json(id, cursor, snapshot, limit, None).unwrap();
             let typed = log.replay_page(id, cursor, snapshot, limit).unwrap();
             assert!(json.len() <= MAX_EVENT_REPLAY_PAGE_BYTES);
             assert_eq!(
@@ -252,7 +352,7 @@ mod tests {
         );
         assert!(tail.truncated);
         assert!(serde_json::to_vec(&tail).unwrap().len() <= MAX_EVENT_REPLAY_PAGE_BYTES);
-        let raw = log.replay_page_json("a", None, None, 3).unwrap();
+        let raw = log.replay_page_json("a", None, None, 3, None).unwrap();
         assert!(raw.len() <= MAX_EVENT_REPLAY_PAGE_BYTES);
         let first = serde_json::from_str::<NativeEventReplayPage>(&raw).unwrap();
         assert_eq!(first, log.replay_page("a", None, None, 3).unwrap());
@@ -268,8 +368,8 @@ mod tests {
             log.append(&chunk("a", seq)).unwrap();
         }
         log.flush_pending().unwrap();
-        assert!(log.replay_page_json("a", None, Some(9), 5).is_none());
-        assert!(log.replay_page_json("a", Some(6), Some(5), 2).is_none());
+        assert!(log.replay_page_json("a", None, Some(9), 5, None).is_none());
+        assert!(log.replay_page_json("a", Some(6), Some(5), 2, None).is_none());
         for payload in [
             r#"{"type":"assistant_chunk","text":"unclosed}"#.to_string(),
             r#"{"type":"system_message","message":42}"#.to_string(),
@@ -288,7 +388,7 @@ mod tests {
                 Ok(())
             })
             .unwrap();
-            assert!(log.replay_page_json("a", None, None, 5).is_none());
+            assert!(log.replay_page_json("a", None, None, 5, None).is_none());
             let page = log.replay_page("a", None, None, 5).unwrap();
             assert_eq!(page.decode_failure_count + page.oversized_event_count, 1);
             assert_eq!(page.next_cursor, Some(5));
@@ -299,7 +399,7 @@ mod tests {
             Ok(())
         })
         .unwrap();
-        assert!(log.replay_page_json("a", None, None, 5).is_none());
+        assert!(log.replay_page_json("a", None, None, 5, None).is_none());
         assert!(log.replay_page("a", None, None, 5).unwrap().gap_detected);
         assert!(log.replay_preview("a", 10).unwrap().truncated);
     }

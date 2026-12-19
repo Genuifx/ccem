@@ -46,6 +46,25 @@ test('profile-aware history rows, reads and invalidation keep copied Codex IDs s
     assert.equal(calls.filter((call) => call.command === 'get_conversation_history').length, 2);
     pending.shift()({ sessions: [isolated], diagnostics: [] });
     assert.equal((await newRequest)[0].codexIsolated, true);
+
+    // A local snapshot must never satisfy a full History request or
+    // overwrite a provider refresh that completed first.
+    const preview = history.fetchWorkspaceOverviewSnapshot(80);
+    assert.equal(calls.at(-1).args.cachedOpencode, true);
+    pending.shift()({ sessions: [shared], projectNodes: [] });
+    await preview;
+    assert.equal(history.getCachedHistorySessions('all', { limit: 80 }), null);
+    history.invalidateHistoryCache();
+    const cold = history.fetchWorkspaceOverviewSnapshot(80);
+    const refresh = history.fetchWorkspaceOverviewSnapshot(80, true);
+    assert.equal(calls.at(-1).args.cachedOpencode, false);
+    const [finishCold, finishRefresh] = pending.splice(0);
+    finishRefresh({ sessions: [shared, isolated], projectNodes: [] });
+    await refresh;
+    finishCold({ sessions: [shared], projectNodes: [] });
+    await cold;
+    assert.equal((await history.fetchWorkspaceOverviewSnapshot(80)).sessions.length, 2);
+    assert.equal(history.getCachedHistorySessions('all', { limit: 80 }).length, 2);
   } finally {
     delete globalThis.__profileHistoryInvoke;
     await fs.rm(directory, { recursive: true, force: true });

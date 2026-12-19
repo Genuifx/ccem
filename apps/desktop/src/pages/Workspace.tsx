@@ -45,7 +45,8 @@ import { ProjectTree } from '@/components/workspace/ProjectTree';
 import { LeadRows, type LeadRowModel } from '@/components/lead/LeadRows';
 import { leadDirKeys, withoutLeadNodes, withoutLeadSessions } from '@/components/lead/leadSidebar';
 import { WorkspaceGlobalSearch } from '@/components/workspace/WorkspaceGlobalSearch';
-import { WorkspaceNativeSessionView } from '@/components/workspace/WorkspaceNativeSessionView';
+import { readPendingGuidanceQueueIds, WorkspaceNativeSessionView } from '@/components/workspace/WorkspaceNativeSessionView';
+import { useWorkspaceLiveViews } from '@/components/workspace/useWorkspaceLiveViews';
 import { WorkspaceHistoryErrorBoundary } from '@/components/workspace/WorkspaceHistoryErrorBoundary';
 import { WorkspaceCodexModelMigrationDialog } from '@/components/workspace/WorkspaceCodexModelMigrationDialog';
 import { WorkspaceSessionComposer } from '@/components/workspace/WorkspaceSessionComposer';
@@ -250,6 +251,7 @@ import { LazyWorkspaceReviewPopover } from '@/components/workspace/LazyWorkspace
 import {
   buildWorkspaceReviewModel,
   buildWorkspaceReviewSummary,
+  isHistoryReviewEvent,
 } from '@/components/workspace/workspaceReview';
 import {
   clampEffortToSupportedLevels,
@@ -698,7 +700,6 @@ export function Workspace({
   const workspaceColumnRef = useRef<HTMLDivElement>(null);
   const refreshTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const refreshRequestSeqRef = useRef(0);
-  const skillsBootstrapAttemptedRef = useRef(false);
   const conversationRequestSeqRef = useRef(0);
   // Snapshot version of the transcript that last committed successfully.
   // Failed or skipped loads leave it behind so the next refresh retries.
@@ -710,6 +711,7 @@ export function Workspace({
   // A coalesced refresh is forced if any of its requesters asked for force.
   const pendingRefreshForceRef = useRef(false);
   const hasLoadedRef = useRef(false);
+  const opencodeBootstrapRef = useRef(false);
   const prevIsActiveRef = useRef(isActive);
   const selectedKeyRef = useRef<string | null>(null);
   const persistedGeneratedTitleKeysRef = useRef(new Set<string>());
@@ -1091,19 +1093,15 @@ export function Workspace({
   }, [installedSkills, workspaceInstalledSkills.length]);
 
   useEffect(() => {
+    // Restore the selected conversation alongside history. Skill discovery and
+    // CLI availability checks can wait until the first frame has landed.
+    void restoreNativeSessions();
     const cancelDeferred = scheduleAfterFirstPaint(() => {
       void loadCronTasks().catch(() => {});
-      void loadInstalledSkills()
-        .then((skills) => {
-          if (skills.length > 0 && workspaceSkillsContextKeyRef.current === null) {
-            setWorkspaceInstalledSkills(skills);
-          }
-        })
-        .catch(() => {});
+      void loadInstalledSkills().catch(() => {});
       checkCodexInstalled().then(setCodexInstalled).catch(() => {});
       checkAgyInstalled().then(setAgyInstalled).catch(() => {});
       checkOpenCodeInstalled().then(setOpenCodeInstalled).catch(() => {});
-      void restoreNativeSessions();
     }, { delayMs: 220, timeoutMs: 1400 });
 
     const handleAgyRuntimeChanged = () => {
@@ -1115,24 +1113,7 @@ export function Workspace({
       cancelDeferred();
       window.removeEventListener(AGY_RUNTIME_CHANGED_EVENT, handleAgyRuntimeChanged);
     };
-  }, [checkCodexInstalled, checkOpenCodeInstalled, loadCronTasks, loadInstalledSkills, restoreNativeSessions]);
-
-  useEffect(() => {
-    if (installedSkills.length > 0 || skillsBootstrapAttemptedRef.current) {
-      return;
-    }
-
-    skillsBootstrapAttemptedRef.current = true;
-    void loadInstalledSkills()
-      .then((skills) => {
-        if (skills.length > 0 && workspaceSkillsContextKeyRef.current === null) {
-          setWorkspaceInstalledSkills(skills);
-        }
-      })
-      .catch(() => {
-        skillsBootstrapAttemptedRef.current = false;
-      });
-  }, [installedSkills.length, loadInstalledSkills]);
+  }, [checkAgyInstalled, checkCodexInstalled, checkOpenCodeInstalled, loadCronTasks, loadInstalledSkills, restoreNativeSessions]);
 
   // An archived session opened from the archive list is not in the history
   // snapshot. Keep it in `sessions` while it stays selected so the history
@@ -1276,9 +1257,11 @@ export function Workspace({
         afterSeq,
         snapshotNewestSeq,
         NATIVE_TRANSCRIPT_REPLAY_PAGE_LIMIT,
+        Number.MAX_SAFE_INTEGER,
       ),
       isComplete: replayBatchCoversAvailableSequenceRange,
-      physicalRequestKey: nativeSession.runtime_id,
+      physicalRequestKey: `${nativeSession.runtime_id}:history`,
+      physicalRequestScope: nativeSession.runtime_id,
       signal,
     });
     if (result.status === 'cancelled') {
@@ -1301,7 +1284,7 @@ export function Workspace({
     return {
       messages: nativeMessages,
       segments: [],
-      events: replayBatch.events,
+      events: replayBatch.events.filter(isHistoryReviewEvent),
       integrity: result.status === 'partial' ? 'partial' : 'complete',
     };
   }, [getNativeSessionEventPage]);
@@ -1636,6 +1619,20 @@ export function Workspace({
       includeSelectedConversation: false,
     });
   }, [refreshWorkspaceData]);
+
+  // Do not hold local history behind `opencode session list`. A cold CLI may
+  // bootstrap a service, or fail. Later tab activations already refresh it.
+  useEffect(() => {
+    if (isLoadingSessions || !isActive || opencodeBootstrapRef.current) return;
+    let cancelled = false;
+    const cancel = scheduleAfterFirstPaint(() => {
+      opencodeBootstrapRef.current = true;
+      void invoke<boolean>('refresh_workspace_opencode').then((changed) => {
+        if (!cancelled && changed) scheduleWorkspaceRefresh(0);
+      }).catch((error) => console.debug('OpenCode inventory unavailable:', error));
+    }, { delayMs: 250, timeoutMs: 1500 });
+    return () => { cancelled = true; cancel(); };
+  }, [isLoadingSessions, isActive, scheduleWorkspaceRefresh]);
 
   useEffect(() => {
     if (!hasLoadedRef.current) {
@@ -1990,6 +1987,9 @@ export function Workspace({
 
   const isSplitView = workspaceMode === 'live'
     && isSplitViewShown(splitRuntimeIds, activeLiveRuntimeId);
+  const { views: liveViews, retainView } = useWorkspaceLiveViews(
+    liveSessionEntries, activeLiveRuntimeId, splitRuntimeIds, readPendingGuidanceQueueIds,
+  );
   const splitGrid = splitGridLayout(splitRuntimeIds.length, splitGridSize.width, splitGridSize.height);
 
   useEffect(() => {
@@ -5046,7 +5046,7 @@ export function Workspace({
                   ? renderComposeView()
                   : null}
 
-              {liveSessionEntries.length > 0 || isSplitView ? (
+              {liveViews.length > 0 || isSplitView ? (
                 <div
                   ref={splitGridRef}
                   data-ccem-split-view={isSplitView ? splitRuntimeIds.length : undefined}
@@ -5059,7 +5059,7 @@ export function Workspace({
                     isSplitView ? 'workspace-split-grid grid' : workspaceMode === 'live' && activeLiveEntry ? 'block' : 'hidden',
                   )}
                 >
-                  {liveSessionEntries.map((entry) => {
+                  {liveViews.map((entry) => {
                     const runtimeId = entry.session.runtime_id;
                     const isActiveLiveEntry = workspaceMode === 'live'
                       && activeLiveEntry?.session.runtime_id === runtimeId;
@@ -5130,6 +5130,7 @@ export function Workspace({
                           compact={isSplitPane}
                           onResumeTerminal={isSplitPane ? resumeSplitPaneHandlers[runtimeId] : undefined}
                           onSessionUpdate={handleLiveSessionUpdate}
+                          onRetainView={retainView}
                           codexInstalled={codexInstalled}
                           agyInstalled={agyInstalled}
                           opencodeInstalled={opencodeInstalled}

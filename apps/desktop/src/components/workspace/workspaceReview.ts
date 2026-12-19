@@ -2,11 +2,20 @@ import type { ConversationContentBlock, ConversationMessageData } from '@/featur
 import type { NativeSessionSummary, SessionEventRecord, WorkspaceGitSnapshot, WorkspaceRecentFile } from '@/lib/tauri-ipc';
 import {
   buildWorkspaceTodos,
+  isTodoRelevantEvent,
   type WorkspaceTodoItem,
   type WorkspaceTodos,
 } from './workspaceTodos';
 
 export type ReviewSource = 'sdk' | 'git' | 'matched';
+
+// History already owns the rendered messages. Keep only the input needed by
+// the file/tool fold and the todo projection when the review panel opens.
+export function isHistoryReviewEvent(event: SessionEventRecord): boolean {
+  return event.payload.type === 'tool_use_started'
+    || event.payload.type === 'tool_use_completed'
+    || isTodoRelevantEvent(event);
+}
 
 export interface ReviewToolEvidence {
   id: string;

@@ -28,11 +28,9 @@ import { hasRecoveredWebcontent } from '@/lib/webcontentRecovery';
 import { recoveryDraftDiagnostics } from '@/lib/recoveryDrafts';
 import { Toaster, toast } from 'sonner';
 import { LocaleProvider, useLocale } from '@/locales';
-import type { UsageStats } from '@/types/analytics';
 import { shallow } from 'zustand/shallow';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { scheduleAfterFirstPaint } from '@/lib/idle';
-import { calculateContinuousUsageDays } from '@/lib/streak';
 import { ccemMotion, clearMotionProps, gsap, shouldReduceMotion, useGSAP } from '@/lib/gsapMotion';
 import { StartupSplash } from '@/components/layout/StartupSplash';
 import { useStartup } from '@/hooks/useStartup';
@@ -89,13 +87,12 @@ function AppContent() {
   const lastFocusSyncAtRef = useRef(0);
   const launchInFlightRef = useRef<Set<string>>(new Set());
 
-  const { setEnvironments, setCurrentEnv, setPermissionMode, setDefaultMode, setUsageStats, setContinuousUsageDays, setCompanion, environments, launchClient, error, setError } = useAppStore(
+  const { setEnvironments, setCurrentEnv, setPermissionMode, setDefaultMode, setContinuousUsageDays, setCompanion, environments, launchClient, error, setError } = useAppStore(
     (state) => ({
       setEnvironments: state.setEnvironments,
       setCurrentEnv: state.setCurrentEnv,
       setPermissionMode: state.setPermissionMode,
       setDefaultMode: state.setDefaultMode,
-      setUsageStats: state.setUsageStats,
       setContinuousUsageDays: state.setContinuousUsageDays,
       setCompanion: state.setCompanion,
       environments: state.environments,
@@ -116,7 +113,6 @@ function AppContent() {
     addEnvironment,
     updateEnvironment,
     deleteEnvironment,
-    loadEnabledEnvironments,
     loadFromRemote,
   } = useTauriCommands();
 
@@ -156,8 +152,6 @@ function AppContent() {
           // Ignore corrupt local fallback settings.
         }
       });
-    // Best-effort dedicated load so enablement still hydrates if settings payload is partial.
-    void loadEnabledEnvironments();
     const envPromise = loadEnvironments().catch(() => {
       // Fallback to presets if Tauri is not available (dev mode)
       const envList: Environment[] = Object.entries(ENV_PRESETS).map(([name, config]) => ({
@@ -190,7 +184,6 @@ function AppContent() {
     ]);
   }, [
     loadEnvironments,
-    loadEnabledEnvironments,
     loadCurrentEnv,
     setEnvironments,
     setCurrentEnv,
@@ -459,11 +452,11 @@ function AppContent() {
     const sessionsPromise = loadSessions().catch((err) => {
       console.error('Failed to load sessions:', err);
     });
-    const statsPromise = invoke<UsageStats>('get_usage_stats')
-      .then((stats) => {
-        if (stats) {
-          setUsageStats(stats);
-          setContinuousUsageDays(calculateContinuousUsageDays(stats.dailyHistory));
+    const statsPromise = invoke<number | null>('get_cached_usage_streak')
+      .then((days) => {
+        // A late disk read must never replace a newly opened analytics view.
+        if (days != null && useAppStore.getState().usageStats === null) {
+          setContinuousUsageDays(days);
         }
       })
       .catch(() => {
@@ -482,7 +475,6 @@ function AppContent() {
   }, [
     loadAppConfig,
     loadSessions,
-    setUsageStats,
     setContinuousUsageDays,
     setCompanion,
   ]);

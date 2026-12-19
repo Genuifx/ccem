@@ -64,9 +64,19 @@ async function importHarness() {
         import React, { act } from 'react';
         import { createRoot } from 'react-dom/client';
         import { WorkspaceNativeSessionView } from '@/components/workspace/WorkspaceNativeSessionView';
+        import { useWorkspaceLiveViews } from '@/components/workspace/useWorkspaceLiveViews';
         import { WorkspaceSidePanelContext } from '@/components/workspace/WorkspaceSidePanel';
         import { WorkspaceFileLinkContext } from '@/components/workspace/WorkspaceFileLinkContext';
         import { probes } from 'session-context-probe';
+
+        function Restored({ entries, selected, split = [], queues }) {
+          const { views, retainView } = useWorkspaceLiveViews(entries, selected, split, () => new Set(queues));
+          return views.map(({ session }) => (
+            <WorkspaceNativeSessionView key={session.runtime_id} session={session}
+              isVisible={session.runtime_id === selected || split.includes(session.runtime_id)}
+              onRetainView={retainView} />
+          ));
+        }
 
         export function mount(container, initial) {
           probes.clear();
@@ -76,7 +86,7 @@ async function importHarness() {
             act(() => root.render(
               <WorkspaceSidePanelContext.Provider value={current.sidePanel}>
                 <WorkspaceFileLinkContext.Provider value={current.fileLinks}>
-                  {current.views.map((props) =>
+                  {current.entries ? <Restored {...current} /> : current.views.map((props) =>
                     <WorkspaceNativeSessionView key={props.session.runtime_id} {...props} />)}
                 </WorkspaceFileLinkContext.Provider>
               </WorkspaceSidePanelContext.Provider>
@@ -87,6 +97,7 @@ async function importHarness() {
             update(next) { current = { ...current, ...next }; render(); },
             counts(id) { const probe = probes.get(id); return { body: probe.body, files: probe.files }; },
             props(id) { return probes.get(id).props; },
+            retain(id, pin) { act(() => probes.get(id).props.onRetainView(id, pin)); },
             click(selector) { act(() => container.querySelector(selector).click()); },
             unmount() { act(() => root.unmount()); },
           };
@@ -203,6 +214,29 @@ async function setup(t, initial) {
   mounted = harness.mount(dom.container, initial);
   return { ...dom, mounted };
 }
+
+test('restore mounts only owners, bounds recent views and protects queued work, splits and local edits', async (t) => {
+  const entries = Array.from({ length: 1000 }, (_, n) => view(String(n), false));
+  const { mounted, container } = await setup(t, {
+    ...contexts('workspace'), entries, selected: null, queues: ['57'],
+  });
+  const ids = () => Array.from(container.querySelectorAll('[data-session]'), el => el.dataset.session);
+  assert.deepEqual(ids(), ['57'], 'a stored guidance queue needs its owner before selection');
+  mounted.update({ selected: '0' });
+  mounted.click('[data-local-state="0"]');
+  mounted.retain('0', true);
+  for (const selected of ['1', '2', '3', '4', '5']) mounted.update({ selected });
+  assert.deepEqual(ids(), ['0', '3', '4', '5', '57']);
+  mounted.update({ selected: '0', split: ['0', '1', '2', '7'] });
+  assert.equal(container.querySelector('[data-local-state="0"]').textContent, '1');
+  assert.deepEqual(ids(), ['0', '1', '2', '4', '5', '7', '57']);
+  mounted.retain('0', false);
+  mounted.retain('57', false);
+  for (const selected of ['7', '1', '8']) mounted.update({ selected, split: [] });
+  assert.deepEqual(ids(), ['1', '7', '8']);
+  mounted.update({ entries: entries.slice(7), selected: '8' });
+  assert.deepEqual(ids(), ['7', '8'], 'removed runtimes leave the recent list');
+});
 
 test('hidden bodies and memoized descendants ignore changing outer contexts', async (t) => {
   const initial = contexts('A');

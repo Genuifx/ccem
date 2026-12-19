@@ -377,27 +377,17 @@ export function replayBatchCoversAvailableSequenceRange(replayBatch: ReplayBatch
     return false;
   }
 
-  const firstEvent = replayBatch.events[0];
-  const lastEvent = replayBatch.events[replayBatch.events.length - 1];
-  if (!firstEvent || !lastEvent) {
-    return false;
-  }
-
-  if (firstEvent.seq !== oldestSeq || lastEvent.seq !== newestSeq) {
-    return false;
-  }
-
-  const expectedEventCount = newestSeq - oldestSeq + 1;
-  if (replayBatch.events.length !== expectedEventCount) {
-    return false;
-  }
-
-  return replayBatch.events.every((event, index, events) => {
-    if (index === 0) {
-      return true;
+  let next = oldestSeq;
+  for (const event of replayBatch.events) {
+    const start = event.delta_start_seq ?? event.seq;
+    if (start !== next || !Number.isSafeInteger(event.seq) || start > event.seq) return false;
+    if (start !== event.seq && (!event.delta_started_at
+      || (event.payload.type !== 'assistant_chunk' && event.payload.type !== 'system_message'))) {
+      return false;
     }
-    return event.seq === events[index - 1]!.seq + 1;
-  });
+    next = event.seq + 1;
+  }
+  return next === newestSeq + 1;
 }
 
 export function nativeReplayCoversRuntimeStart(replayBatch: ReplayBatch): boolean {
@@ -625,7 +615,7 @@ export function eventSequenceGapStarts(events: SessionEventRecord[]): number[] {
     if (
       previousEvent
       && event.runtime_id === previousEvent.runtime_id
-      && event.seq > previousEvent.seq + 1
+      && (event.delta_start_seq ?? event.seq) > previousEvent.seq + 1
     ) {
       gapStarts.push(event.seq);
     }
@@ -1118,7 +1108,7 @@ function foldAppendTranscriptGapSummary(
     return;
   }
   state.messages.push(createSummaryMessage(
-    `transcript-gap-${previousSeq}-${event.seq}`,
+    `transcript-gap-${previousSeq}-${event.delta_start_seq ?? event.seq}`,
     TRANSCRIPT_GAP_SUMMARY_TOKEN,
     occurredAt,
   ));
@@ -1259,7 +1249,7 @@ function foldEnsurePendingTurn(
 ): PendingAssistantTurn {
   if (!state.pendingTurn) {
     state.pendingTurn = {
-      id: `assistant-turn-${event.seq}`,
+      id: `assistant-turn-${event.delta_start_seq ?? event.seq}`,
       timestamp: occurredAt,
       contentBlocks: [],
       turnOperationId: state.activeOperationId,
@@ -1281,10 +1271,10 @@ function foldTranscriptEvents(
   let previousEventSeq = state.consumedSeq;
   for (let index = 0; index < events.length; index++) {
     const event = events[index]!;
-    const occurredAt = parseOccurredAt(event.occurred_at);
+    const occurredAt = parseOccurredAt(event.delta_started_at ?? event.occurred_at);
     if (
       previousEventSeq != null
-      && event.seq > previousEventSeq + 1
+      && (event.delta_start_seq ?? event.seq) > previousEventSeq + 1
       && !suppressGapBeforeSeqs?.has(event.seq)
     ) {
       foldAppendTranscriptGapSummary(state, previousEventSeq, event, occurredAt);
@@ -1329,12 +1319,12 @@ function foldTranscriptEvents(
         // between any two deltas, so keep the ordinary per-event path there.
         const kind = event.payload.type;
         let text = event.payload.type === 'system_message' ? event.payload.message : event.payload.text;
-        let lastAt = occurredAt;
+        let lastAt = event.delta_started_at ? parseOccurredAt(event.occurred_at) : occurredAt;
         if (text && !state.promptQueue.length) {
           let end = index;
           while (end + 1 < events.length) {
             const next = events[end + 1]!;
-            if (next.seq !== events[end]!.seq + 1 || next.payload.type !== kind) break;
+            if ((next.delta_start_seq ?? next.seq) !== events[end]!.seq + 1 || next.payload.type !== kind) break;
             const chunk = next.payload.type === 'system_message' ? next.payload.message : next.payload.text;
             if (!chunk) break;
             text += chunk;

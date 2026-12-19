@@ -2973,6 +2973,18 @@ html[data-native-browser-hole='true'] [data-ccem-native-browser-viewport]::befor
   overflow-anchor: none;
 }
 
+/* WKWebView can retain a full preview-sized backing surface when a short
+   scroller expands into a tiled transcript. Defer native scrolling for an
+   untouched preview only. The tail can still pin with scrollTop, and pointer
+   entry or keyboard focus restores Radix's scrolling before the first input. */
+@supports (font: -apple-system-body) {
+  @media (hover: hover) and (pointer: fine) {
+    .workspace-transcript-scroll:not(:hover):not(:focus-within) .workspace-transcript-preview {
+      overflow-y: hidden !important;
+    }
+  }
+}
+
 /* Pele Mermaid SVG surface refinements */
 .pele-diagram-host > svg {
   display: block;

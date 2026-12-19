@@ -451,7 +451,8 @@ export const ProjectTreeContent = memo(function ProjectTreeContent({
   return (
     <>
       <ScrollArea className="flex-1 min-h-0 py-1">
-        {isLoading ? (
+        {/* A slow history provider must not hide already restored live sessions. */}
+        {isLoading && !hasContent ? (
           <ProjectTreeSkeleton />
         ) : !hasContent ? (
           pinnedSessionsCount > 0 ? null : (

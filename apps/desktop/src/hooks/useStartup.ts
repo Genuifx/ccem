@@ -14,15 +14,12 @@ export function useStartup(loadConfiguration: () => Promise<unknown>) {
     let configured = false;
     let nativeReady = false;
     let pollTimer: number | undefined;
-    let finishTimer: number | undefined;
     let requestTimer: number | undefined;
     let lastResponseAt = performance.now();
-    const startedAt = performance.now();
     const finish = () => {
       if (cancelled || !configured || !nativeReady) return;
-      finishTimer = window.setTimeout(() => {
-        if (!cancelled) { setPhase('ready'); setReady(true); }
-      }, Math.max(0, 760 - (performance.now() - startedAt)));
+      setPhase('ready');
+      setReady(true);
     };
     // Preserve the existing best-effort configuration deadline, independently
     // of the native recovery gate. Late config results can still hydrate state.
@@ -65,7 +62,6 @@ export function useStartup(loadConfiguration: () => Promise<unknown>) {
       cancelled = true;
       window.clearTimeout(configTimer);
       window.clearTimeout(pollTimer);
-      window.clearTimeout(finishTimer);
       window.clearTimeout(requestTimer);
     };
   }, [loadConfiguration]);

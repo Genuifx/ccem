@@ -432,8 +432,13 @@ pub async fn get_conversation_history(
 #[tauri::command]
 pub async fn get_workspace_overview_snapshot(
     limit: Option<usize>,
+    cached_opencode: Option<bool>,
 ) -> Result<WorkspaceOverviewSnapshot, String> {
-    run_blocking(move || orchestrate_workspace_overview(limit, load_legacy_history_sessions)).await
+    run_blocking(move || {
+        orchestrate_workspace_overview(limit, |limit| {
+            load_legacy_history_sessions(limit, cached_opencode.unwrap_or(false))
+        })
+    }).await
 }
 
 /// Production orchestration seam for workspace overview.
@@ -559,7 +564,7 @@ fn load_legacy_history_sessions_filtered(
         sessions.extend(load_codex_history_limited(scan_limit)?);
     }
     if source_filter.is_none() || source_filter == Some(SOURCE_OPENCODE) {
-        sessions.extend(load_opencode_history()?);
+        sessions.extend(load_opencode_history(false)?);
     }
     if source_filter.is_none() || source_filter == Some(SOURCE_AGY) {
         sessions.extend(load_agy_history()?);
@@ -569,14 +574,17 @@ fn load_legacy_history_sessions_filtered(
 }
 
 /// Legacy-only loader — used by Workspace to ensure DSH never leaks into session tree.
-fn load_legacy_history_sessions(limit: Option<usize>) -> Result<Vec<HistorySession>, String> {
+fn load_legacy_history_sessions(
+    limit: Option<usize>,
+    cached_opencode: bool,
+) -> Result<Vec<HistorySession>, String> {
     let limit = normalize_history_limit(limit);
     let scan_limit = limit.map(history_scan_limit);
     let mut sessions = Vec::new();
 
     sessions.extend(load_claude_history_limited(scan_limit)?);
     sessions.extend(load_codex_history_limited(scan_limit)?);
-    sessions.extend(load_opencode_history()?);
+    sessions.extend(load_opencode_history(cached_opencode)?);
     sessions.extend(load_agy_history()?);
 
     sessions = dedupe_history_sessions(sessions);
@@ -4575,21 +4583,22 @@ fn extract_reasoning_text(payload: &serde_json::Value) -> String {
 // OpenCode history helpers
 // ============================================================================
 
-fn load_opencode_history() -> Result<Vec<HistorySession>, String> {
+fn load_opencode_history(cached_only: bool) -> Result<Vec<HistorySession>, String> {
     let mut session_map: HashMap<String, HistorySession> = HashMap::new();
 
-    if let Some(raw_value) = opencode::load_session_list_value_cached()? {
-        if let Some(items) = raw_value.as_array() {
+    let inventory = if cached_only {
+        opencode::peek_session_list()
+    } else {
+        opencode::load_session_list_value_cached()?
+    };
+    if let Some(raw_value) = inventory {
+        let items = raw_value.as_array().or_else(|| raw_value.get("sessions")?.as_array());
+        if let Some(items) = items {
+            // One metadata file covers the entire inventory. Avoid re-reading
+            // and parsing that same map for every CLI row.
+            let metadata = opencode::read_session_metadata_map();
             for item in items {
-                if let Some(session) = parse_opencode_history_session(item) {
-                    merge_opencode_history_session(&mut session_map, session);
-                }
-            }
-        }
-
-        if let Some(items) = raw_value.get("sessions").and_then(|value| value.as_array()) {
-            for item in items {
-                if let Some(session) = parse_opencode_history_session(item) {
+                if let Some(session) = parse_opencode_history_session(item, &metadata) {
                     merge_opencode_history_session(&mut session_map, session);
                 }
             }
@@ -4608,11 +4617,14 @@ fn load_opencode_history() -> Result<Vec<HistorySession>, String> {
     Ok(sessions)
 }
 
-fn parse_opencode_history_session(value: &serde_json::Value) -> Option<HistorySession> {
+fn parse_opencode_history_session(
+    value: &serde_json::Value,
+    metadata_by_id: &HashMap<String, opencode::OpenCodeSessionMetadata>,
+) -> Option<HistorySession> {
     let id = extract_opencode_string(value, &["id", "sessionId", "session_id"])?;
-    let metadata = opencode::read_session_metadata(&id);
+    let metadata = metadata_by_id.get(&id);
     let project = extract_opencode_string(value, &["cwd", "path", "projectPath", "project"])
-        .or_else(|| metadata.as_ref().and_then(|item| item.project.clone()))
+        .or_else(|| metadata.and_then(|item| item.project.clone()))
         .unwrap_or_default();
     let project_name = project
         .split(['/', '\\'])
@@ -4643,20 +4655,12 @@ fn parse_opencode_history_session(value: &serde_json::Value) -> Option<HistorySe
         project,
         project_name,
         cwd: None,
-        env_name: extract_opencode_string(value, &["envName", "environment", "env"]).or_else(
-            || {
-                metadata
-                    .as_ref()
-                    .map(|item| item.env_name.clone())
-                    .or_else(|| Some(opencode::OPENCODE_NATIVE_ENV_NAME.to_string()))
-            },
-        ),
-        config_source: extract_opencode_string(value, &["configSource"]).or_else(|| {
-            metadata
-                .as_ref()
-                .map(|item| item.config_source.clone())
-                .or_else(|| Some("native".to_string()))
-        }),
+        env_name: extract_opencode_string(value, &["envName", "environment", "env"])
+            .or_else(|| metadata.map(|item| item.env_name.clone()))
+            .or_else(|| Some(opencode::OPENCODE_NATIVE_ENV_NAME.to_string())),
+        config_source: extract_opencode_string(value, &["configSource"])
+            .or_else(|| metadata.map(|item| item.config_source.clone()))
+            .or_else(|| Some("native".to_string())),
         task_stage: None,
         task_sticker: None,
         archived: None,
@@ -6692,7 +6696,15 @@ mod tests {
             "updatedAt": "2026-04-15T12:34:56.000Z"
         });
 
-        let session = parse_opencode_history_session(&value).expect("session parsed");
+        let metadata = HashMap::from([("opencode-session-1".to_string(), crate::opencode::OpenCodeSessionMetadata {
+            env_name: "saved-env".into(),
+            config_source: "ccem".into(),
+            project: None,
+            updated_at: 0,
+        })]);
+        let session = parse_opencode_history_session(&value, &metadata).expect("session parsed");
+        assert_eq!(session.env_name.as_deref(), Some("saved-env"));
+        assert_eq!(session.config_source.as_deref(), Some("ccem"));
         assert_eq!(session.id, "opencode-session-1");
         assert_eq!(session.source, "opencode");
         assert_eq!(session.project, "/tmp/opencode-workspace");

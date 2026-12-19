@@ -212,6 +212,9 @@ async function runBehavior(variant) {
     fixture = await newFixture(variant);
     const { page } = fixture;
     const editor = page.locator(editorSelector());
+    // The 200-character input can already wrap in WebKit. Blur returns to
+    // the empty editor's height, independently of the focused font metrics.
+    const initialHeight = (await editorState(page)).height;
     const draft = 'Performance check: keep the complete interface, preserve every draft, and update only the work that changed. '.repeat(3).slice(0, 200);
     await editor.click();
     await page.evaluate(installEditorStyleMutationProbe);
@@ -220,11 +223,11 @@ async function runBehavior(variant) {
     await page.waitForTimeout(200);
     entry.typing = await snapshot(page, true);
     entry.typing.editorStyleMutations = await page.evaluate(() => window.__workspaceInputStyleProbe.stop());
-    const oneLine = await editorState(page);
-    assert.equal(normalize(oneLine.text), draft, 'Every typed character must reach the actual composer');
+    const typed = await editorState(page);
+    assert.equal(normalize(typed.text), draft, 'Every typed character must reach the actual composer');
     assert.ok(entry.typing.editorCounters.inputEvents > 0, 'Real input events must reach the composer');
     assert.ok(entry.typing.editorCounters.trustedInputs > 0, 'Playwright must drive browser input, not dispatch a synthetic InputEvent');
-    entry.checks.push({ name: 'browser-keyboard-typing', status: 'passed', characters: draft.length, state: oneLine });
+    entry.checks.push({ name: 'browser-keyboard-typing', status: 'passed', characters: draft.length, state: typed });
 
     for (let index = 0; index < 12; index++) {
       await page.keyboard.press('Shift+Enter');
@@ -232,7 +235,7 @@ async function runBehavior(variant) {
     }
     await page.waitForTimeout(350);
     const grown = await editorState(page);
-    assert.ok(grown.height > oneLine.height + 16, `Editor should grow (${oneLine.height} -> ${grown.height})`);
+    assert.ok(grown.height > typed.height + 16, `Editor should grow (${typed.height} -> ${grown.height})`);
     assert.ok(grown.text.includes('Line 12:'), 'Shift+Enter must preserve all multiline content');
     assert.ok(grown.scrollHeight > grown.clientHeight, 'Long draft must exercise the actual height cap');
     await page.screenshot({ path: path.join(outputDir, `${variant}-composer-grown.png`) });
@@ -244,10 +247,15 @@ async function runBehavior(variant) {
     assert.equal(capped.height, grown.height, 'Typing beyond the cap must keep the rendered editor height');
     const longDraft = capped.text;
     await page.getByTestId('perf-reset-metrics').click();
-    await waitForEditorHeight(page, oneLine.height);
+    await waitForEditorHeight(page, initialHeight);
     const blurred = await editorState(page);
-    assert.equal(blurred.height, oneLine.height, 'Blur collapses the long draft to its original height');
-    await editor.click();
+    assert.equal(blurred.height, initialHeight, 'Blur collapses the long draft to its original height');
+    // The collapsed draft's gradient receives this click and focuses the
+    // editor. Use the actual hit target instead of requiring the editor on top.
+    const boundsBeforeFocus = await editor.boundingBox();
+    await page.mouse.click(boundsBeforeFocus.x + boundsBeforeFocus.width / 2,
+      boundsBeforeFocus.y + boundsBeforeFocus.height / 2);
+    assert.ok(await editor.evaluate((element) => document.activeElement === element));
     await waitForEditorHeight(page, capped.height);
     assert.equal((await editorState(page)).height, capped.height, 'Refocus restores the capped height');
     await page.setViewportSize({ ...viewportSize, width: viewportSize.width - 120 });

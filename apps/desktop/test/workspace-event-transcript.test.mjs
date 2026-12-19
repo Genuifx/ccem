@@ -1396,6 +1396,39 @@ test('skips provider seed hydration when the native boundary proves replay owner
   assert.equal(shouldSkipProviderSeedHydration(null, 2), false);
 });
 
+test('joined historical text preserves IDs, thinking times, prompt order and real sequence gaps', async () => {
+  const {
+    buildMessagesFromEvents, replayBatchCoversAvailableSequenceRange, eventSequenceGapStarts,
+  } = await importWorkspaceEventTranscript();
+  const thought = (seq, message) => event(seq, { type: 'system_message', message });
+  const chunk = (seq, text) => event(seq, { type: 'assistant_chunk', text });
+  const span = (first, last) => ({
+    ...last, delta_start_seq: first.seq, delta_started_at: first.occurred_at,
+  });
+  const raw = [
+    thought(1, '想'), thought(2, '法'), thought(3, '。'), chunk(4, 'a'), chunk(5, 'b'),
+    chunk(6, 'c'), chunk(7, 'd'), chunk(8, 'e'),
+  ];
+  const projected = [
+    span(raw[0], thought(2, '想法')), raw[2], span(raw[3], chunk(5, 'ab')),
+    span(raw[5], chunk(7, 'cd')), raw[7],
+  ];
+  const complete = events => replayBatchCoversAvailableSequenceRange({
+    oldest_available_seq: 1, newest_available_seq: 8, events,
+  });
+  assert.equal(complete(projected), true);
+  assert.deepEqual(eventSequenceGapStarts(projected), []);
+  for (const prompts of [[], [{ id: 'send', text: 'next', afterEventSeq: 5 }]]) {
+    assert.deepEqual(buildMessagesFromEvents([], prompts, projected), buildMessagesFromEvents([], prompts, raw));
+  }
+  const withoutThird = projected.filter(row => row.seq !== 3);
+  assert.equal(complete(withoutThird), false);
+  assert.deepEqual(buildMessagesFromEvents([], [], withoutThird),
+    buildMessagesFromEvents([], [], raw.filter(row => row.seq !== 3)));
+  assert.equal(complete([{ ...projected[0], delta_start_seq: 2 }, ...projected.slice(1)]), false);
+  assert.equal(complete([{ ...projected[0], payload: { type: 'user_prompt', text: 'x' } }, ...projected.slice(1)]), false);
+});
+
 test('detects whether a replay batch continuously covers its available sequence range', async () => {
   const { replayBatchCoversAvailableSequenceRange } = await importWorkspaceEventTranscript();
   const completeReplay = {

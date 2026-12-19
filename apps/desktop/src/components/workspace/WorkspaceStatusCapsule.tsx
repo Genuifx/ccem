@@ -54,7 +54,7 @@ export function WorkspaceStatusCapsule({
 
   const runningCount = sessions.filter((s) => s.status === 'running').length;
   const cronCount = cronTasks.filter((task) => task.enabled !== false).length;
-  const showStreak = continuousUsageDays > 0 && Boolean(usageStats);
+  const showStreak = continuousUsageDays > 0;
   const runningLabel = runningCount > 0
     ? `${runningCount} ${t('workspace.statusRunning')}`
     : t('workspace.statusIdle');
