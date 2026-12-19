@@ -9,7 +9,7 @@ import process from 'node:process';
 import { buildIsolatedAgentEnv, getCcemAgentEnv, getCcemAgentHome } from '../../core/src/agent-home';
 import { buildClaudeQueryEnv } from './claudeEnv';
 import { generateWorkspaceTitle } from './workspaceTitleQuery';
-import { generateNextSteps } from './nextStepsQuery';
+import { generateNextSteps, type NextStepsQueryCommand as NextStepsQueryOptions } from './nextStepsQuery';
 import { resolveClaudeInterruptTimeoutMs } from './claudeInterruptTimeout';
 import { ClaudePluginRefresh } from './claudePluginRefresh';
 import { applyClaudePermissionModeToQuery } from './claudePermissionControl';
@@ -152,14 +152,7 @@ type RewindFilesCommand = {
   checkpoint_id: string;
 };
 
-type NextStepsQueryCommand = {
-  type: 'next_steps_query';
-  context: string;
-  working_dir: string;
-  env_vars?: Record<string, string>;
-  claude_path?: string | null;
-  model?: string | null;
-};
+type NextStepsQueryCommand = NextStepsQueryOptions & { type: 'next_steps_query' };
 
 type TitleQueryCommand = {
   type: 'title_query';
@@ -1489,7 +1482,7 @@ async function runWorkspaceTitleQuery(command: TitleQueryCommand) {
 }
 
 async function runNextStepsQuery(command: NextStepsQueryCommand) {
-  emit({ type: 'next_steps_result', suggestions: await generateNextSteps(command) });
+  emit({ type: 'next_steps_result', text: await generateNextSteps(command) });
 }
 
 function extractClaudeAssistantThinking(message: unknown): string[] {

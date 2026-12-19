@@ -6,7 +6,7 @@
 //! Design: docs/plans/2026-12-12-ccem-lead-module-design.md
 
 mod asks;
-mod codex_catalog;
+pub(crate) mod codex_catalog;
 mod roster;
 mod settings;
 

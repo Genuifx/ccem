@@ -155,6 +155,7 @@ async function importHarness() {
         import React, { act, useState } from 'react';
         import { createRoot } from 'react-dom/client';
         import { renderToStaticMarkup } from 'react-dom/server';
+        import { useWorkspaceNextSteps } from '@/components/workspace/useWorkspaceNextSteps';
         import { WorkspaceSessionComposer } from '@/components/workspace/WorkspaceSessionComposer';
         import { readRecoveryDraft, writeRecoveryDraft, recoveryDraftDiagnostics } from '@/lib/recoveryDrafts';
         export { serializeComposerSessionReferences as serializeDraftSegments } from '@/components/workspace/composerSessionReferences';
@@ -216,6 +217,19 @@ async function importHarness() {
           );
         }
 
+        export function mountSteps(container) {
+          const root = createRoot(container);
+          function Harness(props) {
+            const steps = useWorkspaceNextSteps(props);
+            return <span>{steps?.composerPrompt}{steps?.suggestions.map((s) => <i key={s.title}>{s.prompt}</i>)}</span>;
+          }
+          return {
+            render(props) { act(() => root.render(<Harness {...props} />)); },
+            async flush(fn) { await act(async () => { fn(); await Promise.resolve(); }); },
+            unmount() { act(() => root.unmount()); },
+          };
+        }
+
         export function mount(container, options = {}) {
           const state = {
             calls: 0,
@@ -230,6 +244,7 @@ async function importHarness() {
               <WorkspaceSessionComposer
                 value={value}
                 recoveryDraftKey={options.recoveryKey}
+                suggestedPrompt={options.suggestedPrompt}
                 workingDir={options.workingDir}
                 disabled={options.disabled}
                 sessionReferencesClient={options.sessionReferencesClient}
@@ -265,6 +280,12 @@ async function importHarness() {
                 sendButton.click();
               });
             },
+            key(key, modifiers = {}) {
+              act(() => editor.dispatchEvent(new KeyboardEvent('keydown', {
+                key, bubbles: true, cancelable: true, ...modifiers,
+              })));
+            },
+            clickSuggestion() { act(() => container.querySelector('[data-composer-suggestion]').click()); },
             pressEnter() {
               act(() => editor.dispatchEvent(new KeyboardEvent('keydown', {
                 key: 'Enter',
@@ -743,3 +764,124 @@ test(`macOS Retina native logical positions highlight and submit at ${zoom} UI z
   assert.equal(container.querySelectorAll('[data-composer-attachment-chip]').length, 0);
 });
 }
+
+test('inline suggestion stays out of the draft until Tab or click, Escape and typing dismiss it', async (t) => {
+  const { container, restore } = installDom();
+  t.after(restore);
+  const harness = await (importedHarnessPromise ??= importHarness());
+  const suggestedPrompt = { anchorKey: 'reply', prompt: 'Check the login failure' };
+  const preview = () => container.querySelector('[data-composer-suggestion]');
+  for (const gesture of ['Escape', 'type', 'Tab', 'click']) {
+    const recoveryKey = 'live:suggestion-' + gesture;
+    const mounted = harness.mount(container, { recoveryKey, suggestedPrompt });
+    assert.ok(preview());
+    assert.equal(mounted.getText(), '');
+    assert.ok(!harness.recoveredDraft(recoveryKey));
+    mounted.pressEnter();
+    assert.equal(mounted.getCallCount(), 0);
+    mounted.key('Tab', { isComposing: true });
+    assert.equal(mounted.getText(), '');
+    if (gesture === 'type') {
+      mounted.typeText('mine');
+      assert.equal(mounted.getText(), 'mine');
+      mounted.typeText('');
+    } else if (gesture === 'click') mounted.clickSuggestion();
+    else mounted.key(gesture);
+    assert.equal(preview(), null);
+    assert.equal(mounted.getCallCount(), 0);
+    if (gesture === 'Tab' || gesture === 'click') {
+      assert.equal(mounted.getText(), suggestedPrompt.prompt);
+      assert.equal(harness.recoveredDraft(recoveryKey).text, suggestedPrompt.prompt);
+      mounted.typeText('edited');
+      mounted.pressEnter();
+      await mounted.flushPreparation();
+      assert.equal(mounted.getPayloads()[0].text, 'edited');
+      await mounted.resolveAll(true);
+      assert.equal(preview(), null);
+    }
+    mounted.unmount();
+  }
+  const drafted = harness.mount(container, { suggestedPrompt });
+  assert.equal(preview(), null);
+  assert.equal(drafted.getText(), 'same-tick message');
+  drafted.unmount();
+});
+
+test('a hidden run waits for open, queries once per successful main turn and discards stale replies', async (t) => {
+  const { container, restore } = installDom();
+  t.after(restore);
+  const harness = await (importedHarnessPromise ??= importHarness());
+  const mounted = harness.mountSteps(container);
+  const timers = new Set();
+  window.setTimeout = (fn) => { timers.add(fn); return fn; };
+  window.clearTimeout = (fn) => timers.delete(fn);
+  const requests = [];
+  const session = { runtime_id: 'lead', provider: 'agy', status: 'ready' };
+  const props = {
+    session, awaiting: false, visible: true, enabled: true, blocked: false,
+    messages: [{ msgType: 'user', content: 'fix it' }, { msgType: 'assistant', content: 'done', uuid: 'a' }],
+    events: [{ seq: 1, payload: { type: 'user_prompt', text: 'fix it' } },
+      { seq: 2, payload: { type: 'lifecycle', stage: 'turn_completed' } }],
+    suggest: (request) => new Promise((resolve) => requests.push({ request, resolve })),
+  };
+  const prior = { ...props, events: [props.events[0], { ...props.events[1], seq: 1 }] };
+  mounted.render(prior);
+  assert.equal(timers.size, 0, 'opening idle history does not run inference');
+  mounted.render({ ...prior, awaiting: true });
+  mounted.render(prior);
+  assert.equal(timers.size, 0, 'a send with no new completion must not query the previous turn');
+  for (const change of [
+    { session: { ...session, report_to: 'lead' } },
+    { events: [{ seq: 1, payload: { type: 'user_prompt', client_message_id: 'report-back:worker:1' } }, props.events[1]] },
+    { events: [...props.events, { seq: 3, payload: { type: 'session_completed', reason: 'failed' } }] },
+    { events: [...props.events, { seq: 3, payload: { type: 'lifecycle', stage: 'turn_interrupted' } }] },
+    { session: { ...session, lifecycle: { queue_count: 1 } } },
+    { blocked: true }, { enabled: false }, { hasDraft: true }, { visible: false },
+  ]) {
+    mounted.render({ ...props, ...change, awaiting: true });
+    mounted.render({ ...props, ...change });
+    assert.equal(timers.size, 0);
+  }
+  mounted.render(props);
+  assert.equal(timers.size, 1);
+  mounted.render({ ...props, visible: false });
+  assert.equal(timers.size, 0);
+  mounted.render(props);
+  const fire = () => { const [fn] = timers; timers.delete(fn); fn(); };
+  fire();
+  assert.equal(requests[0].request.runtimeId, 'lead');
+  mounted.render({ ...props, awaiting: true });
+  await mounted.flush(() => requests[0].resolve({ composerPrompt: 'stale', suggestions: [] }));
+  mounted.render(props);
+  assert.equal(timers.size, 0);
+  assert.equal(container.textContent, '');
+  const next = { ...props, messages: [...props.messages, { msgType: 'assistant', content: 'next', uuid: 'b' }],
+    events: [...props.events, { ...props.events[0], seq: 3 }, { ...props.events[1], seq: 4 }] };
+  mounted.render(next);
+  fire();
+  mounted.render({ ...next, visible: false });
+  await mounted.flush(() => requests[1].resolve({ composerPrompt: '有截图吗', suggestions: [{ title: 'new', prompt: '补英文文案' }] }));
+  assert.equal(container.textContent, '', 'completed requests stay hidden until the pane reopens');
+  mounted.render(next);
+  assert.equal(container.textContent, '有截图吗补英文文案');
+  mounted.render({ ...next, hasDraft: true });
+  assert.equal(container.querySelector('i').textContent, '补英文文案');
+  mounted.render({ ...next, visible: false });
+  mounted.render(next);
+  assert.equal(timers.size, 0);
+  assert.equal(requests.length, 2);
+  for (const [index, result] of [
+    { composerPrompt: null, suggestions: [{ title: 'task', prompt: 'task only' }] },
+    { composerPrompt: 'reply only', suggestions: [] },
+  ].entries()) {
+    const current = { ...next, events: [props.events[0], { ...props.events[1], seq: index + 5 }],
+      messages: [props.messages[0], { ...props.messages[1], uuid: 'r' + index }] };
+    mounted.render({ ...current, awaiting: true });
+    mounted.render(current);
+    fire();
+    await mounted.flush(() => requests[index + 2].resolve(result));
+    assert.equal(container.textContent, index ? 'reply only' : 'task only');
+    assert.equal(!!container.querySelector('i'), index === 0);
+  }
+  mounted.unmount();
+});

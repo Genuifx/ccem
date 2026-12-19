@@ -261,13 +261,7 @@ fn is_auth_required_message(message: &str) -> bool {
         || lower.contains("unauthenticated")
 }
 
-fn run_agy_models_cli(agy_path: &str) -> Result<String, String> {
-    let mut cmd = Command::new(agy_path);
-    cmd.arg("models")
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-
+pub(crate) fn configure_agy_command(cmd: &mut Command) {
     cmd.env_clear();
     for (key, value) in std::env::vars() {
         if !is_disallowed_agy_env_key(&key) {
@@ -283,6 +277,16 @@ fn run_agy_models_cli(agy_path: &str) -> Result<String, String> {
             cmd.env(key, value);
         }
     }
+}
+
+fn run_agy_models_cli(agy_path: &str) -> Result<String, String> {
+    let mut cmd = Command::new(agy_path);
+    cmd.arg("models")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+
+    configure_agy_command(&mut cmd);
 
     let mut child = cmd
         .spawn()

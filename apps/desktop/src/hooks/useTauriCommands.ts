@@ -1,6 +1,6 @@
 import type { CronHermesNotification } from '@/lib/hermes-ipc';
 import type { SessionParentLink } from '@/components/workspace/sessionLineage';
-import type { NextStepSuggestion } from '@/components/workspace/workspaceNextSteps';
+import type { WorkspaceSuggestions } from '@/components/workspace/workspaceNextSteps';
 import { invoke } from '@tauri-apps/api/core';
 import { resolveEnvConfigForRuntime } from '@ccem/core/browser';
 import type {
@@ -956,15 +956,10 @@ export function useTauriCommands() {
   }, []);
 
   const suggestWorkspaceNextSteps = useCallback(async (options: {
+    runtimeId: string;
     context: string;
-    envName?: string | null;
-    workingDir?: string | null;
-  }): Promise<NextStepSuggestion[]> => {
-    return invoke<NextStepSuggestion[]>('suggest_workspace_next_steps', {
-      context: options.context,
-      envName: options.envName ?? null,
-      workingDir: options.workingDir ?? null,
-    });
+  }): Promise<WorkspaceSuggestions> => {
+    return invoke<WorkspaceSuggestions>('suggest_workspace_next_steps', options);
   }, []);
 
   const recordSessionParent = useCallback(async (

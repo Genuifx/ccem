@@ -190,6 +190,7 @@ interface WorkspaceSessionComposerProps {
   onValueChange: (value: string) => void;
   onSubmit: (payload: ComposerSubmitPayload) => ComposerSubmitResult | Promise<ComposerSubmitResult>;
   placeholder: string;
+  suggestedPrompt?: { anchorKey: string; prompt: string } | null;
   /** Dense layout for split-view panes: short prompt area, tight chrome. */
   compact?: boolean;
   /** Remote clients (the phone) cannot list the host's sessions; drop "reference session" from "+". */
@@ -800,6 +801,7 @@ function WorkspaceSessionComposer({
   onValueChange,
   onSubmit,
   placeholder,
+  suggestedPrompt,
   compact = false,
   hidePickSessionAction = false,
   isVisible = true,
@@ -973,6 +975,22 @@ function WorkspaceSessionComposer({
   const [previewingImageId, setPreviewingImageId] = useState<string | null>(null);
   const [previewImageSize, setPreviewImageSize] = useState<{ width: number; height: number } | null>(null);
   const composerPlainText = useMemo(() => segmentsToPlainText(composerSegments), [composerSegments]);
+  const [dismissedPrompt, setDismissedPrompt] = useState<string | null>(null);
+  const showSuggestion = suggestedPrompt && suggestedPrompt.anchorKey !== dismissedPrompt
+    && isVisible && !disabled && !isSubmitting && !triggerPanelState && !composerPlainText
+    && !attachments.length && !annotations.length && !queuedMessages.length && !rejectedDrafts.length;
+  const dismissSuggestion = () => {
+    if (suggestedPrompt) setDismissedPrompt(suggestedPrompt.anchorKey);
+  };
+  const acceptSuggestion = () => {
+    const editor = promptAreaRef.current;
+    if (!showSuggestion || !editor || editor.getPlainText() || attachmentsRef.current.length) return;
+    dismissSuggestion();
+    editor.focus();
+    editor.setSegments([{ type: 'text', text: suggestedPrompt.prompt }]);
+    const input = composerShellRef.current?.querySelector('[contenteditable="true"]');
+    if (input) window.getSelection()?.collapse(input, input.childNodes.length);
+  };
   const previewingImage = useMemo(
     () => attachments.find((attachment): attachment is ComposerImageAttachment => (
       attachment.kind === 'image' && attachment.id === previewingImageId
@@ -1866,13 +1884,16 @@ function WorkspaceSessionComposer({
   // Compact (split-view panes) puts the prompt inline in the footer row,
   // between the icon-only options and the send button.
   const defaultEditorMinHeight = compact ? 24 : hero ? 68 : 40;
-  const promptAreaNode = (<div className={cn('relative', compact ? 'min-h-[24px] min-w-0 flex-1 py-1' : hero ? 'min-h-[68px]' : 'min-h-[40px]')}>
+  const promptAreaNode = (<div
+    onCompositionStartCapture={dismissSuggestion}
+    onInputCapture={dismissSuggestion}
+    className={cn('relative', compact ? 'min-h-[24px] min-w-0 flex-1 py-1' : hero ? 'min-h-[68px]' : 'min-h-[40px]')}>
       <PromptArea
         ref={promptAreaRef}
         value={composerSegments}
         onChange={handlePromptSegmentsChange}
         triggers={promptAreaTriggers}
-        placeholder={placeholder}
+        placeholder={showSuggestion ? '' : placeholder}
         disabled={disabled}
         minHeight={defaultEditorMinHeight}
         maxHeight={compact ? 160 : 260}
@@ -1891,6 +1912,14 @@ function WorkspaceSessionComposer({
             return;
           }
 
+          if (showSuggestion && !event.nativeEvent.isComposing && event.nativeEvent.keyCode !== 229
+            && !event.shiftKey && !event.ctrlKey && !event.altKey && !event.metaKey
+            && (event.key === 'Tab' || event.key === 'Escape' || event.key === 'Enter')) {
+            event.preventDefault();
+            if (event.key === 'Tab') acceptSuggestion();
+            else if (event.key === 'Escape') dismissSuggestion();
+            return;
+          }
           const escInterruptDecision = decideComposerEscInterrupt({
             key: event.key,
             isArmed: escInterruptArmed,
@@ -1929,6 +1958,20 @@ function WorkspaceSessionComposer({
         aria-label={placeholder}
         aria-keyshortcuts={routeShortcutAvailable ? 'Shift+Backquote' : undefined}
       />
+      {showSuggestion && (
+        <Button
+          type="button"
+          variant="ghost"
+          data-composer-suggestion
+          title={suggestedPrompt.prompt}
+          onMouseDown={(event) => event.preventDefault()}
+          onClick={acceptSuggestion}
+          className={cn('absolute left-0 h-auto max-w-full justify-start gap-2 p-0 text-left font-normal text-muted-foreground hover:translate-y-0 hover:bg-transparent', compact ? 'top-1' : 'top-0')}
+        >
+          <span className="truncate">{suggestedPrompt.prompt}</span>
+          <kbd className="shrink-0 rounded border px-1 text-[10px]">Tab</kbd>
+        </Button>
+      )}
     </div>
   );
 

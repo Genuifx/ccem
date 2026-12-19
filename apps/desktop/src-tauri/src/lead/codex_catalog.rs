@@ -39,7 +39,7 @@ struct CachedLevel {
 }
 
 /// The models Codex lists for picking, in its own order.
-pub(super) fn parse_codex_models(bytes: &[u8]) -> Vec<CodexModel> {
+pub(crate) fn parse_codex_models(bytes: &[u8]) -> Vec<CodexModel> {
     let Ok(cache) = serde_json::from_slice::<Cache>(bytes) else {
         return Vec::new();
     };

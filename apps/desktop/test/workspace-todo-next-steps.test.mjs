@@ -138,6 +138,28 @@ test('next-step context carries the last request, the reply after it, and todos'
   assert.match(built.context, /- \[ \] Add tests/);
 });
 
+test('composer context uses recent local wording, keeps final corrections and excludes automation', async () => {
+  const { buildNextStepsContext } = await importHarness();
+  const built = buildNextStepsContext([
+    user('old', 'too old'),
+    ...Array.from({ length: 4 }, (_, i) => user('past' + i, '偏好' + i)),
+    user('r', '[CCEM 回执] worker'),
+    user('r2', '[回执] worker'),
+    { ...user('h', 'bot'), fromHermes: true },
+    { ...user('d', 'remote'), remoteOrigin: 'phone' },
+    user('pasted', 'pasted'.repeat(200)),
+    user('style', '我一般先看图'),
+    user('now', 'x'.repeat(2500) + '先别合'),
+    assistant('a', 'y'.repeat(4500) + '已完成'),
+    assistant('turn-detail-42', 'synthetic'),
+  ], todos([{ text: 'z'.repeat(5000), status: 'pending' }]));
+  assert.equal(built.anchorKey, 'a');
+  assert.ok(built.context.length <= 8000);
+  assert.match(built.context, /偏好0[\s\S]*我一般先看图[\s\S]*先别合[\s\S]*已完成/);
+  assert.doesNotMatch(built.context, /too old|worker|bot|remote|pasted|synthetic/);
+  assert.equal(buildNextStepsContext([user('u', 'go'), assistant('runtime-error-3', 'failure')], null), null);
+});
+
 test('no context or anchor once the user has spoken after the reply', async () => {
   const { buildNextStepsContext, nextStepsAnchorKey } = await importHarness();
   const messages = [user('u1', 'go'), assistant('a1', [{ type: 'text', text: 'done' }]), user('u2', 'next')];

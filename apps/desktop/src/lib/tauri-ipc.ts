@@ -1074,6 +1074,8 @@ export interface NativeQuotaResume {
 }
 
 export interface NativeSessionSummary {
+  /** Workers report to a parent and never request their own prompt suggestions. */
+  report_to?: string | null;
   runtime_id: string;
   provider: NativeProvider;
   codex_isolated?: boolean | null;

@@ -220,14 +220,8 @@ import {
 } from './workspaceTodos';
 import { WorkspaceQuotaResumeCard } from './WorkspaceQuotaResumeCard';
 import type { NextStepActions } from './WorkspaceNextStepsCard';
-import {
-  buildNextStepsContext,
-  nextStepsAnchorKey,
-  readCachedNextSteps,
-  writeCachedNextSteps,
-  type NextStepSuggestion,
-  type WorkspaceNextSteps,
-} from './workspaceNextSteps';
+import { useWorkspaceNextSteps } from './useWorkspaceNextSteps';
+import type { NextStepSuggestion } from './workspaceNextSteps';
 import { WorkspaceWecomBindDialog } from './WorkspaceWecomBindDialog';
 import { WorkspaceHermesBindDialog, WorkspaceHermesSessionBadge } from './WorkspaceHermesBindDialog';
 import { Bot as HermesBotIcon } from '@/lib/lucide-react';
@@ -4353,46 +4347,20 @@ const WorkspaceNativeSessionViewContent = memo(function WorkspaceNativeSessionVi
   ]);
   const sessionRef = useRef(session);
   sessionRef.current = session;
-  const messagesRef = useRef(messages);
-  messagesRef.current = messages;
-  const sessionTodosRef = useRef(sessionTodos);
-  sessionTodosRef.current = sessionTodos;
-  const [nextSteps, setNextSteps] = useState<WorkspaceNextSteps | null>(
-    () => readCachedNextSteps(session.runtime_id),
-  );
-  // Once a Claude turn settles, ask a small model for next steps in the
-  // background. The result only shows while its turn is still the latest.
-  const wasAwaitingRef = useRef(isAwaitingResponse);
-  useEffect(() => {
-    const wasAwaiting = wasAwaitingRef.current;
-    wasAwaitingRef.current = isAwaitingResponse;
-    if (!wasAwaiting || isAwaitingResponse) return;
-    const current = sessionRef.current;
-    if (current.provider !== 'claude' || current.status === 'error' || isTerminalStatus(current.status)) return;
-    let cancelled = false;
-    // Let the final assistant events land in the transcript first.
-    const timer = window.setTimeout(() => {
-      const built = buildNextStepsContext(messagesRef.current, sessionTodosRef.current);
-      if (!built || cancelled) return;
-      void suggestWorkspaceNextSteps({
-        context: built.context,
-        envName: sessionRef.current.env_name,
-        workingDir: sessionRef.current.project_dir,
-      })
-        .then((suggestions) => {
-          const value = { anchorKey: built.anchorKey, suggestions };
-          writeCachedNextSteps(sessionRef.current.runtime_id, value);
-          if (!cancelled) setNextSteps(value);
-        })
-        .catch((error) => console.warn('Failed to suggest next steps:', error));
-    }, 1200);
-    return () => {
-      cancelled = true;
-      window.clearTimeout(timer);
-    };
-  }, [isAwaitingResponse, suggestWorkspaceNextSteps]);
-  const currentAnchorKey = useMemo(() => nextStepsAnchorKey(messages), [messages]);
-  const visibleNextSteps = nextSteps && nextSteps.anchorKey === currentAnchorKey ? nextSteps : null;
+  const visibleNextSteps = useWorkspaceNextSteps({
+    session, events, messages, todos: sessionTodos,
+    awaiting: isAwaitingResponse,
+    visible: isVisible,
+    blocked: hasBlockingAttention || composerQueuedMessages.length > 0
+      || sessionAnnotations.pendingAnnotations.length > 0,
+    hasDraft: composerHasDraft,
+    enabled: !isRecoveringWebcontent(),
+    suggest: suggestWorkspaceNextSteps,
+  });
+  const suggestedPrompt = useMemo(() => {
+    const prompt = visibleNextSteps?.composerPrompt?.trim();
+    return visibleNextSteps && prompt ? { anchorKey: visibleNextSteps.anchorKey, prompt } : null;
+  }, [visibleNextSteps]);
   const nextStepActions = useMemo<NextStepActions | undefined>(() => {
     if (!onOpenSessionKey || !onStartNextStepSession || isTerminalStatus(session.status)) return undefined;
     return {
@@ -4934,6 +4902,7 @@ const WorkspaceNativeSessionViewContent = memo(function WorkspaceNativeSessionVi
 
       <WorkspaceSessionComposer
         value={composerTextRef.current}
+        suggestedPrompt={suggestedPrompt}
         valueRevision={composerDraftRevision}
         recoveryDraftKey={recoveryDraftKey('live', session.runtime_id)}
         onValueChange={handleComposerTextChange}
