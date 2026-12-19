@@ -113,7 +113,7 @@ export function createTabNavEntry(tab: NonWorkspaceTab): NavEntry {
 }
 
 export function createSessionNavEntryFromHistory(
-  session: Pick<HistorySessionItem, 'id' | 'source' | 'codexIsolated' | 'project' | 'archived'>,
+  session: Pick<HistorySessionItem, 'id' | 'source' | 'codexIsolated' | 'project' | 'archived' | 'nativeOnlyReadOnly'>,
   options?: {
     runtimeId?: string | null;
     providerSessionId?: string | null;
@@ -122,7 +122,7 @@ export function createSessionNavEntryFromHistory(
   },
 ): NavEntry {
   const isolated = isCodexIsolated(session.source, session.codexIsolated);
-  const providerSessionId = options?.providerSessionId?.trim() || session.id;
+  const providerSessionId = session.nativeOnlyReadOnly ? null : options?.providerSessionId?.trim() || session.id;
   const sessionId = providerSessionId || session.id;
   const target: WorkspaceSessionTarget = {
     mode: 'session',

@@ -294,6 +294,22 @@ test('resolveWorkspaceSessionReplayTarget handles stopped live fallback, >240 ol
     ...overrides,
   });
 
+  const failed = makeNative({ runtime_id: 'native-failed', provider_session_id: null,
+    status: 'error', is_active: false, last_event_seq: null });
+  const failedTarget = mod.createSessionNavEntryFromHistory(
+    makeHistory({ id: failed.runtime_id, nativeOnlyReadOnly: true }),
+    { runtimeId: failed.runtime_id, forceHistory: true },
+  ).target;
+  assert.equal(failedTarget.providerSessionId, null);
+  const replay = await mod.resolveWorkspaceSessionReplayTarget(failedTarget, 1, baseDeps({
+    listNativeSessions: async () => [failed],
+    fetchConversationDetail: async () => assert.fail('runtime ID must not be used for a provider query'),
+  }));
+  assert.equal(replay.kind, 'history');
+  assert.equal(replay.readOnly, true);
+  assert.equal(replay.session.nativeOnlyReadOnly, true);
+  assert.equal(replay.nativeHistorySession.runtime_id, failed.runtime_id);
+
   // 1. Live session stopped -> raw listNativeSessions supplies provider_session_id -> falls back to history!
   const stoppedSummary = makeNative({
     runtime_id: 'rt-stop',

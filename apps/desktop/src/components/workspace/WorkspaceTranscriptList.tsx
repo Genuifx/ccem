@@ -266,7 +266,7 @@ export function buildWorkspaceTranscriptItems(
       const hasText = typeof content === 'string' ? Boolean(content.trim())
         : (Array.isArray(content) ? content : [content]).some((block) => block?.type === 'text' && block.text?.trim());
       if (last?.type === 'message' && last.role === 'assistant' && hasText
-        && !last.message.planContent && !last.message.isCompactBoundary && last.message.msgType !== 'summary') {
+        && !last.message.planContent && !last.message.isCompactBoundary && last.message.msgType !== 'summary' && last.message.msgType !== 'system') {
         last.turnMetrics = message.turnMetrics;
       } else {
         // Tool-only / non-text endings have no message action bar.

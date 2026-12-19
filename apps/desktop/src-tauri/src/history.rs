@@ -10,7 +10,9 @@ use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::UNIX_EPOCH;
+use tauri::Manager;
 
 #[path = "history_index_cache.rs"]
 mod index_cache;
@@ -794,7 +796,7 @@ pub async fn get_conversation_messages(
     }
 
     run_blocking(move || {
-        let (messages, _) =
+        let (_, messages, _) =
             load_legacy_conversation_detail(&session_id, source_hint, codex_isolated)?;
         Ok(messages)
     })
@@ -821,15 +823,88 @@ pub async fn get_conversation_detail(
         None
     };
 
+    // Resolve a missing source and isolation mode once, on the blocking
+    // thread. A provider ID alone isn't unique across history roots.
+    let mut notices = Vec::new();
     let legacy_result = if source_hint != Some(SOURCE_DSH) {
         let sid = session_id.clone();
-        let sh = source_hint;
-        Some(run_blocking(move || load_legacy_conversation_detail(&sid, sh, codex_isolated)).await)
+        let native = app.try_state::<Arc<crate::native_runtime::NativeRuntimeManager>>()
+            .map(|state| Arc::clone(state.inner()));
+        Some(match run_blocking(move || {
+            let mode = Some(codex_isolated.unwrap_or_else(agent_home::codex_isolated));
+            let (source, messages, segments) =
+                load_legacy_conversation_detail(&sid, source_hint, mode)?;
+            let notices = match (source, native) {
+                (Some(source), Some(native)) => native.collect_ccem_system_notices_for_history_session(
+                    &sid, Some(source), mode,
+                ),
+                _ => Vec::new(),
+            };
+            Ok(((messages, segments), notices))
+        }).await {
+            Ok((detail, found)) => {
+                notices = found;
+                Ok(detail)
+            }
+            Err(error) => Err(error),
+        })
     } else {
         None
     };
 
-    orchestrate_history_detail(&session_id, source_hint, dsh_result, legacy_result)
+    let mut payload = orchestrate_history_detail(&session_id, source_hint, dsh_result, legacy_result)?;
+    merge_ccem_system_notices_into_messages(&mut payload.messages, notices);
+    Ok(payload)
+}
+
+pub(crate) fn merge_ccem_system_notices_into_messages(
+    messages: &mut Vec<ConversationMessage>,
+    notices: Vec<(String, u64, u64, String)>,
+) {
+    if notices.is_empty() {
+        return;
+    }
+
+    for (runtime_id, seq, ts_ms, text) in notices {
+        let uuid = format!("ccem-system-notice-{runtime_id}-{seq}");
+        // Deduplicate strictly by event UUID (runtime_id + seq). Two distinct
+        // real events with identical text 1 second apart MUST both be preserved.
+        let duplicate = messages
+            .iter()
+            .any(|existing| existing.uuid.as_deref() == Some(uuid.as_str()));
+        if duplicate {
+            continue;
+        }
+
+        let insert_idx = messages
+            .iter()
+            .position(|existing| existing.timestamp > 0 && existing.timestamp > ts_ms)
+            .unwrap_or(messages.len());
+        let segment_index = if insert_idx > 0 {
+            messages[insert_idx - 1].segment_index
+        } else {
+            messages.first().map(|m| m.segment_index).unwrap_or(0)
+        };
+
+        messages.insert(
+            insert_idx,
+            ConversationMessage {
+                msg_type: "system".to_string(),
+                uuid: Some(uuid),
+                content: serde_json::Value::String(text),
+                model: None,
+                summary: None,
+                plan_content: None,
+                timestamp: ts_ms,
+                input_tokens: None,
+                output_tokens: None,
+                cache_creation_tokens: None,
+                cache_read_tokens: None,
+                segment_index,
+                is_compact_boundary: false,
+            },
+        );
+    }
 }
 
 /// Load conversation detail for legacy sources only (sync).
@@ -837,7 +912,7 @@ fn load_legacy_conversation_detail(
     session_id: &str,
     source_hint: Option<&'static str>,
     codex_isolated: Option<bool>,
-) -> Result<(Vec<ConversationMessage>, Vec<CompactSegment>), String> {
+) -> Result<(Option<&'static str>, Vec<ConversationMessage>, Vec<CompactSegment>), String> {
     if source_hint.is_none() || matches!(source_hint, Some(SOURCE_CLAUDE | SOURCE_CODEX)) {
         match codex_isolated {
             Some(mode) => agent_home::prepare_agent_homes_for_mode(mode)?,
@@ -848,18 +923,18 @@ fn load_legacy_conversation_detail(
     let resolved_source =
         match resolve_history_source_for_session(session_id, source_hint, codex_isolated) {
             Some(s) => s,
-            None => return Ok((vec![], vec![])),
+            None => return Ok((None, vec![], vec![])),
         };
 
-    match resolved_source {
+    let (messages, segments) = match resolved_source {
         SOURCE_CLAUDE => {
             let projects_dir = agent_home::claude_home().join("projects");
             if !projects_dir.exists() {
-                return Ok((vec![], vec![]));
+                return Ok((Some(resolved_source), vec![], vec![]));
             }
             let path = match find_claude_session_file(&projects_dir, session_id) {
                 Some(p) => p,
-                None => return Ok((vec![], vec![])),
+                None => return Ok((Some(resolved_source), vec![], vec![])),
             };
             parse_claude_conversation_file(&path)
         }
@@ -867,20 +942,21 @@ fn load_legacy_conversation_detail(
             let config = resolve_codex_path_config_for_mode(codex_isolated)?;
             let path = match find_codex_session_file_with_config(session_id, &config) {
                 Some(p) => p,
-                None => return Ok((vec![], vec![])),
+                None => return Ok((Some(resolved_source), vec![], vec![])),
             };
             parse_codex_conversation_file(&path)
         }
         SOURCE_OPENCODE => {
             let export = match load_opencode_export(session_id)? {
                 Some(value) => value,
-                None => return Ok((vec![], vec![])),
+                None => return Ok((Some(resolved_source), vec![], vec![])),
             };
             parse_opencode_conversation_export(&export)
         }
         SOURCE_AGY => agy_history::load_agy_conversation_detail(session_id),
         _ => Ok((vec![], vec![])),
-    }
+    }?;
+    Ok((Some(resolved_source), messages, segments))
 }
 
 fn merge_tool_results_into_messages(
@@ -1861,7 +1937,7 @@ pub async fn get_conversation_segments(
     }
 
     run_blocking(move || {
-        let (_, segments) =
+        let (_, _, segments) =
             load_legacy_conversation_detail(&session_id, source_hint, codex_isolated)?;
         Ok(segments)
     })
@@ -9677,5 +9753,68 @@ mod dsh_integration_tests {
         assert_eq!(validate_launch_client(None).unwrap(), "claude"); // default
         assert!(is_resumable_source("agy"));
         assert_eq!(normalize_history_source(Some("agy")).unwrap(), Some("agy"));
+    }
+
+    #[test]
+    fn merge_ccem_system_notices_inserts_chronologically_and_deduplicates() {
+        let mut messages = vec![
+            ConversationMessage {
+                msg_type: "user".to_string(),
+                uuid: Some("u-1".to_string()),
+                content: json!("hello"),
+                model: None,
+                summary: None,
+                plan_content: None,
+                timestamp: 10_000,
+                input_tokens: None,
+                output_tokens: None,
+                cache_creation_tokens: None,
+                cache_read_tokens: None,
+                segment_index: 0,
+                is_compact_boundary: false,
+            },
+            ConversationMessage {
+                msg_type: "assistant".to_string(),
+                uuid: Some("a-1".to_string()),
+                content: json!("hi"),
+                model: None,
+                summary: None,
+                plan_content: None,
+                timestamp: 30_000,
+                input_tokens: None,
+                output_tokens: None,
+                cache_creation_tokens: None,
+                cache_read_tokens: None,
+                segment_index: 1,
+                is_compact_boundary: false,
+            },
+        ];
+
+        let pause_msg = "已连续收到 30 条自动回执，期间没有用户消息，自动叫醒已暂停。发一条消息后恢复。最新回执来自 worker-1。".to_string();
+        let undelivered_msg = "回执未送达：REPORT_TARGET_UNAVAILABLE: session lead-old is stopped".to_string();
+        merge_ccem_system_notices_into_messages(
+            &mut messages,
+            vec![
+                ("rt-1".to_string(), 5, 20_000, pause_msg.clone()),
+                ("rt-1".to_string(), 9, 40_000, undelivered_msg.clone()),
+                // Distinct seq 10 with identical text 1s later MUST be preserved (P2-7).
+                ("rt-1".to_string(), 10, 41_000, undelivered_msg.clone()),
+                // Same runtime_id + seq 5 projection MUST be deduplicated.
+                ("rt-1".to_string(), 5, 20_000, pause_msg.clone()),
+            ],
+        );
+
+        assert_eq!(messages.len(), 5);
+        assert_eq!(messages[1].msg_type, "system");
+        assert_eq!(messages[1].content, json!(pause_msg));
+        assert_eq!(messages[1].segment_index, 0);
+        assert_eq!(messages[3].msg_type, "system");
+        assert_eq!(messages[3].uuid.as_deref(), Some("ccem-system-notice-rt-1-9"));
+        assert_eq!(messages[3].content, json!(undelivered_msg));
+        assert_eq!(messages[3].segment_index, 1);
+        assert_eq!(messages[4].msg_type, "system");
+        assert_eq!(messages[4].uuid.as_deref(), Some("ccem-system-notice-rt-1-10"));
+        assert_eq!(messages[4].content, json!(undelivered_msg));
+        assert_eq!(messages[4].segment_index, 1);
     }
 }

@@ -5,7 +5,7 @@ use crate::session_provenance::state_db_path;
 use crate::user_prompt_display::normalize_user_visible_prompt;
 use crate::workspace_decorations::AttentionSummary;
 use chrono::{DateTime, Utc};
-use rusqlite::{params, Connection, OptionalExtension};
+use rusqlite::{params, Connection, OpenFlags, OptionalExtension};
 use std::collections::HashMap;
 use std::fs;
 use std::path::PathBuf;
@@ -137,6 +137,7 @@ fn serialized_event_size(record: &SessionEventRecord) -> Result<usize, String> {
 #[derive(Default)]
 struct PendingEventLogState {
     records: Vec<SessionEventRecord>,
+    in_flight_records: Vec<SessionEventRecord>,
     in_flight_newest_seq: HashMap<String, u64>,
     accepted_newest_seq: HashMap<String, u64>,
 }
@@ -224,6 +225,11 @@ impl NativeEventLog {
                 return Ok(());
             }
             let records = std::mem::take(&mut pending.records);
+            pending.in_flight_records = records
+                .iter()
+                .filter(|r| matches!(r.payload, SessionEventPayload::SystemMessage { .. }))
+                .cloned()
+                .collect();
             for record in &records {
                 pending
                     .in_flight_newest_seq
@@ -246,6 +252,7 @@ impl NativeEventLog {
 
         let write_result = self.write_records(&records);
         if let Ok(mut pending) = self.pending.lock() {
+            pending.in_flight_records.clear();
             pending.in_flight_newest_seq.clear();
             if write_result.is_err() {
                 let mut restored = records;
@@ -358,6 +365,80 @@ impl NativeEventLog {
                 events,
             })
         })
+    }
+
+    /// Side-effect-free read-only scan of all `SystemMessage` events for one
+    /// `runtime_id`, combining in-memory `in_flight` + `pending` records with
+    /// SQLite rows WITHOUT calling `flush_pending()`, WITHOUT initializing a
+    /// writable cold connection (zero directory/DB/WAL/schema/PRAGMA writes),
+    /// and WITHOUT page/byte truncation.
+    pub fn list_system_messages_readonly(
+        &self,
+        runtime_id: &str,
+    ) -> Result<Vec<(u64, DateTime<Utc>, String)>, String> {
+        let mut by_seq = std::collections::BTreeMap::<u64, (DateTime<Utc>, String)>::new();
+
+        // Step 1: snapshot unflushed `in_flight_records` + `pending.records`
+        // BEFORE querying SQLite. Any batch cleared from `in_flight_records`
+        // prior to this lock has ALREADY committed to SQLite, so Step 2 is
+        // guaranteed to observe it; any batch currently flushing (including
+        // between draining `pending.records` and committing SQLite) is still
+        // present in `in_flight_records` here.
+        {
+            let pending = self
+                .pending
+                .lock()
+                .map_err(|_| "Failed to lock pending native event log records".to_string())?;
+            for record in pending.in_flight_records.iter().chain(pending.records.iter()) {
+                if record.runtime_id == runtime_id {
+                    if let SessionEventPayload::SystemMessage { message } = &record.payload {
+                        by_seq.insert(record.seq, (record.occurred_at, message.clone()));
+                    }
+                }
+            }
+        }
+
+        // Step 2: query SQLite strictly read-only. Reuse an already-open
+        // connection when warm; on a cold connection open a temporary
+        // SQLITE_OPEN_READ_ONLY handle without creating files or running DDL.
+        let warm_hit = {
+            let guard = self
+                .conn
+                .lock()
+                .map_err(|_| "Failed to lock native event log connection".to_string())?;
+            if let Some(conn) = guard.as_ref() {
+                query_system_messages_from_conn(conn, runtime_id, &mut by_seq)?;
+                true
+            } else {
+                false
+            }
+        };
+
+        if !warm_hit && self.db_path.exists() {
+            match Connection::open_with_flags(
+                &self.db_path,
+                OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+            ) {
+                Ok(ro_conn) => {
+                    let _ = ro_conn.busy_timeout(Duration::from_secs(3));
+                    query_system_messages_from_conn(&ro_conn, runtime_id, &mut by_seq)?;
+                }
+                Err(rusqlite::Error::SqliteFailure(err, _))
+                    if err.code == rusqlite::ErrorCode::CannotOpen => {}
+                Err(error) => {
+                    return Err(format!(
+                        "Failed to open readonly native event log {}: {}",
+                        self.db_path.display(),
+                        error
+                    ));
+                }
+            }
+        }
+
+        Ok(by_seq
+            .into_iter()
+            .map(|(seq, (ts, msg))| (seq, ts, msg))
+            .collect())
     }
 
     /// Read a bounded forward page from a fixed event-sequence snapshot.
@@ -730,6 +811,65 @@ impl NativeEventLog {
             .ok_or_else(|| "Native event log connection was not initialized".to_string())?;
         f(conn)
     }
+}
+
+fn query_system_messages_from_conn(
+    conn: &Connection,
+    runtime_id: &str,
+    by_seq: &mut std::collections::BTreeMap<u64, (DateTime<Utc>, String)>,
+) -> Result<(), String> {
+    let mut stmt = match conn.prepare(
+        "SELECT seq, occurred_at, payload_json
+         FROM native_session_events
+         WHERE runtime_id = ?1
+           AND payload_json LIKE '%\"type\":\"system_message\"%'
+         ORDER BY seq ASC",
+    ) {
+        Ok(stmt) => stmt,
+        Err(rusqlite::Error::SqliteFailure(_, Some(ref msg)))
+            if msg.contains("no such table") =>
+        {
+            return Ok(());
+        }
+        Err(error) => {
+            return Err(format!(
+                "Failed to prepare readonly system_message scan: {}",
+                error
+            ));
+        }
+    };
+    let mut rows = stmt
+        .query(params![runtime_id])
+        .map_err(|error| format!("Failed to query readonly system_message scan: {}", error))?;
+    while let Some(row) = rows
+        .next()
+        .map_err(|error| format!("Failed to read readonly system_message row: {}", error))?
+    {
+        let seq_i64 = row
+            .get::<_, i64>(0)
+            .map_err(|error| format!("Failed to read readonly system_message seq: {}", error))?;
+        let Some(seq) = non_negative_i64_to_u64(seq_i64) else {
+            continue;
+        };
+        let occurred_at = row.get::<_, String>(1).map_err(|error| {
+            format!("Failed to read readonly system_message timestamp: {}", error)
+        })?;
+        let payload_json = row.get::<_, String>(2).map_err(|error| {
+            format!("Failed to read readonly system_message payload: {}", error)
+        })?;
+        let Ok(parsed_ts) = DateTime::parse_from_rfc3339(&occurred_at) else {
+            continue;
+        };
+        let Ok(SessionEventPayload::SystemMessage { message }) =
+            serde_json::from_str::<SessionEventPayload>(&payload_json)
+        else {
+            continue;
+        };
+        by_seq
+            .entry(seq)
+            .or_insert_with(|| (parsed_ts.with_timezone(&Utc), message));
+    }
+    Ok(())
 }
 
 fn todo_snapshot_from_payload(payload: &SessionEventPayload) -> Option<&TodoSnapshotV1> {
@@ -2689,6 +2829,249 @@ mod tests {
                 .map(|event| event.seq)
                 .collect::<Vec<_>>(),
             vec![1, 2, 3, 6, 7],
+        );
+
+        let _ = std::fs::remove_file(db_path);
+    }
+
+    #[test]
+    fn list_system_messages_readonly_reads_pending_and_persisted_without_flushing_other_sessions() {
+        let db_path = std::env::temp_dir().join(format!(
+            "ccem-event-log-readonly-sys-{}-{}.sqlite3",
+            std::process::id(),
+            Utc::now().timestamp_nanos_opt().unwrap_or_default()
+        ));
+        let log = NativeEventLog::new(db_path.clone());
+
+        // Persist an early system message plus a corrupt non-system row and a
+        // high-seq persisted system message beyond 64 * 500 = 32,000.
+        log.append(&SessionEventRecord {
+            runtime_id: "rt-target".to_string(),
+            seq: 1,
+            occurred_at: Utc::now(),
+            payload: SessionEventPayload::SystemMessage {
+                message: "回执未送达：first".to_string(),
+            },
+        })
+        .expect("append persisted 1");
+        log.flush_pending().expect("flush initial");
+
+        // Insert a corrupt non-system row and a high-seq system message directly in SQLite.
+        log.with_conn(|conn| {
+            conn.execute(
+                "INSERT INTO native_session_events (runtime_id, seq, occurred_at, payload_json, created_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5)",
+                rusqlite::params![
+                    "rt-target",
+                    2_i64,
+                    Utc::now().to_rfc3339(),
+                    "{not-valid-json",
+                    Utc::now().to_rfc3339()
+                ],
+            )
+            .expect("insert corrupt row");
+            conn.execute(
+                "INSERT INTO native_session_events (runtime_id, seq, occurred_at, payload_json, created_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5)",
+                rusqlite::params![
+                    "rt-target",
+                    40_000_i64,
+                    Utc::now().to_rfc3339(),
+                    serde_json::to_string(&SessionEventPayload::SystemMessage {
+                        message: "回执未送达：beyond-64-pages".to_string()
+                    })
+                    .unwrap(),
+                    Utc::now().to_rfc3339()
+                ],
+            )
+            .expect("insert high-seq system row");
+            Ok(())
+        })
+        .expect("seed sqlite rows");
+
+        // Queue unflushed pending records for BOTH rt-target and an unrelated rt-other.
+        // AssistantChunk & SystemMessage do not trigger immediate flush below batch size.
+        log.append(&SessionEventRecord {
+            runtime_id: "rt-other".to_string(),
+            seq: 1,
+            occurred_at: Utc::now(),
+            payload: SessionEventPayload::AssistantChunk {
+                text: "must-remain-pending".to_string(),
+            },
+        })
+        .expect("append pending other");
+        log.append(&SessionEventRecord {
+            runtime_id: "rt-target".to_string(),
+            seq: 40_001,
+            occurred_at: Utc::now(),
+            payload: SessionEventPayload::SystemMessage {
+                message: "回执未送达：pending-tail".to_string(),
+            },
+        })
+        .expect("append pending target");
+
+        let write_hook_calls = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let hook_counter = std::sync::Arc::clone(&write_hook_calls);
+        log.set_before_write_records_hook(Some(std::sync::Arc::new(move || {
+            hook_counter.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        })));
+
+        let messages = log
+            .list_system_messages_readonly("rt-target")
+            .expect("readonly scan");
+        assert_eq!(
+            write_hook_calls.load(std::sync::atomic::Ordering::SeqCst),
+            0,
+            "readonly scan must never trigger flush_pending / write_records"
+        );
+        assert_eq!(
+            messages
+                .iter()
+                .map(|(seq, _, msg)| (*seq, msg.as_str()))
+                .collect::<Vec<_>>(),
+            vec![
+                (1, "回执未送达：first"),
+                (40_000, "回执未送达：beyond-64-pages"),
+                (40_001, "回执未送达：pending-tail"),
+            ]
+        );
+        // Unrelated session's pending record is still pending (not flushed).
+        let still_pending = log.pending.lock().unwrap().records.len();
+        assert_eq!(still_pending, 2);
+
+        let _ = std::fs::remove_file(db_path);
+    }
+
+    #[test]
+    fn list_system_messages_readonly_cold_start_does_not_create_db_or_initialize_writable_conn() {
+        let missing_dir = std::env::temp_dir().join(format!(
+            "ccem-event-log-cold-missing-{}-{}",
+            std::process::id(),
+            Utc::now().timestamp_nanos_opt().unwrap_or_default()
+        ));
+        let missing_db = missing_dir.join("state.sqlite3");
+        let cold_missing = NativeEventLog::new(missing_db.clone());
+
+        let result = cold_missing
+            .list_system_messages_readonly("rt-missing")
+            .expect("cold missing db readonly scan should succeed");
+        assert!(result.is_empty());
+        assert!(
+            !missing_dir.exists() && !missing_db.exists(),
+            "cold readonly scan must never create parent directories or sqlite files"
+        );
+        assert!(
+            cold_missing.conn.lock().unwrap().is_none(),
+            "cold readonly scan must never initialize writable self.conn"
+        );
+
+        let populated_db = std::env::temp_dir().join(format!(
+            "ccem-event-log-cold-populated-{}-{}.sqlite3",
+            std::process::id(),
+            Utc::now().timestamp_nanos_opt().unwrap_or_default()
+        ));
+        {
+            let writer = NativeEventLog::new(populated_db.clone());
+            writer
+                .append(&SessionEventRecord {
+                    runtime_id: "rt-cold".to_string(),
+                    seq: 7,
+                    occurred_at: Utc::now(),
+                    payload: SessionEventPayload::SystemMessage {
+                        message: "回执未送达：cold-persisted".to_string(),
+                    },
+                })
+                .expect("append");
+            writer.flush_pending().expect("flush");
+        }
+
+        let cold_reader = NativeEventLog::new(populated_db.clone());
+        let rows = cold_reader
+            .list_system_messages_readonly("rt-cold")
+            .expect("cold reader scan");
+        assert_eq!(
+            rows.iter()
+                .map(|(seq, _, msg)| (*seq, msg.as_str()))
+                .collect::<Vec<_>>(),
+            vec![(7, "回执未送达：cold-persisted")]
+        );
+        assert!(
+            cold_reader.conn.lock().unwrap().is_none(),
+            "cold reader must keep writable self.conn uninitialized"
+        );
+
+        let _ = std::fs::remove_file(populated_db);
+    }
+
+    #[test]
+    fn list_system_messages_readonly_sees_in_flight_records_during_concurrent_flush_window() {
+        let db_path = std::env::temp_dir().join(format!(
+            "ccem-event-log-inflight-{}-{}.sqlite3",
+            std::process::id(),
+            Utc::now().timestamp_nanos_opt().unwrap_or_default()
+        ));
+        let log = std::sync::Arc::new(NativeEventLog::new(db_path.clone()));
+        log.append(&SessionEventRecord {
+            runtime_id: "rt-inflight".to_string(),
+            seq: 1,
+            occurred_at: Utc::now(),
+            payload: SessionEventPayload::SystemMessage {
+                message: "回执未送达：during-flush-window".to_string(),
+            },
+        })
+        .expect("append pending");
+
+        let (entered_tx, entered_rx) = std::sync::mpsc::channel::<()>();
+        let (release_tx, release_rx) = std::sync::mpsc::channel::<()>();
+        let release_rx = std::sync::Arc::new(std::sync::Mutex::new(release_rx));
+        let entered_tx = std::sync::Arc::new(std::sync::Mutex::new(Some(entered_tx)));
+        log.set_before_write_records_hook(Some(std::sync::Arc::new(move || {
+            if let Some(tx) = entered_tx.lock().unwrap().take() {
+                let _ = tx.send(());
+            }
+            let _ = release_rx.lock().unwrap().recv();
+        })));
+
+        let flush_log = std::sync::Arc::clone(&log);
+        let flush_thread = std::thread::spawn(move || flush_log.flush_pending());
+
+        entered_rx
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .expect("flush should enter before_write_records_hook");
+
+        assert!(
+            log.pending.lock().unwrap().records.is_empty(),
+            "pending.records should already be drained into in_flight_records"
+        );
+
+        let mid_flush = log
+            .list_system_messages_readonly("rt-inflight")
+            .expect("readonly scan during flush window");
+        assert_eq!(
+            mid_flush
+                .iter()
+                .map(|(seq, _, msg)| (*seq, msg.as_str()))
+                .collect::<Vec<_>>(),
+            vec![(1, "回执未送达：during-flush-window")],
+            "event must remain visible via in_flight_records during concurrent flush"
+        );
+
+        release_tx.send(()).expect("release flush");
+        flush_thread
+            .join()
+            .expect("flush thread should not panic")
+            .expect("flush should succeed");
+
+        assert!(log.pending.lock().unwrap().in_flight_records.is_empty());
+        let after_flush = log
+            .list_system_messages_readonly("rt-inflight")
+            .expect("readonly scan after flush");
+        assert_eq!(
+            after_flush
+                .iter()
+                .map(|(seq, _, msg)| (*seq, msg.as_str()))
+                .collect::<Vec<_>>(),
+            vec![(1, "回执未送达：during-flush-window")]
         );
 
         let _ = std::fs::remove_file(db_path);

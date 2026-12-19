@@ -173,7 +173,7 @@ fn tail_chars(text: &str, max: usize) -> (String, bool) {
     (text.chars().skip(count - max).collect(), true)
 }
 
-/// Returns `(text for the target model, short line for its transcript)`.
+/// Returns `(full receipt text for target model & persisted event, short line for input queue & ledger)`.
 pub(super) fn build_receipt(source: &ReceiptSource<'_>, report: &PendingReport) -> (String, String) {
     let name = source
         .title
@@ -261,7 +261,106 @@ fn valid_runtime_id(runtime_id: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || c == b'-' || c == b'_')
 }
 
+/// Matches CCEM system notices emitted via `SessionEventPayload::SystemMessage`
+/// (pause auto-wake and worker-side undelivered receipt) so history playback can
+/// merge them chronologically into provider transcripts.
+pub(crate) fn is_ccem_report_system_notice(message: &str) -> bool {
+    let trimmed = message.trim();
+    if trimmed.starts_with("回执未送达：") {
+        return true;
+    }
+    trimmed.starts_with("已连续收到 ")
+        && trimmed.contains(" 条自动回执，期间没有用户消息，自动叫醒已暂停。发一条消息后恢复。最新回执来自 ")
+        && trimmed.ends_with('。')
+}
+
 impl NativeRuntimeManager {
+    /// Collects `(runtime_id, seq, timestamp_ms, message)` for CCEM pause-auto-wake
+    /// and undelivered-receipt `SystemMessage` events recorded on any native runtime
+    /// linked to `(session_id, source_hint, codex_isolated)`.
+    ///
+    /// Fast path: scans only the in-memory `records` map first so non-native history
+    /// sessions incur zero SQLite/disk I/O. For Codex sessions, strictly enforces
+    /// `codex_isolated` so shared and isolated environments never bleed notices.
+    /// Uses side-effect-free `list_system_messages_readonly` without calling
+    /// `flush_pending()` and without page/byte truncation.
+    pub(crate) fn collect_ccem_system_notices_for_history_session(
+        &self,
+        session_id: &str,
+        source_hint: Option<&str>,
+        codex_isolated: Option<bool>,
+    ) -> Vec<(String, u64, u64, String)> {
+        let mut matching: Vec<(DateTime<Utc>, String)> = {
+            let Ok(records) = self.records.lock() else {
+                return Vec::new();
+            };
+            records
+                .values()
+                .filter(|record| {
+                    if let Some(hint) = source_hint {
+                        if record.provider.as_str() != hint {
+                            return false;
+                        }
+                    }
+                    if record.provider == NativeProvider::Codex {
+                        let expected_isolated =
+                            codex_isolated.unwrap_or_else(crate::agent_home::codex_isolated);
+                        if record.codex_isolated.unwrap_or(false) != expected_isolated {
+                            return false;
+                        }
+                    }
+                    record.runtime_id == session_id
+                        || record.provider_session_id.as_deref() == Some(session_id)
+                })
+                .map(|record| (record.created_at, record.runtime_id.clone()))
+                .collect()
+        };
+        if matching.is_empty() {
+            return Vec::new();
+        }
+        matching.sort_by_key(|(created_at, _)| *created_at);
+
+        let mut notices = Vec::new();
+        for (_, runtime_id) in matching {
+            let mut by_seq = std::collections::BTreeMap::<u64, (u64, String)>::new();
+
+            if let Ok(persisted) = self.event_log.list_system_messages_readonly(&runtime_id) {
+                for (seq, occurred_at, message) in persisted {
+                    if is_ccem_report_system_notice(&message) {
+                        let ts_ms = occurred_at.timestamp_millis().max(0) as u64;
+                        by_seq.insert(seq, (ts_ms, message));
+                    }
+                }
+            }
+
+            // Also inspect any live handle's in-memory ring (covers test handles
+            // or events emitted before event_log persistence).
+            let handle = self
+                .handles
+                .lock()
+                .ok()
+                .and_then(|handles| handles.get(&runtime_id).cloned());
+            if let Some(handle) = handle {
+                if let Ok(events) = handle.events.lock() {
+                    let live_batch = events.events_since(None);
+                    for event in live_batch.events {
+                        if let SessionEventPayload::SystemMessage { message } = event.payload {
+                            if is_ccem_report_system_notice(&message) {
+                                let ts_ms = event.occurred_at.timestamp_millis().max(0) as u64;
+                                by_seq.entry(event.seq).or_insert((ts_ms, message));
+                            }
+                        }
+                    }
+                }
+            }
+
+            for (seq, (ts_ms, message)) in by_seq {
+                notices.push((runtime_id.clone(), seq, ts_ms, message));
+            }
+        }
+        notices
+    }
+
     /// Report targets must accept queued prompts (Claude and Antigravity).
     pub(crate) fn ensure_report_target(&self, runtime_id: &str) -> Result<(), String> {
         if !valid_runtime_id(runtime_id) {
@@ -769,5 +868,242 @@ mod tests {
         assert_eq!(live.report_to.as_deref(), Some("lead-new"));
         assert!(manager.repoint_report_to("lead-new", "lead-new").unwrap().is_empty());
         assert!(manager.repoint_report_to("lead-old", "lead-new").unwrap().is_empty());
+    }
+
+    #[test]
+    fn report_back_queue_keeps_short_display_text_while_persisted_user_prompt_keeps_full_receipt() {
+        let manager = crate::native_runtime::tests::manager_with_handle("lead-target");
+        let source = ReceiptSource {
+            runtime_id: "native-ef780556868a2d9f99cb0591c777bccb",
+            title: Some("CCEM 路由侦察"),
+            provider: NativeProvider::Agy,
+            model: Some("gemini-4-neon"),
+            project_dir: "/Users/wzt/G/Github/claude-code-env-manager",
+        };
+        let (full_text, short_display) = build_receipt(
+            &source,
+            &PendingReport {
+                seq: 42,
+                outcome: ReportOutcome::Completed,
+                reply: "已完成只读侦察，详见报告。".into(),
+            },
+        );
+        let receipt_client_id = format!("{REPORT_CLIENT_PREFIX}{}:42", source.runtime_id);
+        manager
+            .input_queue
+            .enqueue(
+                "lead-target",
+                FrozenNativeInputBatch::new(
+                    &receipt_client_id,
+                    &full_text,
+                    Some(short_display.clone()),
+                    None,
+                    None,
+                ),
+                None,
+            )
+            .unwrap();
+
+        // While queued, the composer queue dock snapshot keeps the short 1-line summary.
+        let snapshot = manager.input_queue.snapshot("lead-target");
+        assert_eq!(snapshot.len(), 1);
+        assert_eq!(snapshot[0].client_message_id, receipt_client_id);
+        assert_eq!(snapshot[0].display_text, short_display);
+
+        // Model dispatch still receives the full receipt body verbatim.
+        let (claimed_batch, command_id) = match manager.input_queue.claim_next("lead-target") {
+            NativeInputClaimOutcome::Claimed {
+                batch,
+                dispatch_command_id,
+                ..
+            } => (batch, dispatch_command_id),
+            other => panic!("expected Claimed, got {other:?}"),
+        };
+        let dispatch_parts = claimed_batch.into_dispatch_parts();
+        assert_eq!(dispatch_parts.text, full_text);
+
+        // Once admitted, the persisted UserPrompt event keeps the full [CCEM 回执] body
+        // AND the original report-back client_message_id.
+        assert!(manager.project_admitted_queued_prompts("lead-target", &command_id));
+
+        // Normal user prompts with a custom display_text (e.g. expanded skills) keep
+        // persisting their display_text, untouched by report-back behavior.
+        manager
+            .input_queue
+            .enqueue(
+                "lead-target",
+                FrozenNativeInputBatch::new(
+                    "ui-msg-1",
+                    "<selected_skills>huge skill text</selected_skills>\nfix bug",
+                    Some("fix bug".into()),
+                    None,
+                    None,
+                ),
+                None,
+            )
+            .unwrap();
+        let normal_command_id = match manager.input_queue.claim_next("lead-target") {
+            NativeInputClaimOutcome::Claimed {
+                dispatch_command_id,
+                ..
+            } => dispatch_command_id,
+            other => panic!("expected Claimed for normal prompt, got {other:?}"),
+        };
+        assert!(manager.project_admitted_queued_prompts("lead-target", &normal_command_id));
+
+        let page = manager.replay_event_page("lead-target", None, None, 20).unwrap();
+        let prompts: Vec<(&str, Option<&str>)> = page
+            .events
+            .iter()
+            .filter_map(|event| match &event.payload {
+                SessionEventPayload::UserPrompt {
+                    text,
+                    client_message_id,
+                    ..
+                } => Some((text.as_str(), client_message_id.as_deref())),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            prompts,
+            vec![
+                (full_text.as_str(), Some(receipt_client_id.as_str())),
+                ("fix bug", Some("ui-msg-1")),
+            ]
+        );
+    }
+
+    #[test]
+    fn collect_ccem_system_notices_returns_only_report_notices_and_skips_unrelated_sessions() {
+        let manager = crate::native_runtime::tests::manager_with_handle("lead-hist-1");
+        manager
+            .update_record("lead-hist-1", |record| {
+                record.provider = NativeProvider::Claude;
+                record.provider_session_id = Some("provider-sess-99".into());
+            })
+            .unwrap();
+
+        // Non-matching session incurs zero results.
+        assert!(manager
+            .collect_ccem_system_notices_for_history_session("unrelated-session", Some("claude"), None)
+            .is_empty());
+
+        let pause_msg = "已连续收到 30 条自动回执，期间没有用户消息，自动叫醒已暂停。发一条消息后恢复。最新回执来自 worker-1。";
+        let undelivered_msg = "回执未送达：REPORT_TARGET_UNAVAILABLE: session lead-old is stopped";
+        manager
+            .append_event(
+                "lead-hist-1",
+                SessionEventPayload::SystemMessage {
+                    message: "ordinary internal system note".into(),
+                },
+            )
+            .unwrap();
+        manager
+            .append_event(
+                "lead-hist-1",
+                SessionEventPayload::SystemMessage {
+                    message: pause_msg.into(),
+                },
+            )
+            .unwrap();
+        manager
+            .append_event(
+                "lead-hist-1",
+                SessionEventPayload::SystemMessage {
+                    message: undelivered_msg.into(),
+                },
+            )
+            .unwrap();
+
+        let collected = manager.collect_ccem_system_notices_for_history_session(
+            "provider-sess-99",
+            Some("claude"),
+            None,
+        );
+        assert_eq!(collected.len(), 2);
+        assert_eq!(collected[0].0, "lead-hist-1");
+        assert_eq!(collected[0].3, pause_msg);
+        assert_eq!(collected[1].3, undelivered_msg);
+    }
+
+    #[test]
+    fn collect_ccem_system_notices_strictly_isolates_shared_and_isolated_codex_profiles() {
+        let manager = crate::native_runtime::tests::manager_with_handle("codex-isolated-rt");
+        manager
+            .update_record("codex-isolated-rt", |record| {
+                record.provider = NativeProvider::Codex;
+                record.provider_session_id = Some("abc".into());
+                record.codex_isolated = Some(true);
+            })
+            .unwrap();
+        manager
+            .append_event(
+                "codex-isolated-rt",
+                SessionEventPayload::SystemMessage {
+                    message: "回执未送达：isolated-only-notice".into(),
+                },
+            )
+            .unwrap();
+
+        // Also register a shared Codex runtime with the exact same provider_session_id "abc".
+        let mut shared_record = manager
+            .records
+            .lock()
+            .unwrap()
+            .get("codex-isolated-rt")
+            .unwrap()
+            .clone();
+        shared_record.runtime_id = "codex-shared-rt".into();
+        shared_record.codex_isolated = Some(false);
+        manager
+            .records
+            .lock()
+            .unwrap()
+            .insert("codex-shared-rt".into(), shared_record);
+        manager
+            .event_log
+            .append(&SessionEventRecord {
+                runtime_id: "codex-shared-rt".into(),
+                seq: 1,
+                occurred_at: Utc::now(),
+                payload: SessionEventPayload::SystemMessage {
+                    message: "回执未送达：shared-only-notice".into(),
+                },
+            })
+            .unwrap();
+
+        // Explicit shared lookup receives ONLY the shared notice.
+        let shared = manager.collect_ccem_system_notices_for_history_session(
+            "abc",
+            Some("codex"),
+            Some(false),
+        );
+        assert_eq!(shared.len(), 1);
+        assert_eq!(shared[0].0, "codex-shared-rt");
+        assert_eq!(shared[0].3, "回执未送达：shared-only-notice");
+
+        // Explicit isolated lookup receives ONLY the isolated notice.
+        let isolated = manager.collect_ccem_system_notices_for_history_session(
+            "abc",
+            Some("codex"),
+            Some(true),
+        );
+        assert_eq!(isolated.len(), 1);
+        assert_eq!(isolated[0].0, "codex-isolated-rt");
+        assert_eq!(isolated[0].3, "回执未送达：isolated-only-notice");
+
+        // Omitting codex_isolated (None) MUST follow agent_home::codex_isolated(),
+        // matching the exact profile used by history body loading (never hardcoding false).
+        let default_mode = crate::agent_home::codex_isolated();
+        let implicit =
+            manager.collect_ccem_system_notices_for_history_session("abc", Some("codex"), None);
+        assert_eq!(implicit.len(), 1);
+        if default_mode {
+            assert_eq!(implicit[0].0, "codex-isolated-rt");
+            assert_eq!(implicit[0].3, "回执未送达：isolated-only-notice");
+        } else {
+            assert_eq!(implicit[0].0, "codex-shared-rt");
+            assert_eq!(implicit[0].3, "回执未送达：shared-only-notice");
+        }
     }
 }

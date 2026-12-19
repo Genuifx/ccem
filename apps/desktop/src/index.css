@@ -177,6 +177,40 @@
     --heatmap-2: 250 48% 62% / 0.48;
     --heatmap-3: 250 48% 62% / 0.72;
     --heatmap-4: 250 48% 62%;
+
+    /* CCEM Lead system message & receipt cards (v3 · dark mode) */
+    --ccem-sys-card-bg: hsl(30 5% 13.5%);
+    --ccem-sys-card-bg-hover: hsl(30 5% 15%);
+    --ccem-sys-card-drawer-bg: hsl(30 5% 10.5% / 0.82);
+    --ccem-sys-card-border: hsl(30 6% 21.5%);
+    --ccem-sys-card-border-hover: hsl(30 6% 27%);
+    --ccem-sys-card-divider: hsl(30 6% 19.5%);
+    --ccem-sys-strip-rail: hsl(30 6% 42% / 0.28);
+    --ccem-sys-strip-bg: hsl(30 5% 13% / 0.55);
+    --ccem-sys-strip-bg-hover: hsl(30 5% 15.5% / 0.88);
+    --ccem-sys-strip-border: hsl(30 6% 22% / 0.55);
+    --ccem-sys-strip-border-hover: hsl(30 6% 28% / 0.78);
+    --ccem-sys-fg-secondary: hsl(0 0% 76%);
+    --ccem-sys-fg-faint: hsl(0 0% 56%);
+    --ccem-sys-success-dot: hsl(146 56% 52%);
+    --ccem-sys-success-text: hsl(146 48% 66%);
+    --ccem-sys-success-soft: hsl(146 52% 48% / 0.12);
+    --ccem-sys-approval-dot: hsl(27 88% 60%);
+    --ccem-sys-approval-text: hsl(28 84% 72%);
+    --ccem-sys-approval-soft: hsl(27 88% 58% / 0.13);
+    --ccem-sys-approval-border: hsl(27 82% 58% / 0.28);
+    --ccem-sys-failed-dot: hsl(2 74% 62%);
+    --ccem-sys-failed-text: hsl(2 70% 74%);
+    --ccem-sys-failed-soft: hsl(2 72% 58% / 0.13);
+    --ccem-sys-failed-border: hsl(2 68% 58% / 0.28);
+    --ccem-sys-interrupted-dot: hsl(38 82% 58%);
+    --ccem-sys-interrupted-text: hsl(38 74% 70%);
+    --ccem-sys-interrupted-soft: hsl(38 82% 56% / 0.12);
+    --ccem-sys-interrupted-border: hsl(38 78% 56% / 0.26);
+    --ccem-sys-neutral-bg: hsl(30 5% 19%);
+    --ccem-sys-neutral-text: hsl(0 0% 76%);
+    --ccem-sys-shadow-xs: 0 1px 2px hsl(0 0% 0% / 0.20);
+    --ccem-sys-shadow-sm: 0 2px 10px hsl(0 0% 0% / 0.28);
   }
 
   /* === Light Mode — Medium-style Reading Experience === */
@@ -331,6 +365,40 @@
     --heatmap-2: 250 40% 52% / 0.48;
     --heatmap-3: 250 40% 52% / 0.72;
     --heatmap-4: 250 40% 52%;
+
+    /* CCEM Lead system message & receipt cards (v3 · light warm paper) */
+    --ccem-sys-card-bg: hsl(40 20% 99% / 0.78);
+    --ccem-sys-card-bg-hover: hsl(40 22% 99.5%);
+    --ccem-sys-card-drawer-bg: hsl(40 14% 95.8% / 0.72);
+    --ccem-sys-card-border: hsl(40 10% 84% / 0.78);
+    --ccem-sys-card-border-hover: hsl(40 10% 76% / 0.90);
+    --ccem-sys-card-divider: hsl(40 10% 88% / 0.78);
+    --ccem-sys-strip-rail: hsl(40 8% 72% / 0.42);
+    --ccem-sys-strip-bg: hsl(40 14% 98% / 0.60);
+    --ccem-sys-strip-bg-hover: hsl(40 18% 99% / 0.92);
+    --ccem-sys-strip-border: hsl(40 10% 84% / 0.52);
+    --ccem-sys-strip-border-hover: hsl(40 10% 76% / 0.72);
+    --ccem-sys-fg-secondary: hsl(220 11% 30%);
+    --ccem-sys-fg-faint: hsl(40 6% 43%);
+    --ccem-sys-success-dot: hsl(146 52% 40%);
+    --ccem-sys-success-text: hsl(148 48% 31%);
+    --ccem-sys-success-soft: hsl(146 48% 40% / 0.08);
+    --ccem-sys-approval-dot: hsl(26 84% 48%);
+    --ccem-sys-approval-text: hsl(24 76% 38%);
+    --ccem-sys-approval-soft: hsl(28 84% 50% / 0.09);
+    --ccem-sys-approval-border: hsl(26 78% 48% / 0.26);
+    --ccem-sys-failed-dot: hsl(2 64% 50%);
+    --ccem-sys-failed-text: hsl(2 58% 41%);
+    --ccem-sys-failed-soft: hsl(2 64% 50% / 0.08);
+    --ccem-sys-failed-border: hsl(2 60% 50% / 0.22);
+    --ccem-sys-interrupted-dot: hsl(38 78% 45%);
+    --ccem-sys-interrupted-text: hsl(36 70% 35%);
+    --ccem-sys-interrupted-soft: hsl(38 78% 46% / 0.09);
+    --ccem-sys-interrupted-border: hsl(38 72% 45% / 0.24);
+    --ccem-sys-neutral-bg: hsl(40 10% 93% / 0.85);
+    --ccem-sys-neutral-text: hsl(220 10% 34%);
+    --ccem-sys-shadow-xs: 0 1px 2px hsl(220 15% 20% / 0.03);
+    --ccem-sys-shadow-sm: 0 2px 10px hsl(220 15% 20% / 0.05);
   }
 }
 
@@ -3719,4 +3787,508 @@ div[data-tauri-decorum-tb] {
 }
 @media (prefers-reduced-motion: reduce) {
   .effort-sheen { animation: none; }
+}
+
+/* =====================================================================
+   CCEM Lead System Messages & Receipts (v3 Tiered Visual System)
+   Tier 1: Hairline compact cards — zero side color bars
+   Tier 2: Ultra-quiet centered strips — physical 0.5px faded hairlines
+   ===================================================================== */
+.ccem-sys-card {
+  width: 100%;
+  border-radius: 12px;
+  border: 1px solid var(--ccem-sys-card-border);
+  background: var(--ccem-sys-card-bg);
+  overflow: hidden;
+  transition: border-color 150ms ease, background-color 150ms ease, box-shadow 150ms ease;
+}
+
+.ccem-sys-card:hover {
+  border-color: var(--ccem-sys-card-border-hover);
+  background: var(--ccem-sys-card-bg-hover);
+}
+
+.ccem-sys-card[data-open='true'] {
+  border-color: var(--ccem-sys-card-border-hover);
+  box-shadow: var(--ccem-sys-shadow-sm);
+}
+
+.ccem-sys-header {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 10px 13px 10px 14px;
+  user-select: none;
+}
+
+.ccem-sys-main-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.ccem-sys-trigger {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  text-align: left;
+  background: none;
+  border: none;
+  cursor: pointer;
+}
+
+.ccem-sys-status-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 7px;
+  border-radius: 6px;
+  font-size: 11px;
+  font-weight: 550;
+  line-height: 1.35;
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+.ccem-sys-status-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.ccem-sys-status-tag[data-tone='completed'] {
+  background: var(--ccem-sys-success-soft);
+  color: var(--ccem-sys-success-text);
+}
+.ccem-sys-status-tag[data-tone='completed'] .ccem-sys-status-dot {
+  background: var(--ccem-sys-success-dot);
+}
+
+.ccem-sys-status-tag[data-tone='needs_approval'] {
+  background: var(--ccem-sys-approval-soft);
+  color: var(--ccem-sys-approval-text);
+}
+.ccem-sys-status-tag[data-tone='needs_approval'] .ccem-sys-status-dot {
+  background: var(--ccem-sys-approval-dot);
+}
+
+.ccem-sys-status-tag[data-tone='failed'] {
+  background: var(--ccem-sys-failed-soft);
+  color: var(--ccem-sys-failed-text);
+}
+.ccem-sys-status-tag[data-tone='failed'] .ccem-sys-status-dot {
+  background: var(--ccem-sys-failed-dot);
+}
+
+.ccem-sys-status-tag[data-tone='interrupted'] {
+  background: var(--ccem-sys-interrupted-soft);
+  color: var(--ccem-sys-interrupted-text);
+}
+.ccem-sys-status-tag[data-tone='interrupted'] .ccem-sys-status-dot {
+  background: var(--ccem-sys-interrupted-dot);
+}
+
+.ccem-sys-status-tag[data-tone='neutral'] {
+  background: var(--ccem-sys-neutral-bg);
+  color: var(--ccem-sys-neutral-text);
+}
+
+.ccem-sys-title {
+  font-size: 13px;
+  font-weight: 560;
+  color: hsl(var(--foreground));
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ccem-sys-meta-inline {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11.5px;
+  color: var(--ccem-sys-fg-faint);
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  flex-shrink: 1;
+}
+
+.ccem-sys-meta-inline > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ccem-sys-meta-sep {
+  opacity: 0.55;
+  flex-shrink: 0;
+}
+
+.ccem-sys-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+  margin-left: auto;
+}
+
+.ccem-sys-jump-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 3px 8px;
+  border-radius: 6px;
+  font-size: 11.5px;
+  font-weight: 500;
+  color: hsl(var(--muted-foreground));
+  background: transparent;
+  border: 1px solid transparent;
+  transition: all 140ms ease;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.ccem-sys-jump-btn:hover {
+  color: hsl(var(--foreground));
+  background: hsl(var(--muted));
+  border-color: hsl(var(--border-subtle));
+}
+
+.ccem-sys-jump-btn[data-tone='needs_approval'] {
+  color: var(--ccem-sys-approval-text);
+  background: var(--ccem-sys-approval-soft);
+  border-color: var(--ccem-sys-approval-border);
+}
+
+.ccem-sys-jump-btn[data-tone='needs_approval']:hover {
+  filter: brightness(0.95);
+}
+
+.ccem-sys-time {
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  color: var(--ccem-sys-fg-faint);
+  white-space: nowrap;
+  padding: 0 2px;
+}
+
+.ccem-sys-chevron-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  color: var(--ccem-sys-fg-faint);
+  transition: background-color 140ms ease, color 140ms ease;
+  cursor: pointer;
+}
+
+.ccem-sys-chevron-btn:hover {
+  background: hsl(var(--muted));
+  color: hsl(var(--foreground));
+}
+
+.ccem-sys-chevron-icon {
+  transition: transform 200ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+.ccem-sys-card[data-open='true'] .ccem-sys-chevron-icon {
+  transform: rotate(180deg);
+}
+
+.ccem-sys-preview {
+  display: block;
+  width: 100%;
+  text-align: left;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: hsl(var(--muted-foreground));
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.ccem-sys-body-grid {
+  display: grid;
+  grid-template-rows: 0fr;
+  transition: grid-template-rows 210ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+.ccem-sys-card[data-open='true'] .ccem-sys-body-grid,
+.ccem-sys-strip-card[data-open='true'] .ccem-sys-body-grid {
+  grid-template-rows: 1fr;
+}
+
+.ccem-sys-body-clip {
+  overflow: hidden;
+}
+
+.ccem-sys-body {
+  border-top: 1px solid var(--ccem-sys-card-divider);
+  background: var(--ccem-sys-card-drawer-bg);
+  padding: 12px 15px 14px;
+  font-size: 13px;
+  color: var(--ccem-sys-fg-secondary);
+}
+
+.ccem-sys-meta-grid {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 14px;
+  padding-bottom: 10px;
+  margin-bottom: 10px;
+  border-bottom: 1px solid var(--ccem-sys-card-divider);
+  font-size: 11.5px;
+  color: hsl(var(--muted-foreground));
+}
+
+.ccem-sys-copy-id-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 6px;
+  border-radius: 5px;
+  background: var(--workspace-reading-inline-bg);
+  border: 1px solid var(--workspace-reading-inline-border);
+  color: var(--workspace-reading-inline-text);
+  font-size: 11px;
+  font-family: 'SF Mono', 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+  transition: border-color 140ms ease, color 140ms ease;
+  cursor: pointer;
+}
+
+.ccem-sys-copy-id-btn:hover {
+  border-color: hsl(var(--primary) / 0.35);
+  color: hsl(var(--primary));
+}
+
+.ccem-sys-detail-note {
+  padding: 8px 11px;
+  border-radius: 8px;
+  font-size: 12.5px;
+  line-height: 1.55;
+  margin-bottom: 10px;
+  border: 1px solid var(--ccem-sys-card-divider);
+  background: hsl(var(--surface));
+  color: var(--ccem-sys-fg-secondary);
+}
+
+.ccem-sys-detail-note[data-tone='failed'] {
+  background: var(--ccem-sys-failed-soft);
+  border-color: var(--ccem-sys-failed-border);
+}
+
+.ccem-sys-detail-note[data-tone='needs_approval'] {
+  background: var(--ccem-sys-approval-soft);
+  border-color: var(--ccem-sys-approval-border);
+}
+
+.ccem-sys-detail-note[data-tone='interrupted'] {
+  background: var(--ccem-sys-interrupted-soft);
+  border-color: var(--ccem-sys-interrupted-border);
+}
+
+.ccem-sys-model-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 9px;
+  border-radius: 7px;
+  background: hsl(var(--surface-raised));
+  border: 1px solid var(--ccem-sys-card-divider);
+  font-size: 12px;
+  color: hsl(var(--foreground));
+}
+
+.ccem-sys-provider-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  opacity: 0.85;
+}
+
+.ccem-sys-provider-dot[data-provider='agy'] { background: hsl(214 78% 56%); }
+.ccem-sys-provider-dot[data-provider='codex'] { background: hsl(156 54% 44%); }
+.ccem-sys-provider-dot[data-provider='claude'] { background: hsl(32 82% 52%); }
+.ccem-sys-provider-dot[data-provider='other'] { background: hsl(var(--muted-foreground)); }
+
+.ccem-sys-effort-tag {
+  font-size: 10.5px;
+  font-weight: 500;
+  padding: 0.5px 5px;
+  border-radius: 4px;
+  background: hsl(var(--muted));
+  color: hsl(var(--muted-foreground));
+}
+
+.ccem-sys-handed-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 10px;
+  border-radius: 8px;
+  background: hsl(var(--surface-raised));
+  border: 1px solid var(--ccem-sys-card-divider);
+  font-size: 12px;
+  transition: border-color 140ms ease;
+}
+
+.ccem-sys-handed-row:hover {
+  border-color: var(--ccem-sys-card-border-hover);
+}
+
+/* Tier 2: Whisper-Quiet Centered Minimalist Strips */
+.ccem-sys-strip-row {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 6px 0;
+}
+
+.ccem-sys-strip-line-wrap {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+}
+
+.ccem-sys-strip-hairline {
+  flex: 1;
+  min-width: 24px;
+  height: 1px;
+  transform: scaleY(0.5);
+  transform-origin: center;
+  pointer-events: none;
+}
+
+.ccem-sys-strip-hairline[data-side='left'] {
+  background: linear-gradient(to right, transparent 0%, var(--ccem-sys-strip-rail) 65%, var(--ccem-sys-strip-rail) 100%);
+}
+
+.ccem-sys-strip-hairline[data-side='right'] {
+  background: linear-gradient(to left, transparent 0%, var(--ccem-sys-strip-rail) 65%, var(--ccem-sys-strip-rail) 100%);
+}
+
+.ccem-sys-strip-pill {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 6px;
+  max-width: 600px;
+  padding: 4px 12px;
+  border-radius: 999px;
+  border: 1px solid var(--ccem-sys-strip-border);
+  background: var(--ccem-sys-strip-bg);
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: hsl(var(--muted-foreground));
+  transition: border-color 150ms ease, background-color 150ms ease;
+}
+
+.ccem-sys-strip-pill:hover {
+  border-color: var(--ccem-sys-strip-border-hover);
+  background: var(--ccem-sys-strip-bg-hover);
+}
+
+.ccem-sys-strip-link-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  font-size: 11px;
+  font-weight: 500;
+  color: hsl(var(--muted-foreground));
+  padding: 1px 6px;
+  border-radius: 999px;
+  transition: all 140ms ease;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.ccem-sys-strip-link-btn:hover {
+  color: hsl(var(--primary));
+  background: hsl(var(--primary) / 0.10);
+}
+
+.ccem-sys-strip-card {
+  max-width: 540px;
+  border-radius: 999px;
+  border: 1px solid var(--ccem-sys-strip-border);
+  background: var(--ccem-sys-strip-bg);
+  overflow: hidden;
+  transition: border-radius 180ms ease, border-color 150ms ease, background-color 150ms ease, box-shadow 150ms ease;
+}
+
+.ccem-sys-strip-card:hover {
+  border-color: var(--ccem-sys-strip-border-hover);
+  background: var(--ccem-sys-strip-bg-hover);
+}
+
+.ccem-sys-strip-card[data-open='true'] {
+  width: 100%;
+  max-width: 560px;
+  border-radius: 11px;
+  border-color: var(--ccem-sys-card-border-hover);
+  background: var(--ccem-sys-card-bg);
+  box-shadow: var(--ccem-sys-shadow-xs);
+}
+
+.ccem-sys-strip-card-head {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 4px 10px 4px 12px;
+  font-size: 11.5px;
+  color: hsl(var(--muted-foreground));
+  user-select: none;
+}
+
+.ccem-sys-strip-card[data-open='true'] .ccem-sys-strip-card-head {
+  padding: 7px 11px 7px 13px;
+}
+
+.ccem-sys-strip-card .ccem-sys-body {
+  padding: 10px 13px 11px;
+  font-size: 12px;
+}
+
+.ccem-sys-strip-chevron {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  color: var(--ccem-sys-fg-faint);
+  transition: transform 180ms ease, color 140ms ease;
+  cursor: pointer;
+}
+
+.ccem-sys-strip-chevron:hover {
+  color: hsl(var(--foreground));
+}
+
+.ccem-sys-strip-card[data-open='true'] .ccem-sys-strip-chevron {
+  transform: rotate(180deg);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ccem-sys-body-grid,
+  .ccem-sys-chevron-icon,
+  .ccem-sys-strip-card,
+  .ccem-sys-strip-chevron {
+    transition: none;
+  }
 }

@@ -10,12 +10,15 @@ import type {
 } from '@/lib/tauri-ipc';
 import {
   copyEventReplayReplacement,
+  createCcemSystemNoticeMessage,
+  isCcemSystemNotice,
   markEventPrefixPruned,
   normalizePromptConfirmationText,
   normalizePromptIdentityText,
   parsePromptTimestamp,
   promptIdentityMatches,
   promptTimestampsAreCompatible,
+  sliceSeedMessagesToProviderBoundary,
   stripRenderedImageMarkers,
   tagEventReplayReplacement,
 } from './transcriptIdentity';
@@ -54,6 +57,7 @@ export interface LocalUserPrompt {
   queuedDeliveryState?: NativeQueuedPromptDeliveryState;
   fromHermes?: boolean;
   remoteOrigin?: string;
+  clientMessageId?: string;
 }
 
 interface PendingAssistantTurn {
@@ -113,6 +117,7 @@ function createUserMessage(prompt: LocalUserPrompt): ConversationMessageData {
       ...(prompt.annotations?.length ? { annotations: prompt.annotations } : {}),
       ...(prompt.fromHermes ? { fromHermes: true } : {}),
       ...(prompt.remoteOrigin ? { remoteOrigin: prompt.remoteOrigin } : {}),
+      ...(prompt.clientMessageId ? { clientMessageId: prompt.clientMessageId } : {}),
     };
   }
 
@@ -126,6 +131,7 @@ function createUserMessage(prompt: LocalUserPrompt): ConversationMessageData {
     ...(prompt.annotations?.length ? { annotations: prompt.annotations } : {}),
     ...(prompt.fromHermes ? { fromHermes: true } : {}),
     ...(prompt.remoteOrigin ? { remoteOrigin: prompt.remoteOrigin } : {}),
+    ...(prompt.clientMessageId ? { clientMessageId: prompt.clientMessageId } : {}),
   };
 }
 
@@ -306,15 +312,16 @@ export function splitLocalUserPromptsForReplay(
 export function trimSeedMessagesBeforeFirstUserPrompt(
   seedMessages: ConversationMessageData[],
   events: SessionEventRecord[],
-  options: { seedBoundaryMessageCount?: number | null } = {},
+  options: { seedBoundaryMessageCount?: number | null; activeRuntimeId?: string | null } = {},
 ): ConversationMessageData[] {
   if (seedMessages.length === 0 || events.length === 0) {
     return seedMessages;
   }
 
   if (options.seedBoundaryMessageCount != null && Number.isFinite(options.seedBoundaryMessageCount)) {
-    const boundaryCount = Math.max(0, Math.min(seedMessages.length, Math.floor(options.seedBoundaryMessageCount)));
-    return seedMessages.slice(0, boundaryCount);
+    return sliceSeedMessagesToProviderBoundary(
+      seedMessages, options.seedBoundaryMessageCount, options.activeRuntimeId,
+    );
   }
 
   const firstPersistedPrompt = events.find((event) =>
@@ -412,13 +419,16 @@ export function selectSeedMessagesForNativeReplay(
   seedMessages: ConversationMessageData[],
   replayBatch: ReplayBatch | null | undefined,
   seedBoundaryMessageCount?: number | null,
+  activeRuntimeId?: string | null,
 ): ConversationMessageData[] {
   if (seedMessages.length === 0) {
     return seedMessages;
   }
 
   if (seedBoundaryMessageCount != null && Number.isFinite(seedBoundaryMessageCount)) {
-    return seedMessages.slice(0, Math.max(0, Math.min(seedMessages.length, Math.floor(seedBoundaryMessageCount))));
+    return sliceSeedMessagesToProviderBoundary(
+      seedMessages, seedBoundaryMessageCount, activeRuntimeId ?? replayBatch?.events[0]?.runtime_id,
+    );
   }
 
   if (!replayBatch) {
@@ -884,6 +894,7 @@ function shallowEqualMessages(
     && previous.turnMetrics?.generationMs === next.turnMetrics?.generationMs
     && previous.turnMetrics?.ttftMs === next.turnMetrics?.ttftMs
     && previous.annotations === next.annotations
+    && previous.clientMessageId === next.clientMessageId
     && shallowEqualContent(previous.content, next.content);
 }
 
@@ -1294,14 +1305,16 @@ function foldTranscriptEvents(
           break;
         }
         foldFlushPendingTurn(state);
+        const normalizedClientMessageId = event.payload.client_message_id?.trim() || undefined;
         state.messages.push(createUserMessage({
           id: `user-prompt-${event.seq}`,
           text,
           images,
           annotations: event.payload.annotations ?? undefined,
           timestamp: occurredAt,
-          fromHermes: Boolean(event.payload.client_message_id?.startsWith('hermes:')),
+          fromHermes: Boolean(normalizedClientMessageId?.startsWith('hermes:')),
           remoteOrigin: event.payload.origin ?? undefined,
+          clientMessageId: normalizedClientMessageId,
         }));
         foldConsumeMatchingPrompt(
           state,
@@ -1318,6 +1331,14 @@ function foldTranscriptEvents(
         // Fold contiguous nonempty runs once. An optimistic prompt can belong
         // between any two deltas, so keep the ordinary per-event path there.
         const kind = event.payload.type;
+        if (event.payload.type === 'system_message') {
+          const notice = createCcemSystemNoticeMessage(event.seq, event.payload.message, occurredAt, event.runtime_id);
+          if (notice) {
+            foldFlushPendingTurn(state);
+            state.messages.push(notice);
+            break;
+          }
+        }
         let text = event.payload.type === 'system_message' ? event.payload.message : event.payload.text;
         let lastAt = event.delta_started_at ? parseOccurredAt(event.occurred_at) : occurredAt;
         if (text && !state.promptQueue.length) {
@@ -1326,7 +1347,7 @@ function foldTranscriptEvents(
             const next = events[end + 1]!;
             if ((next.delta_start_seq ?? next.seq) !== events[end]!.seq + 1 || next.payload.type !== kind) break;
             const chunk = next.payload.type === 'system_message' ? next.payload.message : next.payload.text;
-            if (!chunk) break;
+            if (!chunk || (kind === 'system_message' && isCcemSystemNotice(chunk))) break;
             text += chunk;
             end++;
           }

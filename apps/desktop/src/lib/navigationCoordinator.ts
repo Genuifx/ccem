@@ -1,3 +1,4 @@
+import { buildNativeFallbackHistorySession } from '@/components/workspace/workspaceSessionJump';
 import type { HistoryCommandError } from '@/features/conversations/historyData';
 import type { HistorySessionItem } from '@/features/conversations/types';
 import { toSessionKey } from '@/features/conversations/types';
@@ -737,7 +738,7 @@ export function resolveWorkspaceSessionOptimisticTarget(
   const loadedMatch = deps
     .getLoadedHistorySessions()
     .find((session) => historySessionMatchesTarget(session, target, effectiveProviderId));
-  if (loadedMatch) {
+  if (loadedMatch && !loadedMatch.nativeOnlyReadOnly) {
     const isArchived = Boolean(
       loadedMatch.archived || target.archived || deps.isLocallyArchived(loadedMatch),
     );
@@ -833,6 +834,25 @@ export async function resolveWorkspaceSessionReplayTarget(
       target.codexIsolated,
       target.runtimeId,
     );
+  }
+
+  // A failed launch has no provider ID. Closed runtimes can have persisted
+  // events even when there is no live ring reporting a last_event_seq.
+  if (matchedNativeSession && target.runtimeId === matchedNativeSession.runtime_id
+    && !matchedNativeSession.provider_session_id?.trim() && !effectiveProviderId
+    && target.source !== 'dsh') {
+    const session = buildNativeFallbackHistorySession(
+      matchedNativeSession, target.source,
+      matchedNativeSession.project_dir.split('/').filter(Boolean).pop() || 'unknown',
+    );
+    const isArchived = Boolean(target.archived || deps.isLocallyArchived(session));
+    return {
+      kind: 'history',
+      session: isArchived ? { ...session, archived: true } : session,
+      isArchived,
+      readOnly: true,
+      nativeHistorySession: matchedNativeSession,
+    };
   }
 
   const hasNativeEvents = (matchedNativeSession?.last_event_seq ?? 0) > 0;

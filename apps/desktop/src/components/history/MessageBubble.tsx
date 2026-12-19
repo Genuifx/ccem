@@ -16,6 +16,8 @@ import type {
   ConversationContentBlock as ContentBlock,
   ConversationMessageData,
 } from '@/features/conversations/types';
+import { CcemSystemMessageCard } from '@/components/conversation/CcemSystemMessageCard';
+import { parseCcemSystemMessageFromData } from '@/components/conversation/ccemSystemMessageParser';
 
 /** Inline chip for slash commands — adapts to bubble background via isUser */
 function CommandChip({ name, output, isUser, standalone }: { name: string; output?: string; isUser?: boolean; standalone?: boolean }) {
@@ -600,8 +602,12 @@ function MessageBubbleComponent({ message, prevRole }: MessageBubbleProps) {
   const spacingClass = prevRole == null ? 'mt-0' : sameRole ? 'mt-1.5' : 'mt-5';
   const showRoleLabel = prevRole !== null && prevRole !== currentRole;
   const roleLabel = isUser ? t('history.you') : (message.model || t('history.assistant'));
+  const ccemSystemMessage = useMemo(
+    () => parseCcemSystemMessageFromData(message),
+    [message],
+  );
   const { allTeammateMessages, renderedContent, isCommandOnly } = useMemo(() => {
-    if (isSummary || message.isCompactBoundary || message.planContent) {
+    if (isSummary || message.isCompactBoundary || message.planContent || ccemSystemMessage) {
       return {
         allTeammateMessages: [] as TeammateMessage[],
         renderedContent: null as React.ReactNode,
@@ -649,7 +655,7 @@ function MessageBubbleComponent({ message, prevRole }: MessageBubbleProps) {
       renderedContent: nextRenderedContent,
       isCommandOnly: nextIsCommandOnly,
     };
-  }, [isSummary, isUser, message.content, message.isCompactBoundary, message.planContent, t]);
+  }, [ccemSystemMessage, isSummary, isUser, message.content, message.isCompactBoundary, message.planContent, t]);
 
   // Summary messages
   if (isSummary) {
@@ -683,6 +689,62 @@ function MessageBubbleComponent({ message, prevRole }: MessageBubbleProps) {
   // Plan execution card
   if (message.planContent) {
     return <PlanCard content={message.planContent} t={t} spacingClass={spacingClass} />;
+  }
+
+  // CCEM lead system messages & receipts (v3 tiered cards/strips)
+  if (ccemSystemMessage) {
+    const handleCopySystemMessage = async () => {
+      const text = getMessageCopyText(message, t).trim();
+      if (!text) return;
+      try {
+        await navigator.clipboard.writeText(text);
+        setCopied(true);
+        setTimeout(() => setCopied(false), 1500);
+      } catch (err) {
+        console.error('Failed to copy message:', err);
+      }
+    };
+
+    return (
+      <div className={cn(spacingClass, 'group/bubble')}>
+        <CcemSystemMessageCard
+          parsed={ccemSystemMessage}
+          timestamp={message.timestamp}
+          renderUserPrompt={(userPrompt) => (
+            <div className="flex justify-end">
+              <div className="min-w-0 max-w-[75%] break-words [overflow-wrap:anywhere] rounded-2xl rounded-tr-md glass-chat-user px-3.5 py-2.5 text-primary-foreground">
+                {renderTextContent(userPrompt, t, true)}
+                {timeLabel ? (
+                  <div className="mt-1.5 flex items-center justify-end gap-2">
+                    <p className="text-[10px] tabular-nums text-white/50">{timeLabel}</p>
+                  </div>
+                ) : null}
+              </div>
+            </div>
+          )}
+        />
+        <div className="mt-1 flex items-center justify-end">
+          <button
+            type="button"
+            onClick={handleCopySystemMessage}
+            className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] text-muted-foreground/60 opacity-0 transition-colors hover:bg-muted/50 hover:text-muted-foreground hover:!opacity-100 focus-visible:!opacity-100 group-hover/bubble:opacity-60"
+            aria-label={copied ? t('history.copied') : t('history.copyMessage')}
+          >
+            {copied ? (
+              <>
+                <Check className="h-3 w-3" />
+                {t('history.copied')}
+              </>
+            ) : (
+              <>
+                <Copy className="h-3 w-3" />
+                {t('history.copyMessage')}
+              </>
+            )}
+          </button>
+        </div>
+      </div>
+    );
   }
 
   // If message is ONLY teammate messages (no other content), render them standalone

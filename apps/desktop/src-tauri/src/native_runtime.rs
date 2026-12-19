@@ -3669,7 +3669,7 @@ impl NativeRuntimeManager {
         if append_user_prompt_event_after_write {
             if let Err(error) = self.append_user_prompt_event(
                 runtime_id,
-                display_text.unwrap_or(text),
+                persisted_user_prompt_text(text, display_text, client_message_id),
                 images,
                 annotations,
                 client_message_id,
@@ -10313,7 +10313,7 @@ impl NativeRuntimeManager {
                     )
                 })?;
             if let Some(payload) = self.build_user_prompt_event_payload(
-                display_text.as_deref().unwrap_or(&text),
+                persisted_user_prompt_text(&text, display_text.as_deref(), Some(&client_message_id)),
                 decoded_images.as_ref(),
                 decoded_annotations.as_ref(),
                 Some(&client_message_id),
@@ -11484,6 +11484,21 @@ fn take_remaining_helper_output_line(buffer: &mut Vec<u8>) -> Option<String> {
     }
     let line = std::mem::take(buffer);
     trim_helper_output_line(&line)
+}
+
+/// Report-back receipts keep a one-line `display_text` for the composer queue
+/// dock while persisting the full `[CCEM 回执]` body in `UserPrompt` events so
+/// live transcript replay matches provider JSONL history verbatim.
+fn persisted_user_prompt_text<'a>(
+    text: &'a str,
+    display_text: Option<&'a str>,
+    client_message_id: Option<&str>,
+) -> &'a str {
+    if client_message_id.is_some_and(|id| id.starts_with(REPORT_CLIENT_PREFIX)) {
+        text
+    } else {
+        display_text.unwrap_or(text)
+    }
 }
 
 fn summarize_interactive_prompt_response(

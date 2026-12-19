@@ -74,6 +74,7 @@ export function areHistorySessionItemsEqual(
     && previous.cwd === next.cwd
     && previous.envName === next.envName
     && previous.configSource === next.configSource
+    && Boolean(previous.nativeOnlyReadOnly) === Boolean(next.nativeOnlyReadOnly)
     && previous.taskStage === next.taskStage
     && previous.taskSticker === next.taskSticker
     && previous.taskLabel === next.taskLabel

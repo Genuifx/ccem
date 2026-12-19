@@ -1,3 +1,4 @@
+import { isForkableProviderMessageUuid } from './transcriptIdentity';
 import {
   ArrowUp,
   ChevronDown,
@@ -2569,13 +2570,13 @@ const WorkspaceNativeSessionViewContent = memo(function WorkspaceNativeSessionVi
   // transcript, but the callback handed to memoized bubbles stays stable.
   const forkTurnImplRef = useRef<(message: ConversationMessageData) => void>(() => {});
   forkTurnImplRef.current = (message: ConversationMessageData) => {
-    if (!onForkTurnRequest) {
+    if (readOnly || !onForkTurnRequest) {
       return;
     }
     if (session.provider !== 'claude' || !session.provider_session_id?.trim()) {
       return;
     }
-    if (!message.uuid || message.uuid.startsWith('assistant-turn-')) {
+    if (!isForkableProviderMessageUuid(message.uuid)) {
       return;
     }
     const index = messages.findIndex((candidate) => candidate.uuid === message.uuid);
@@ -4937,7 +4938,7 @@ const WorkspaceNativeSessionViewContent = memo(function WorkspaceNativeSessionVi
               enableTopWindowing
               followTail={!autoScrollDetachedRef.current}
               viewportRef={containerRef}
-              onForkTurn={onForkTurnRequest ? handleForkTurn : undefined}
+              onForkTurn={!readOnly && onForkTurnRequest && session.provider === 'claude' && session.provider_session_id?.trim() ? handleForkTurn : undefined}
               rewindableMessageIds={rewindableMessageIds}
               onRewindFiles={handleRewindFilesFromMessage}
               todos={sessionTodos}

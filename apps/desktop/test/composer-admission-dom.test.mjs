@@ -205,6 +205,7 @@ async function importHarness() {
         import { isWorkspaceCronCommand, buildWorkspaceCronAgentPrompt } from '@/components/workspace/workspaceCronCommand';
         import { selectNativeSessionProcessing, supportsManagedInputQueue } from '@/components/workspace/workspaceNativeSessionProjection';
         import { shouldTreatNativeSessionAsProcessing } from '@/components/workspace/workspaceEventTranscript';
+        import { countProviderSeedBoundaryMessages } from '@/components/workspace/transcriptIdentity';
         import { useWorkspaceAnnotations } from '@/components/workspace/useWorkspaceAnnotations';
         import { isRecoveringWebcontent as documentIsRecoveringWebcontent } from '@/lib/webcontentRecovery';
         import { Button } from '@/components/ui/button';

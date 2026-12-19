@@ -39,6 +39,11 @@ export interface HistorySessionItem {
   cwd?: string;
   envName?: string;
   configSource?: 'ccem' | 'native';
+  /**
+   * Synthetic fallback opened directly from a native runtime record that has
+   * no persisted provider session ID. Viewable in read-only mode only.
+   */
+  nativeOnlyReadOnly?: boolean;
   taskStage?: SessionTaskStage;
   taskSticker?: SessionStickerId;
   taskLabel?: string;
@@ -114,6 +119,8 @@ export interface ConversationMessageData {
   fromHermes?: boolean;
   /** Label of the paired remote device (relay) that submitted the prompt. */
   remoteOrigin?: string;
+  /** Backend client_message_id for native user_prompt events (e.g. `report-back:...`, `lead-ask:...`). */
+  clientMessageId?: string;
 }
 
 export type ConversationMessageList = ConversationMessageData[] & {

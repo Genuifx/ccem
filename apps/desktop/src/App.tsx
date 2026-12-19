@@ -6,6 +6,7 @@ import { createDeleteGuard } from '@/lib/asyncGuard';
 import { ENV_PRESETS, resolvePermissionModeName } from '@ccem/core/browser';
 import type { PermissionModeName } from '@ccem/core/browser';
 import { AppLayout } from '@/components/layout';
+import type { WorkspaceSessionLinkRequest } from '@/components/workspace/WorkspaceSessionLinkContext';
 import { Workspace } from '@/pages/Workspace';
 // Primary pages render in the urgent navigation commit. Keep code splitting
 // inside expensive detail panels instead of suspending the whole destination.
@@ -136,6 +137,7 @@ function AppContent() {
   const [petOpenRequest, setPetOpenRequest] = useState<(PetOpenSessionRequest & { navToken?: number }) | null>(null);
   const [workspaceSessionLinkRequest, setWorkspaceSessionLinkRequest] = useState<{ id: number; link: string; navToken?: number } | null>(null);
   const [workspaceComposeSeed, setWorkspaceComposeSeed] = useState<{ id: number; value: string; navToken?: number } | null>(null);
+  const [workspaceRuntimeSessionRequest, setWorkspaceRuntimeSessionRequest] = useState<({ id: number; navToken: number } & WorkspaceSessionLinkRequest) | null>(null);
   const lastFocusSyncAtRef = useRef(0);
   const launchInFlightRef = useRef<Set<string>>(new Set());
   const workspaceNavBridgeRef = useRef<WorkspaceNavigationBridge | null>(null);
@@ -459,6 +461,11 @@ function AppContent() {
     // Stay on Cron until Workspace confirms the link resolves (including >240
     // older sessions); on failure, Cron remains visible and cursor stays intact.
     setWorkspaceSessionLinkRequest({ id: Date.now(), link, navToken });
+  }, [navigationCoordinator]);
+
+  const openWorkspaceRuntimeSession = useCallback((target: WorkspaceSessionLinkRequest) => {
+    const navToken = navigationCoordinator.beginNavigation();
+    setWorkspaceRuntimeSessionRequest({ id: Date.now(), ...target, navToken });
   }, [navigationCoordinator]);
 
   useEffect(() => {
@@ -859,7 +866,7 @@ function AppContent() {
       case 'skills':
         return <SkillsPage />;
       case 'history':
-        return <HistoryPage />;
+        return <HistoryPage onOpenWorkspaceSession={openWorkspaceRuntimeSession} />;
       case 'cron':
         return <CronTasksPage onAiCreate={openWorkspaceCronCreate} onOpenSessionLink={openCronRunSessionLink} />;
       case 'chat-app':
@@ -909,6 +916,8 @@ function AppContent() {
                     navigationCoordinator={navigationCoordinator}
                     navigationBridgeRef={workspaceNavBridgeRef}
                     onRevealWorkspace={revealWorkspaceTab}
+                    runtimeSessionRequest={workspaceRuntimeSessionRequest}
+                    onRuntimeSessionHandled={() => setWorkspaceRuntimeSessionRequest(null)}
                   />
                 </div>
 

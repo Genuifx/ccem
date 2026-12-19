@@ -1757,3 +1757,79 @@ test('Cold restore into another directory keeps the live session as the Back des
   assert.equal(query('[data-testid="nav-history-back"]').disabled, true);
   assert.equal(query('[data-testid="nav-history-forward"]').disabled, false);
 });
+
+test('receipt jump to failed worker preserves native-only history through Back and Forward', async (t) => {
+  resetHarness();
+  backend.nativeSessions = [{
+    runtime_id: 'native-failed', project_dir: '/repo/a', provider: 'claude',
+    display_title: 'Worker', provider_session_id: null, last_event_seq: null, status: 'error',
+    is_active: false, updated_at: '2026-12-19T10:00:00Z', created_at: '2026-12-19T10:00:00Z',
+  }];
+  backend.nativeReplay = (id) => ({
+    events: [{ runtime_id: id, seq: 1, occurred_at: '2026-12-19T10:00:00Z',
+      payload: { type: 'lifecycle', stage: 'error', detail: 'worker startup failed' } }],
+    oldest_available_seq: 1, newest_available_seq: 1, snapshot_newest_seq: 1,
+    has_more: false, next_cursor: 1, source_available: true, gap_detected: false,
+  });
+  const providerQueries = [];
+  backend.onInvoke = (cmd, args) => {
+    if (cmd === 'get_conversation_detail') providerQueries.push(args.sessionId);
+  };
+  const unmount = mountApp(query('#root'));
+  t.after(async () => { unmount(); await settle(); });
+  await settle();
+  navMenuTo('history');
+  await settle();
+  const checkWorker = () => {
+    assert.equal(query('[data-active-tab]').dataset.activeTab, 'workspace');
+    assert.equal(query('[data-testid="history-detail"]')?.dataset.sessionKey, 'claude:native-failed');
+    assert.equal(query('[data-testid="history-detail"]')?.dataset.msgCount, '1');
+    assert.equal(query('[data-testid="history-composer"]'), null);
+    assert.equal(providerQueries.includes('native-failed'), false);
+  };
+  click('[data-testid="receipt-source"]');
+  await settle();
+  checkWorker();
+  click('[data-testid="nav-history-back"]');
+  await settle();
+  assert.equal(query('[data-active-tab]').dataset.activeTab, 'history');
+  click('[data-testid="nav-history-forward"]');
+  await settle();
+  checkWorker();
+  click('[data-testid="nav-history-back"]');
+  await settle();
+  const gate = deferred();
+  backend.nextListNativeGate = gate;
+  click('[data-testid="receipt-source"]');
+  navMenuTo('settings');
+  gate.resolve();
+  await settle();
+  assert.equal(query('[data-active-tab]').dataset.activeTab, 'settings');
+});
+
+test('receipt jump returns to the full history transcript even when a live runtime shares the provider ID', async (t) => {
+  resetHarness();
+  backend.overviewSessions = [{
+    id: 'lead', source: 'claude', display: 'Lead', timestamp: 3000, project: '/repo/a', projectName: 'a',
+  }];
+  const unmount = mountApp(query('#root'));
+  t.after(async () => { unmount(); await settle(); });
+  await settle();
+  click('[data-testid="tree-select-claude:lead"]');
+  await settle();
+  assert.equal(query('[data-testid="history-detail"]')?.dataset.sessionKey, 'claude:lead');
+  backend.nativeSessions = ['worker', 'lead'].map((id) => ({
+    runtime_id: 'rt-' + id, provider: 'claude', provider_session_id: id, project_dir: '/repo/a',
+    status: 'running', is_active: true, created_at: '2026-12-19T10:00:00Z',
+    updated_at: '2026-12-19T10:05:00Z', last_event_seq: 3,
+  }));
+  click('[data-testid="history-receipt-source"]');
+  await settle();
+  assert.ok(query('[data-testid="native-view-rt-worker"]'));
+  click('[data-testid="nav-history-back"]');
+  await settle();
+  assert.equal(query('[data-testid="history-detail"]')?.dataset.sessionKey, 'claude:lead');
+  click('[data-testid="nav-history-forward"]');
+  await settle();
+  assert.ok(query('[data-testid="native-view-rt-worker"]'));
+});

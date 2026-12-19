@@ -17,6 +17,10 @@ import { useLocale } from '@/locales';
 import { useTauriCommands } from '@/hooks/useTauriCommands';
 import { WorkspaceFileLinkContext } from '@/components/workspace/WorkspaceFileLinkContext';
 import {
+  WorkspaceSessionLinkContext,
+  type WorkspaceSessionLinkRequest,
+} from '@/components/workspace/WorkspaceSessionLinkContext';
+import {
   formatInteractiveSessionLaunchError,
   isInteractiveSessionTerminalOpenError,
 } from '@/lib/interactiveSessionLaunch';
@@ -66,7 +70,11 @@ function HistoryDetailFallback() {
   );
 }
 
-export function History() {
+export interface HistoryProps {
+  onOpenWorkspaceSession?: (target: WorkspaceSessionLinkRequest) => void;
+}
+
+export function History({ onOpenWorkspaceSession }: HistoryProps = {}) {
   const { t } = useLocale();
   const {
     launchClaudeCode,
@@ -295,6 +303,27 @@ export function History() {
     }
   }, []);
 
+  const historySessionLinkTarget = useMemo(
+    () => ({
+      openSession: (target: WorkspaceSessionLinkRequest) => {
+        if (onOpenWorkspaceSession) {
+          onOpenWorkspaceSession(target);
+          return;
+        }
+        const match = sessions.find((session) =>
+          session.id === target.runtimeId
+          && (!target.provider || session.source === target.provider),
+        );
+        if (match) {
+          void handleSelect(match);
+        } else {
+          toast.error(t('workspace.sessionLinkNotFound'));
+        }
+      },
+    }),
+    [handleSelect, onOpenWorkspaceSession, sessions, t],
+  );
+
   useEffect(() => {
     if (visibleSessionKeys === null) return;
     if (visibleSessionKeys.length === 0) {
@@ -514,29 +543,31 @@ export function History() {
           </div>
         ) : selectedSession ? (
           <WorkspaceFileLinkContext.Provider value={historyFileLinkTarget}>
-            <Suspense fallback={<HistoryDetailFallback />}>
-              <LazyHistoryDetail
-                key={selectedSession ? toSessionKey(selectedSession) : undefined}
-                selectedSession={selectedSession}
-                messages={messages}
-                segments={segments}
-                activeSegment={activeSegment}
-                onActiveSegmentChange={setActiveSegment}
-                isLoadingMessages={isLoadingMessages}
-                detailError={detailError}
-                detailWarnings={detailWarnings}
-                onRetryDetail={() => selectedSession && handleSelect(selectedSession)}
-                onExport={handleExport}
-                onResume={handleResume}
-                launched={launched}
-                onSessionTitleChange={async (source, sessionId, newTitle) => {
-                  await setSessionTitle(source, sessionId, newTitle);
-                  invalidateHistoryCache();
-                  const refreshed = await fetchHistorySessions(sourceFilter, true);
-                  syncSessionState(refreshed);
-                }}
-              />
-            </Suspense>
+            <WorkspaceSessionLinkContext.Provider value={historySessionLinkTarget}>
+              <Suspense fallback={<HistoryDetailFallback />}>
+                <LazyHistoryDetail
+                  key={selectedSession ? toSessionKey(selectedSession) : undefined}
+                  selectedSession={selectedSession}
+                  messages={messages}
+                  segments={segments}
+                  activeSegment={activeSegment}
+                  onActiveSegmentChange={setActiveSegment}
+                  isLoadingMessages={isLoadingMessages}
+                  detailError={detailError}
+                  detailWarnings={detailWarnings}
+                  onRetryDetail={() => selectedSession && handleSelect(selectedSession)}
+                  onExport={handleExport}
+                  onResume={handleResume}
+                  launched={launched}
+                  onSessionTitleChange={async (source, sessionId, newTitle) => {
+                    await setSessionTitle(source, sessionId, newTitle);
+                    invalidateHistoryCache();
+                    const refreshed = await fetchHistorySessions(sourceFilter, true);
+                    syncSessionState(refreshed);
+                  }}
+                />
+              </Suspense>
+            </WorkspaceSessionLinkContext.Provider>
           </WorkspaceFileLinkContext.Provider>
         ) : (
           <div className="flex-1 flex items-center justify-center">

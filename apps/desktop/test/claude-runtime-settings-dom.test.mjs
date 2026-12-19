@@ -63,6 +63,7 @@ test.before(async () => {
       import {ClaudeRuntimeSettings, ClaudeRuntimeRequiredDialog} from '@/components/ClaudeRuntimeSettings';
       import {AgentProfilesSettings} from '@/components/AgentProfilesSettings';
       import {isClaudeRuntimeRequiredError} from '@/lib/claude-runtime';
+      import {countProviderSeedBoundaryMessages} from '@/components/workspace/transcriptIdentity';
       import {nativeCreateFailure} from '@/components/workspace/composerSubmissionResult';
       export {act, isClaudeRuntimeRequiredError};
       export function mount(host, dialog=false) { function Harness() { const [open,setOpen]=useState(true);

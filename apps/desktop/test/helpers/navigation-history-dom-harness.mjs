@@ -231,14 +231,14 @@ const stubs = {
       },
       listSessionParents: async () => [],
       recordSessionParent: noop,
-      getNativeSessionEventPage: async () => {
+      getNativeSessionEventPage: async (id) => {
         const b = globalThis.__testBackend();
         if (b.nextNativeEventPageGate) {
           const gate = b.nextNativeEventPageGate;
           b.nextNativeEventPageGate = null;
           await gate.promise;
         }
-        return { events: [], has_more: false, next_before_seq: null };
+        return b.nativeReplay?.(id) ?? { events: [], has_more: false, next_before_seq: null };
       },
       getNativeSessionEvents: async () => ({ events: [], latest_seq: 0 }),
       listNativeSessions: async () => {
@@ -446,7 +446,9 @@ const stubs = {
   '@/components/workspace/WorkspaceConversationDetail': `
     import React from 'react';
     import { toSessionKey } from '@/features/conversations/types';
+    import { useWorkspaceSessionLinks } from '@/components/workspace/WorkspaceSessionLinkContext';
     export function WorkspaceConversationDetail({ selectedSession, messages, isLoadingMessages }) {
+      const links = useWorkspaceSessionLinks();
       return (
         <div
           data-testid="history-detail"
@@ -457,6 +459,7 @@ const stubs = {
           data-first-msg={typeof messages[0]?.content === 'string' ? messages[0].content : ''}
         >
           {selectedSession.display}
+          <button data-testid="history-receipt-source" onClick={() => links.openSession({ runtimeId: 'rt-worker' })} />
         </div>
       );
     }
@@ -532,6 +535,18 @@ for (const [name, tab] of Object.entries(nonWorkspacePages)) {
     export const prime${name}Page = () => {};
   `;
 }
+
+stubs['@/pages/History'] = `
+  export const History = ({ onOpenWorkspaceSession }) => (
+    <section data-page="history">
+      history content
+      <button data-testid="receipt-source" onClick={() => onOpenWorkspaceSession({
+        runtimeId: 'native-failed', provider: 'claude', projectDir: '/repo/a',
+      })}>Open receipt source</button>
+    </section>
+  );
+  export const primeHistoryPage = () => {};
+`;
 
 const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'ccem-nav-history-real-ws-'));
 const outputPath = path.join(tempDir, 'harness.cjs');

@@ -52,6 +52,7 @@ import {
   TRANSCRIPT_GAP_SUMMARY_TOKEN,
 } from './workspaceEventTranscript';
 import {
+  isForkableProviderMessageUuid,
   splitAttachmentSummaryLines,
   stripRenderedImageMarkers,
   type AttachmentSummaryKind,
@@ -60,6 +61,8 @@ import {
 import { ccemMotion, clearMotionProps, gsap, shouldReduceMotion, useGSAP } from '@/lib/gsapMotion';
 import { WorkspaceMessageAnnotationsPopover } from './WorkspaceMessageAnnotationsPopover';
 import { TurnSpeedBadge } from './TurnSpeedBadge';
+import { CcemSystemMessageCard } from '@/components/conversation/CcemSystemMessageCard';
+import { parseCcemSystemMessageFromData } from '@/components/conversation/ccemSystemMessageParser';
 
 interface WorkspaceMessageBubbleProps {
   message: ConversationMessageData;
@@ -88,7 +91,7 @@ interface WorkspaceMessageBubbleProps {
 
 /** Live turns without a provider uuid use the synthetic `assistant-turn-<seq>` id. */
 function hasProviderMessageUuid(message: ConversationMessageData): boolean {
-  return Boolean(message.uuid) && !message.uuid!.startsWith('assistant-turn-');
+  return isForkableProviderMessageUuid(message.uuid);
 }
 
 export interface WorkspaceThinkingEntry {
@@ -168,7 +171,7 @@ function toContentBlocks(content: ConversationMessageData['content']): Conversat
 }
 
 export function getWorkspaceToolBlocks(message: ConversationMessageData): ConversationContentBlock[] {
-  if (message.isCompactBoundary || message.planContent || message.msgType === 'summary') {
+  if (message.isCompactBoundary || message.planContent || message.msgType === 'summary' || message.msgType === 'system') {
     return [];
   }
 
@@ -273,7 +276,7 @@ export function extractWorkspaceProcessData(
   toolBlocks: ConversationContentBlock[];
   thinkingEntries: WorkspaceThinkingEntry[];
 } {
-  if (message.isCompactBoundary || message.planContent || message.msgType === 'summary') {
+  if (message.isCompactBoundary || message.planContent || message.msgType === 'summary' || message.msgType === 'system') {
     return {
       visibleMessage: message,
       toolBlocks: [],
@@ -340,7 +343,7 @@ export function processMessageBlocks(
   message: ConversationMessageData,
   messageKey: string,
 ): MessageSegment[] {
-  if (message.isCompactBoundary || message.planContent || message.msgType === 'summary') {
+  if (message.isCompactBoundary || message.planContent || message.msgType === 'summary' || message.msgType === 'system') {
     return [{ type: 'text', message, entries: [] }];
   }
 
@@ -2070,9 +2073,13 @@ function WorkspaceMessageBubbleComponent({ message, turnMetrics, prevRole, onFor
   const currentRole = isUser ? 'user' : 'assistant';
   const spacingClass = prevRole == null ? 'mt-0' : prevRole === currentRole ? 'mt-4' : 'mt-8';
   const effectiveSpacingClass = suppressSpacing ? null : spacingClass;
+  const ccemSystemMessage = useMemo(
+    () => parseCcemSystemMessageFromData(message),
+    [message],
+  );
 
   const { renderedContent, teammateMessages, imageBlocks, attachmentSummaries } = useMemo(() => {
-    if (isSummary || message.isCompactBoundary || message.planContent) {
+    if (isSummary || message.isCompactBoundary || message.planContent || ccemSystemMessage) {
       return {
         renderedContent: null as React.ReactNode,
         teammateMessages: [] as TeammateMessage[],
@@ -2127,7 +2134,7 @@ function WorkspaceMessageBubbleComponent({ message, turnMetrics, prevRole, onFor
       imageBlocks: nextImageBlocks,
       attachmentSummaries: nextSummaries,
     };
-  }, [isSummary, isUser, message.content, message.isCompactBoundary, message.planContent, t]);
+  }, [ccemSystemMessage, isSummary, isUser, message.content, message.isCompactBoundary, message.planContent, t]);
 
   const handleActionRegionBlur = useCallback((event: React.FocusEvent<HTMLDivElement>) => {
     if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
@@ -2163,6 +2170,40 @@ function WorkspaceMessageBubbleComponent({ message, turnMetrics, prevRole, onFor
     return (
       <div className={effectiveSpacingClass ?? 'mt-0'}>
         <PlanBlock content={message.planContent} label={t('history.plan')} />
+      </div>
+    );
+  }
+
+  if (ccemSystemMessage) {
+    const showCardActions = TOUCH_ONLY_POINTER || isActionHovering || isActionFocusWithin;
+    return (
+      <div className={cn(effectiveSpacingClass, 'workspace-msg-virtualized')}>
+        <div
+          className="relative w-full pb-6"
+          onPointerEnter={() => setIsActionHovering(true)}
+          onPointerLeave={() => setIsActionHovering(false)}
+          onFocusCapture={() => setIsActionFocusWithin(true)}
+          onBlurCapture={handleActionRegionBlur}
+        >
+          <CcemSystemMessageCard
+            parsed={ccemSystemMessage}
+            timestamp={message.timestamp}
+            renderUserPrompt={(userPrompt) => (
+              <div className="ml-auto max-w-[78%] min-w-[220px]">
+                <div className="rounded-[24px] border border-border/30 bg-[hsl(var(--chat-assistant-bg)/0.7)] px-5 py-4 text-foreground">
+                  {renderTextBlock(userPrompt, true, t)}
+                </div>
+              </div>
+            )}
+          />
+          <MessageMetaBar
+            message={message}
+            isUser={isUser}
+            visible={showCardActions}
+            t={t}
+            onRewindFiles={onRewindFiles}
+          />
+        </div>
       </div>
     );
   }

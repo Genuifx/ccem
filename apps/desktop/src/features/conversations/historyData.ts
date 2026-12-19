@@ -422,3 +422,16 @@ export function invalidateHistoryCache() {
   pendingDetailRequests.clear();
   conversationDetailCache.clear();
 }
+
+/**
+ * Isolated uncapped lookup for non-DSH workspace history sessions (beyond the
+ * sidebar's 240-session cap). Deliberately bypasses both `historySessionCache`
+ * and `workspaceOverviewCache` so deep-link / receipt jumps never pollute the
+ * History page's cached list.
+ */
+export async function fetchUncappedWorkspaceHistorySessionsIsolated(): Promise<HistorySessionItem[]> {
+  const snapshot = await invoke<WorkspaceOverviewSnapshotPayload>('get_workspace_overview_snapshot', {
+    limit: null,
+  });
+  return normalizeWorkspaceOverviewSnapshot(snapshot).sessions;
+}

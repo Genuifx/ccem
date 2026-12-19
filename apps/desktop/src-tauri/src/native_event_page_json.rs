@@ -26,6 +26,11 @@ fn text_delta(json: &str) -> Option<(&'static str, &str)> {
     if inner.bytes().any(|b| matches!(b, b'"' | b'\\' | 0..=31)) {
         serde_json::from_str::<String>(value).ok()?;
     }
+    // Receipt notices are individual timeline events, never thinking deltas.
+    if prefix == THINKING && (inner.trim_start().starts_with("回执未送达：")
+        || inner.trim_start().starts_with("已连续收到 ")) {
+        return None;
+    }
     Some((prefix, inner))
 }
 
@@ -230,6 +235,26 @@ mod tests {
                 text: format!("line {seq} 🦀\n\t\"\\\0"),
             },
         )
+    }
+
+    #[test]
+    fn display_projection_keeps_receipt_notices_separate_from_thinking() {
+        let dir = tempfile::tempdir().unwrap();
+        let log = NativeEventLog::new(dir.path().join("events.sqlite"));
+        let messages = ["想法", "回执未送达：worker stopped", "回执未送达：worker stopped", "继续"];
+        for (index, message) in messages.iter().enumerate() {
+            log.append(&record("worker", (index + 1) as u64, SessionEventPayload::SystemMessage {
+                message: message.to_string(),
+            })).unwrap();
+        }
+        let json = log.replay_page_json("worker", None, Some(4), 4, Some(4)).unwrap();
+        let page: serde_json::Value = serde_json::from_str(&json).unwrap();
+        let rows = page["events"].as_array().unwrap();
+        assert_eq!(rows.len(), 4);
+        for (index, message) in messages.iter().enumerate() {
+            assert_eq!(rows[index]["seq"], index + 1);
+            assert_eq!(rows[index]["payload"]["message"], *message);
+        }
     }
 
     #[test]

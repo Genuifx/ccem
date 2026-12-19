@@ -241,3 +241,156 @@ export function copyEventReplayReplacement<T>(previous: T[], next: T[]): T[] {
   }
   return next;
 }
+
+export const CCEM_PAUSE_AUTO_WAKE_RE =
+  /^已连续收到\s+(\d+)\s+条自动回执，期间没有用户消息，自动叫醒已暂停。发一条消息后恢复。最新回执来自\s+([A-Za-z0-9_-]+)。$/;
+export const CCEM_RECEIPT_UNDELIVERED_RE = /^回执未送达：([\s\S]+)$/;
+
+/** Recognizes CCEM system notices promoted out of assistant thinking blocks. */
+export function isCcemSystemNotice(text: string | null | undefined): boolean {
+  const trimmed = text?.trim();
+  if (!trimmed) return false;
+  return CCEM_PAUSE_AUTO_WAKE_RE.test(trimmed) || CCEM_RECEIPT_UNDELIVERED_RE.test(trimmed);
+}
+
+export function createCcemSystemNoticeMessage(
+  seq: number,
+  text: string | null | undefined,
+  timestamp?: number,
+  runtimeId?: string | null,
+) {
+  if (!isCcemSystemNotice(text)) {
+    return null;
+  }
+  const normalizedRuntimeId = runtimeId?.trim();
+  return {
+    msgType: 'system',
+    uuid: normalizedRuntimeId
+      ? `ccem-system-notice-${normalizedRuntimeId}-${seq}`
+      : `ccem-system-notice-${seq}`,
+    content: text!,
+    timestamp,
+    segmentIndex: 0,
+    isCompactBoundary: false,
+  };
+}
+
+/**
+ * Returns true for presentation-only CCEM system notices injected into history
+ * or promoted out of native `system_message` events (pause-auto-wake and
+ * undelivered-receipt notices). These notices must not consume persisted
+ * provider `seedBoundaryMessageCount` slots during session recovery.
+ */
+export function isInjectedCcemSystemNoticeMessage(
+  message: { msgType: string; content: unknown },
+): boolean {
+  return message.msgType === 'system'
+    && typeof message.content === 'string'
+    && isCcemSystemNotice(message.content);
+}
+
+/**
+ * Counts only persisted provider messages (excluding injected CCEM system
+ * notices) when recording `seedBoundaryMessageCount` for future replay.
+ */
+export function countProviderSeedBoundaryMessages<
+  T extends { msgType: string; content: unknown },
+>(messages: T[]): number {
+  let count = 0;
+  for (const message of messages) {
+    if (!isInjectedCcemSystemNoticeMessage(message)) {
+      count += 1;
+    }
+  }
+  return count;
+}
+
+const SCOPED_CCEM_SYSTEM_NOTICE_UUID_RE = /^ccem-system-notice-(.+)-(\d+)$/;
+
+const SYNTHETIC_TRANSCRIPT_UUID_PREFIXES = [
+  'assistant-turn-',
+  'runtime-error-',
+  'runtime-completed-',
+  'turn-detail-',
+  'compact-failed-',
+  'compact-boundary-',
+  'compacting-',
+  'transcript-gap-',
+  'ccem-system-notice-',
+  'user-prompt-',
+  'local-prompt-',
+  'tool-result-',
+];
+
+/**
+ * Returns true only when `uuid` looks like a real provider message UUID that
+ * can safely anchor a Claude session fork (excluding synthetic native-transcript
+ * IDs like `assistant-turn-*` and `runtime-error-*`).
+ */
+export function isForkableProviderMessageUuid(uuid: string | null | undefined): uuid is string {
+  const trimmed = uuid?.trim();
+  if (!trimmed) {
+    return false;
+  }
+  return !SYNTHETIC_TRANSCRIPT_UUID_PREFIXES.some((prefix) => trimmed.startsWith(prefix));
+}
+
+export function extractCcemSystemNoticeRuntimeId(uuid: string | null | undefined): string | null {
+  if (!uuid) {
+    return null;
+  }
+  const match = SCOPED_CCEM_SYSTEM_NOTICE_UUID_RE.exec(uuid.trim());
+  return match ? match[1]! : null;
+}
+
+/**
+ * Slices `seedMessages` to the prefix containing `boundaryCount` non-injected
+ * provider messages while preserving:
+ * - any injected CCEM system notices before/between those provider messages, and
+ * - any contiguous trailing injected CCEM system notices immediately following
+ *   the `boundaryCount`-th provider message that belong to an OLDER runtime
+ *   (i.e. `noticeRuntimeId !== activeRuntimeId`).
+ *
+ * Notices emitted by `activeRuntimeId` itself are excluded because that runtime's
+ * live/native replay already emits them.
+ */
+export function sliceSeedMessagesToProviderBoundary<
+  T extends { msgType: string; uuid?: string | null; content: unknown },
+>(
+  messages: T[],
+  boundaryCount: number,
+  activeRuntimeId?: string | null,
+): T[] {
+  const limit = Math.max(0, Math.floor(boundaryCount));
+  if (limit === 0 || messages.length === 0) {
+    return [];
+  }
+
+  const normalizedActiveRuntimeId = activeRuntimeId?.trim() || null;
+  const kept: T[] = [];
+  let providerSeen = 0;
+
+  for (let index = 0; index < messages.length; index += 1) {
+    const message = messages[index]!;
+    if (isInjectedCcemSystemNoticeMessage(message)) {
+      const noticeRuntimeId = extractCcemSystemNoticeRuntimeId(message.uuid);
+      // Legacy snapshots without an owner cannot attribute notices past
+      // the boundary. Keep their old prefix semantics.
+      if (providerSeen >= limit && (!normalizedActiveRuntimeId || !noticeRuntimeId)) break;
+      if (normalizedActiveRuntimeId && noticeRuntimeId === normalizedActiveRuntimeId) {
+        continue;
+      }
+      kept.push(message);
+      continue;
+    }
+
+    if (providerSeen >= limit) {
+      break;
+    }
+
+    kept.push(message);
+    providerSeen += 1;
+  }
+
+  return kept;
+}

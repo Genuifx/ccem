@@ -84,6 +84,10 @@ import type { RouterLaunchDraft } from '@ccem/core/browser';
 import { WorkspaceSidePanel, WorkspaceSidePanelContext, useWorkspaceSidePanelController, isFileTab, type WorkspaceSideTab } from '@/components/workspace/WorkspaceSidePanel';
 import { MemoryButton, useSharedMemory } from '@/components/workspace/SharedMemoryPanel';
 import { WorkspaceFileLinkContext } from '@/components/workspace/WorkspaceFileLinkContext';
+import {
+  WorkspaceSessionLinkContext,
+  type WorkspaceSessionLinkRequest,
+} from '@/components/workspace/WorkspaceSessionLinkContext';
 import { BrowserPanel } from '@/components/workspace/BrowserPanel';
 import { useNativeBrowserActivation } from '@/components/workspace/useNativeBrowserActivation';
 import { ComposerControls } from '@/components/workspace/ComposerControls';
@@ -144,11 +148,22 @@ import { cn, getProjectName, truncatePath } from '@/lib/utils';
 import {
   deleteCachedConversationDetail,
   fetchConversationDetail,
+  fetchUncappedWorkspaceHistorySessionsIsolated,
   fetchWorkspaceOverviewSnapshot,
   getCachedConversationDetail,
   invalidateHistoryCache,
   normalizeHistoryError,
 } from '@/features/conversations/historyData';
+import { mergeCcemSystemNotices } from '@/components/workspace/workspaceHistoryNoticeMerge';
+import {
+  buildNativeFallbackHistorySession,
+  canContinueWorkspaceHistorySession,
+  resolveFallbackHistorySession,
+} from '@/components/workspace/workspaceSessionJump';
+import {
+  countProviderSeedBoundaryMessages,
+  isForkableProviderMessageUuid,
+} from '@/components/workspace/transcriptIdentity';
 import type {
   ConversationContentBlock,
   ConversationMessageData,
@@ -510,6 +525,8 @@ interface WorkspaceProps {
   onPetOpenHandled?: () => void;
   sessionLinkRequest?: { id: number; link: string; navToken?: number } | null;
   onSessionLinkHandled?: () => void;
+  runtimeSessionRequest?: ({ id: number; navToken: number } & WorkspaceSessionLinkRequest) | null;
+  onRuntimeSessionHandled?: () => void;
   navigationCoordinator?: NavigationCoordinator;
   navigationBridgeRef?: MutableRefObject<WorkspaceNavigationBridge | null>;
   onRevealWorkspace?: () => void;
@@ -551,6 +568,8 @@ export function Workspace({
   navigationCoordinator,
   navigationBridgeRef,
   onRevealWorkspace,
+  runtimeSessionRequest = null,
+  onRuntimeSessionHandled,
 }: WorkspaceProps) {
   const { t } = useLocale();
   const {
@@ -1614,7 +1633,7 @@ export function Workspace({
           let providerHistory = options.prefetchedProviderHistory ?? null;
           let providerHistoryError: unknown = null;
           try {
-            if (!providerHistory) {
+            if (!session.nativeOnlyReadOnly && !providerHistory) {
               providerHistory = await fetchConversationDetail(session);
             }
           } catch (error) {
@@ -1651,6 +1670,15 @@ export function Workspace({
           }
           const nativeHistory = nativeHistoryResult.value;
           setHistoryEvents(nativeHistory?.events ?? []);
+          if (providerHasTranscript && providerHistory && nativeHistory?.messages.length) {
+            const mergedWithNotices = mergeCcemSystemNotices(
+              providerHistory.messages,
+              nativeHistory.messages,
+            );
+            if (mergedWithNotices !== providerHistory.messages) {
+              setMessages(mergedWithNotices);
+            }
+          }
           if (providerHasTranscript) {
             setHistoryTranscriptBackfillState('idle');
             return;
@@ -1679,6 +1707,7 @@ export function Workspace({
         if (hasNativeHistorySessionOption) {
           setHistoryEvents([]);
         }
+        if (session.nativeOnlyReadOnly) return;
         const { messages: msgs, segments: segs } = await fetchConversationDetail(session);
 
         if (requestSeq !== conversationRequestSeqRef.current) {
@@ -2505,6 +2534,7 @@ export function Workspace({
         historyMessages,
         replayBatch,
         seedBoundaryMessageCount,
+        session.runtime_id,
       );
 
       const current = liveSessionsByRuntimeIdRef.current[session.runtime_id];
@@ -3035,9 +3065,10 @@ export function Workspace({
         }
       };
 
-      const cachedDetail = options?.prefetchedDetail ?? getCachedConversationDetail(session);
+      const cachedDetail = session.nativeOnlyReadOnly ? null : options?.prefetchedDetail ?? getCachedConversationDetail(session);
       const nextReadOnly = Boolean(
         options?.readOnly
+        || session.nativeOnlyReadOnly
         || session.archived
         || isHiddenByArchive(archivedAtBySessionKeyRef.current, session),
       );
@@ -3323,6 +3354,7 @@ export function Workspace({
   const resolveSplitPaneForSession = useCallback(async (
     session: HistorySessionItem,
   ): Promise<string | null> => {
+    if (session.nativeOnlyReadOnly) return null;
     // In-memory first; then ONE native lookup (a full record scan) serves
     // both the restorable and the ended case.
     const existing = findLiveEntryForSession(session);
@@ -3507,7 +3539,7 @@ export function Workspace({
                 ? clampEffortToSupportedLevels(target.effort, supported)
                 : null;
             })(),
-            seedBoundaryMessageCount: target.seedMessages.length,
+            seedBoundaryMessageCount: countProviderSeedBoundaryMessages(target.seedMessages),
             routerLaunchDraft: null,
             resumeRouterFromRuntimeId: target.resumeRouterFromRuntimeId,
             codexMigrationProofToken,
@@ -3605,6 +3637,7 @@ export function Workspace({
     seedMessages: ConversationMessageData[],
   ): Promise<ComposerSubmitResult> => {
     const session = splitHistorySessionsRef.current[paneId];
+    if (session?.nativeOnlyReadOnly) return false;
     if (
       session
       && (session.archived || isHiddenByArchive(archivedAtBySessionKeyRef.current, session))
@@ -3909,6 +3942,126 @@ export function Workspace({
     sidebarSessions,
     t,
   ]);
+
+  const openSessionByRuntimeId = useCallback(async (target: WorkspaceSessionLinkRequest, token?: number) => {
+    const targetRuntimeId = target.runtimeId.trim();
+    if (!targetRuntimeId) {
+      toast.error(t('workspace.sessionLinkInvalid'));
+      return;
+    }
+    const navToken = token ?? navigationCoordinator?.beginNavigation();
+    const current = () => navToken === undefined || !navigationCoordinator || navigationCoordinator.isCurrent(navToken);
+    if (!current()) return;
+    const revealDestination = () => {
+      // A historical receipt may have more detail than the legacy one-line
+      // event in a live runtime. Back should reopen the view it came from.
+      if (token === undefined && workspaceModeRef.current === 'history' && navigationCoordinator) {
+        const { entries, index } = navigationCoordinator.getState();
+        const entry = entries[index];
+        if (entry?.kind === 'workspace' && entry.target.mode === 'session'
+          && entry.target.sessionKey === selectedKeyRef.current && !entry.target.forceHistory) {
+          navigationCoordinator.replaceCurrent({
+            kind: 'workspace', target: { ...entry.target, forceHistory: true },
+          }, navToken);
+        }
+      }
+      onRevealWorkspace?.();
+    };
+    // A worker may have ended since the card was rendered. Use the same
+    // authoritative snapshot and cancellation fence as ccem:// navigation.
+    const nativeSessions = await fetchAuthoritativeNativeSessions(current).catch(() => []);
+    if (!current()) return;
+    const matchingNativeSession = nativeSessions.find((session) =>
+      session.runtime_id === targetRuntimeId && (!target.provider || session.provider === target.provider),
+    ) ?? null;
+    if (matchingNativeSession && canRestoreWorkspaceLiveSession(matchingNativeSession)
+      && !isHiddenByArchive(archivedAtBySessionKeyRef.current, {
+        source: matchingNativeSession.provider,
+        id: matchingNativeSession.provider_session_id?.trim() || targetRuntimeId,
+        timestamp: Date.parse(matchingNativeSession.updated_at) || 0,
+      })) {
+      revealDestination();
+      selectNativeSessionSummary(matchingNativeSession, { navigationToken: navToken });
+      return;
+    }
+
+    const resolvedSource = target.provider
+      ?? (matchingNativeSession?.provider === 'claude'
+        || matchingNativeSession?.provider === 'codex'
+        || matchingNativeSession?.provider === 'agy'
+        ? matchingNativeSession.provider
+        : null);
+    const targetProviderSessionId = matchingNativeSession?.provider_session_id?.trim() || null;
+    const resolvedCodexIsolated = resolvedSource === 'codex' && matchingNativeSession
+      ? Boolean(matchingNativeSession.codex_isolated)
+      : null;
+    const resolvedProjectDir = matchingNativeSession?.project_dir?.trim()
+      || target.projectDir?.trim()
+      || null;
+
+    // A providerless runtime must never select a similarly named provider
+    // session or offer continuation using its runtime ID.
+    const fallbackMatch = matchingNativeSession && !targetProviderSessionId
+      ? null
+      : await resolveFallbackHistorySession(
+          {
+            runtimeId: targetRuntimeId,
+            providerSessionId: targetProviderSessionId,
+            source: resolvedSource,
+            codexIsolated: resolvedCodexIsolated,
+            projectDir: resolvedProjectDir,
+          },
+          {
+            sidebarSessions,
+            refreshSidebarSessions: () =>
+              refreshWorkspaceData({
+                force: true,
+                silent: true,
+                includeSelectedConversation: false,
+              }),
+            loadArchivedSessions: () => getArchivedSessions(),
+            loadUncappedHistorySessions: () => fetchUncappedWorkspaceHistorySessionsIsolated(),
+          },
+        );
+
+    if (!current()) return;
+    const session = fallbackMatch?.session ?? (matchingNativeSession && resolvedSource
+      ? buildNativeFallbackHistorySession(matchingNativeSession, resolvedSource, getProjectName(matchingNativeSession.project_dir))
+      : null);
+    if (!session) {
+      toast.error(t('workspace.sessionLinkNotFound'));
+      return;
+    }
+    revealDestination();
+    await handleSelect(session, {
+      forceHistory: true,
+      skipLiveCheck: true,
+      retainSession: true,
+      nativeHistorySession: matchingNativeSession,
+      navigationToken: navToken,
+      readOnly: Boolean(session.nativeOnlyReadOnly || session.archived || isHiddenByArchive(archivedAtBySessionKeyRef.current, session)),
+    });
+  }, [
+    fetchAuthoritativeNativeSessions,
+    handleSelect,
+    navigationCoordinator,
+    onRevealWorkspace,
+    refreshWorkspaceData,
+    selectNativeSessionSummary,
+    sidebarSessions,
+    t,
+  ]);
+
+  const sessionLinkTarget = useMemo(
+    () => ({ openSession: openSessionByRuntimeId }),
+    [openSessionByRuntimeId],
+  );
+
+  useEffect(() => {
+    if (!runtimeSessionRequest) return;
+    onRuntimeSessionHandled?.();
+    void openSessionByRuntimeId(runtimeSessionRequest, runtimeSessionRequest.navToken);
+  }, [onRuntimeSessionHandled, openSessionByRuntimeId, runtimeSessionRequest]);
 
   useEffect(() => {
     if (!sessionLinkRequest) {
@@ -4644,8 +4797,8 @@ export function Workspace({
       return false;
     }
 
-    // DSH sessions are read-only — never allow continuation in Workspace.
-    if (selectedSession.source === 'dsh') {
+    // DSH and native-only fallback sessions are read-only — never allow continuation in Workspace.
+    if (selectedSession.source === 'dsh' || selectedSession.nativeOnlyReadOnly) {
       return false;
     }
 
@@ -4767,7 +4920,7 @@ export function Workspace({
                 ? clampEffortToSupportedLevels(historyEffort, supported)
                 : null;
             })(),
-            seedBoundaryMessageCount: messages.length,
+            seedBoundaryMessageCount: countProviderSeedBoundaryMessages(messages),
             routerLaunchDraft,
             resumeRouterFromRuntimeId,
             codexMigrationProofToken,
@@ -4991,7 +5144,7 @@ export function Workspace({
         providerSessionId: request.providerSessionId,
         forkFromMessageId: request.forkFromMessageId,
         effort: request.effort ?? null,
-        seedBoundaryMessageCount: request.seedMessages.length,
+        seedBoundaryMessageCount: countProviderSeedBoundaryMessages(request.seedMessages),
       });
       forkContext?.onSummary?.(summary);
       const keepFocus = forkContext?.isStillCurrent?.() ?? true;
@@ -5033,10 +5186,15 @@ export function Workspace({
   // callback handed to memoized bubbles must stay identity-stable.
   const handleForkHistoryTurnImpl = useRef<(message: ConversationMessageData) => void>(() => {});
   handleForkHistoryTurnImpl.current = (message: ConversationMessageData) => {
-    if (!selectedSession || selectedSession.source !== 'claude' || !selectedSession.project) {
+    if (
+      !selectedSession
+      || !canContinueWorkspaceHistorySession(selectedSession)
+      || selectedSession.source !== 'claude'
+      || !selectedSession.project
+    ) {
       return;
     }
-    if (!message.uuid || message.uuid.startsWith('assistant-turn-')) {
+    if (!isForkableProviderMessageUuid(message.uuid)) {
       return;
     }
     // Bubbles render merged/windowed messages; match by uuid against the raw
@@ -5175,7 +5333,7 @@ export function Workspace({
   const isSelectedHistoryArchived = Boolean(selectedSession?.archived)
     || Boolean(selectedSession && isHiddenByArchive(archivedAtBySessionKey, selectedSession));
   const isSelectedHistoryReadOnly = isSelectedHistoryArchived || selectedHistoryReadOnly;
-  const selectedHistorySupportsInline = selectedSession?.source !== 'opencode' && !isSelectedHistoryReadOnly;
+  const selectedHistorySupportsInline = canContinueWorkspaceHistorySession(selectedSession) && !isSelectedHistoryReadOnly;
 
   useEffect(() => {
     if (workspaceMode !== 'live' || !activeLiveEntry) {
@@ -5548,7 +5706,7 @@ export function Workspace({
             data-ccem-archived-readonly="true"
             className="shrink-0 border-t border-border/40 bg-muted/20 px-4 py-2.5 text-center text-xs text-muted-foreground"
           >
-            {t('navigation.archivedReadOnlyHint')}
+            {t(selectedSession.nativeOnlyReadOnly ? 'navigation.nativeReadOnlyHint' : 'navigation.archivedReadOnlyHint')}
           </div>
         ) : (
         <WorkspaceSessionComposer
@@ -5574,7 +5732,13 @@ export function Workspace({
             && !isResumingHistorySession
           }
           isSubmitting={isResumingHistorySession}
-          submitLabel={selectedHistorySupportsInline ? t('workspace.composeSend') : t('workspace.openCodeWeb')}
+          submitLabel={
+            selectedHistorySupportsInline
+              ? t('workspace.composeSend')
+              : selectedSession.source === 'opencode'
+                ? t('workspace.openCodeWeb')
+                : t('workspace.composeSend')
+          }
           loadingLabel={t('common.loading')}
           provider={historyProvider}
           installedSkills={workspaceInstalledSkills}
@@ -6336,6 +6500,7 @@ export function Workspace({
   return (
     <WorkspaceSidePanelContext.Provider value={userSidePanel}>
     <WorkspaceFileLinkContext.Provider value={fileLinkTarget}>
+    <WorkspaceSessionLinkContext.Provider value={sessionLinkTarget}>
     <div className="flex h-full flex-col">
       <div
         ref={browserLayoutRef}
@@ -6582,7 +6747,7 @@ export function Workspace({
                           <WorkspaceSplitHistoryPane
                             session={historySession}
                             initialControls={splitHistoryPaneControls[paneId]}
-                            readOnly={Boolean(historySession.archived) || isHiddenByArchive(archivedAtBySessionKey, historySession)}
+                            readOnly={Boolean(historySession.nativeOnlyReadOnly || historySession.archived) || isHiddenByArchive(archivedAtBySessionKey, historySession)}
                             agyModels={agyModels}
                             agyModelsLoading={agyModelsLoading}
                             onRefreshAgyModels={handleRefreshAgyModels}
@@ -6696,6 +6861,7 @@ export function Workspace({
       <ClaudeRuntimeRequiredDialog open={claudeRuntimeRequired} onOpenChange={setClaudeRuntimeRequired} />
       <AgyAuthRequiredDialog open={agyAuthRequired} onOpenChange={setAgyAuthRequired} />
     </div>
+    </WorkspaceSessionLinkContext.Provider>
     </WorkspaceFileLinkContext.Provider>
     </WorkspaceSidePanelContext.Provider>
   );
