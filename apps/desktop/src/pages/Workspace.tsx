@@ -1,9 +1,11 @@
 import {
+  type ComponentProps,
   type MutableRefObject,
   type PointerEvent as ReactPointerEvent,
   Suspense,
   lazy,
   useCallback,
+  useDeferredValue,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -528,6 +530,14 @@ interface PendingSelectionSnapshot {
   isLoadingMessages: boolean;
   historyTranscriptBackfillState: WorkspaceTranscriptBackfillState;
   openedArchivedSession: HistorySessionItem | null;
+}
+
+// Keep tree sorting, row menus and scroll-to-selection out of the urgent
+// conversation render. Defer inside the child so only the tree renders twice.
+function WorkspaceProjectTree(props: ComponentProps<typeof ProjectTree>) {
+  const deferred = useDeferredValue(props);
+  // Resize, menu actions and updates to the current session stay immediate.
+  return <ProjectTree {...(deferred.selectedKey === props.selectedKey ? props : deferred)} />;
 }
 
 export function Workspace({
@@ -6365,7 +6375,7 @@ export function Workspace({
             data-ccem-workspace-shell="true"
             className="workspace-main-container flex min-h-0 min-w-0 flex-1 overflow-hidden"
           >
-            <ProjectTree
+            <WorkspaceProjectTree
               sessions={treeSessions}
               headerEntry={leadSidebar}
               focusedProjectPath={skillsWorkingDir}

@@ -118,16 +118,22 @@ test('window count respects the buffer, the tail floor and clamps at the top', a
     assert.equal(mod.computeNextTopWindowCount({ ...base, scrollTop: 8 * 600 }), 0);
     // One median row past the buffer hides exactly one row.
     assert.equal(mod.computeNextTopWindowCount({ ...base, scrollTop: 8 * 600 + 120 }), 1);
-    // Never below the min-rendered floor: 400 - 24 = 376 max.
+    // Never below the min-rendered floor: 400 - 8 = 392 max.
     assert.equal(
       mod.computeNextTopWindowCount({ ...base, scrollTop: 10_000_000 }),
-      376,
+      392,
     );
+    // Tall tool results should release offscreen rows even with only
+    // 24 messages. A short transcript still keeps the full pixel buffer.
+    const tail = itemKeys.slice(0, 24);
+    assert.equal(mod.computeNextTopWindowCount({ ...base, itemKeys: tail, scrollTop: 24 * 120 - 600 }), 0);
+    tail.forEach(key => heightCache.heights.set(key, 1500));
+    assert.equal(mod.computeNextTopWindowCount({ ...base, itemKeys: tail, scrollTop: 24 * 1500 - 600 }), 16);
     // A tiny list never windows at all.
     assert.equal(mod.computeNextTopWindowCount({
       ...base,
       scrollTop: 10_000_000,
-      itemKeys: itemKeys.slice(0, 10),
+      itemKeys: itemKeys.slice(0, 8),
     }), 0);
   });
 });
@@ -137,7 +143,7 @@ test('window count and spacer use the same cumulative-height model', async () =>
     const itemKeys = Array.from({ length: 400 }, (_, index) => `k${index}`);
     const heightCache = mod.createTranscriptItemHeightCache();
     // The first 180 rows are tall, while a majority of the full list is short.
-    // A median-only count estimate would clamp to 376 hidden rows even though
+    // A median-only count estimate would clamp to 392 hidden rows even though
     // their real spacer extends far below the reading position, creating a
     // large blank viewport when the user scrolls upward.
     itemKeys.forEach((key, index) => heightCache.heights.set(key, index < 180 ? 250 : 47));
@@ -159,7 +165,7 @@ test('window count and spacer use the same cumulative-height model', async () =>
     assert.equal(hiddenCount, 177);
     assert.ok(spacer <= hideablePx, 'hidden prefix ends above the viewport buffer');
     assert.ok(spacer + nextHeight > hideablePx, 'the next row would enter the buffer');
-    assert.notEqual(hiddenCount, 376, 'never clamp from an unrelated short-row median');
+    assert.notEqual(hiddenCount, 392, 'never clamp from an unrelated short-row median');
   });
 });
 

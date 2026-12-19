@@ -888,15 +888,6 @@
   background-color: hsl(var(--border));
 }
 
-/* === Page Transition === */
-@keyframes page-enter {
-  from { opacity: 0; transform: translateY(16px); }
-  to { opacity: 1; transform: translateY(0); }
-}
-.page-transition-enter {
-  animation: page-enter var(--duration-base) var(--ease-decelerate) backwards;
-}
-
 /* BrowserPanel reserves an AppKit/Win32 child-view rectangle from its DOMRect. The workspace's
    entry transforms otherwise move and scale that rectangle without changing the native parent
    view, so opening Mode 2 during the animation can place CEF outside the host window. */
@@ -3091,7 +3082,6 @@ html[data-native-browser-hole='true'] [data-ccem-native-browser-viewport]::befor
   -webkit-backdrop-filter: blur(calc(var(--glass-sidebar-blur) + 6px)) saturate(var(--glass-sidebar-saturate)) !important;
 }
 
-:root[data-performance-mode='reduced'] .page-transition-enter,
 :root[data-performance-mode='reduced'] .card-stagger,
 :root[data-performance-mode='reduced'] .status-running,
 :root[data-performance-mode='reduced'] .status-error,

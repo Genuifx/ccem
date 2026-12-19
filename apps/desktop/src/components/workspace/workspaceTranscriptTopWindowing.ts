@@ -14,8 +14,9 @@
 
 /** Items more than this many viewports above the scroll top can collapse. */
 export const TOP_WINDOWING_VIEWPORTS_ABOVE = 8;
-/** Never window below this many rendered items (tail safety floor). */
-export const TOP_WINDOWING_MIN_RENDERED_ITEMS = 24;
+// The pixel buffer still spans eight viewports. A single tool response can
+// exceed that by itself, so avoid retaining dozens of tall rows as a floor.
+export const TOP_WINDOWING_MIN_RENDERED_ITEMS = 8;
 /** Fallback item height before any measurement (typical message row). */
 export const TOP_WINDOWING_DEFAULT_ITEM_HEIGHT = 72;
 

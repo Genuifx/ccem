@@ -33,6 +33,30 @@ test.after(async () => {
   await disposeHarness();
 });
 
+for (const hidden of [false, true]) {
+  test(`tab changes and history traversal render at full opacity immediately (hidden=${hidden})`, async (t) => {
+    resetHarness();
+    Object.defineProperty(document, 'hidden', { configurable: true, value: hidden });
+    t.after(() => { delete document.hidden; });
+    const unmount = mountApp(query('#root'));
+    t.after(async () => { unmount(); await settle(); });
+    await settle();
+    const assertInstant = (tab) => {
+      const page = query('[data-motion-page]');
+      assert.equal(page.dataset.motionPage, tab);
+      assert.equal(page.style.opacity, '');
+      assert.equal(page.style.visibility, '');
+      assert.equal(page.style.transform, '');
+    };
+    navMenuTo('settings');
+    assertInstant('settings');
+    click('[data-testid="nav-history-back"]');
+    assertInstant('workspace');
+    click('[data-testid="nav-history-forward"]');
+    assertInstant('settings');
+  });
+}
+
 test('Real App + Workspace: #1 rapid double-Back, #3 cancel in-flight history rollback, #5 stopped live downgrade, #12 focus=history persistence', async (t) => {
   resetHarness();
   const sA = { id: 'sess-a', source: 'claude', display: 'Session A', timestamp: 3000, project: '/repo/a', projectName: 'a' };
@@ -1544,6 +1568,15 @@ test('v3 perf: optimistic Back/Forward across live & cached history with stalled
   for (const ch of ['a', 'b', 'c', 'd', 'e']) {
     click(`[data-testid="tree-select-claude:perf-${ch}"]`);
     await settle();
+    if (ch === 'b') {
+      const liveA = query('[data-testid="native-view-rt-perf-live-1"]');
+      assert.ok(liveA.closest('.hidden'));
+      navMenuTo('settings');
+      click('[data-testid="nav-history-back"]');
+      await settle();
+      assert.equal(query('[data-testid="native-view-rt-perf-live-1"]'), liveA);
+      assert.ok(liveA.closest('.hidden'), 'returning to the workspace lays out only the selected conversation');
+    }
   }
   assert.equal(query('[data-testid="history-detail"]')?.dataset.sessionKey, 'claude:perf-e');
 
@@ -1579,10 +1612,15 @@ test('v3 perf: optimistic Back/Forward across live & cached history with stalled
   click('[data-testid="nav-history-back"]'); // C -> B (live)
   assert.equal(query('[data-testid="native-view-rt-perf-live-2"]')?.dataset.visible, 'true', 'v3: C->live B switches synchronously');
 
+  const liveB = query('[data-testid="native-view-rt-perf-live-2"]');
   click('[data-testid="nav-history-back"]'); // B -> A (live)
+  assert.ok(liveB.closest('.hidden'), 'B keeps its DOM but leaves the layout');
+  assert.equal(query('[data-testid="native-view-rt-perf-live-1"]').closest('.hidden'), null);
   assert.equal(query('[data-testid="native-view-rt-perf-live-1"]')?.dataset.visible, 'true', 'v3: live B->live A switches synchronously');
 
   click('[data-testid="nav-history-forward"]'); // A -> B (live)
+  assert.equal(query('[data-testid="native-view-rt-perf-live-2"]'), liveB);
+  assert.equal(liveB.closest('.hidden'), null);
   assert.equal(query('[data-testid="native-view-rt-perf-live-2"]')?.dataset.visible, 'true');
 
   click('[data-testid="nav-history-forward"]'); // B -> C (cached history)

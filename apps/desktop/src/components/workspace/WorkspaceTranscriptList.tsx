@@ -419,7 +419,7 @@ export const WorkspaceTranscriptList = memo(function WorkspaceTranscriptList({
   // one commit. Start with a generous tail before measuring anything, then let
   // the normal scroll window choose its measured buffer. Never skip a detached
   // reader's anchor, including when switching back to a hidden session.
-  const initialTailSize = 2 * TOP_WINDOWING_MIN_RENDERED_ITEMS;
+  const initialTailSize = 48;
   const largePrepend = displayItems.length - committedItemCountRef.current > initialTailSize;
   const startAtTail = enableTopWindowing && followTail && isVisible && largePrepend;
   const topWindowCount = startAtTail

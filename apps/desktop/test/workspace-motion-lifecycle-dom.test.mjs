@@ -11,7 +11,6 @@ const desktopDir = path.resolve(import.meta.dirname, '..');
 const workspaceDir = 'components/workspace/';
 const motionCases = [
   ['transcript', `${workspaceDir}WorkspaceTranscriptList.tsx`, 'listRef'],
-  ['page', 'App.tsx', 'appPageMotionRef'],
   ['attention', `${workspaceDir}WorkspaceNativeSessionView.tsx`, 'attentionPanelRef'],
   ['composer attention', `${workspaceDir}WorkspaceSessionComposer.tsx`, 'composerShellRef', 0],
   ['attachments', `${workspaceDir}WorkspaceSessionComposer.tsx`, 'composerShellRef', 1],
@@ -105,7 +104,6 @@ async function mountEffect(motionCase, { reduced = false, windowSize = Infinity,
     const previousMotionKeysRef = React.useRef([]);
     const hasHydratedMotionRef = React.useRef(false);
     const hasHydratedChatMotionRef = React.useRef(false);
-    const hasAnimatedAppPageRef = React.useRef(false);
     const previousAttachmentIdsRef = React.useRef([]);
     const displayItems = [...prefix, ...Array.from({ length: count }, (_, index) => `row-${index}`)]
       .map((key) => ({ key }));
@@ -118,7 +116,6 @@ async function mountEffect(motionCase, { reduced = false, windowSize = Infinity,
         return result;
       },
       listRef: rootRef,
-      appPageMotionRef: rootRef,
       chatMotionRef: rootRef,
       attentionPanelRef: rootRef,
       composerShellRef: rootRef,
@@ -130,11 +127,9 @@ async function mountEffect(motionCase, { reduced = false, windowSize = Infinity,
       previousMotionKeysRef,
       hasHydratedMotionRef,
       hasHydratedChatMotionRef,
-      hasAnimatedAppPageRef,
       previousAttachmentIdsRef,
       displayItems,
       displayItemTailSignal: `${displayItems.length}:${displayItems.at(-1)?.key}`,
-      startupReady: true,
       activeTab: `page-${revision}`,
       showTmuxNotice: false,
       legacyOpen,
@@ -220,32 +215,6 @@ test('background legacy channel switches clear an interrupted foreground entranc
   assert.equal(mounted.pendingEntrances().length, 0, 'the old channel animation cannot resume after the switch');
   assertVisible(mounted.container.querySelector('[data-chat-platform-active]'));
   assertVisible(mounted.container.querySelector('[data-chat-platform-panel]'));
-});
-
-test('background page navigation is fully visible without advancing the animation clock', async (t) => {
-  const mounted = await mountEffect(motionCases[1], { pageHidden: true });
-  t.after(() => mounted.unmount());
-  for (const revision of [1, 2]) {
-    mounted.render({ count: 1, revision });
-    assert.equal(mounted.pendingEntrances().length, 0, 'background navigation creates no suspended entrance');
-    assert.equal(mounted.container.firstChild.style.opacity, '');
-    assertVisible(mounted.container.firstChild);
-  }
-});
-
-test('background navigation clears an interrupted foreground page entrance', async (t) => {
-  const mounted = await mountEffect(motionCases[1]);
-  t.after(() => mounted.unmount());
-  assert.equal(mounted.pendingEntrances().length, 0, 'the first page needs no entrance animation');
-  assertVisible(mounted.container.firstChild);
-  mounted.render({ count: 1, revision: 2 });
-  mounted.advance(0.3);
-  assert.notEqual(mounted.container.firstChild.style.opacity, '');
-  Object.defineProperty(document, 'hidden', { configurable: true, value: true });
-  mounted.render({ count: 1, revision: 3 });
-  assert.equal(mounted.pendingEntrances().length, 0);
-  assert.equal(mounted.container.firstChild.style.opacity, '');
-  assertVisible(mounted.container.firstChild);
 });
 
 for (const motionCase of motionCases) {

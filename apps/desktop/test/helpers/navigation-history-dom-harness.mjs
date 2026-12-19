@@ -307,13 +307,6 @@ const stubs = {
       };
     }
   `,
-  '@/lib/gsapMotion': `
-    export const useGSAP = () => {};
-    export const shouldReduceMotion = () => true;
-    export const clearMotionProps = () => {};
-    export const gsap = { set() {}, to() {}, fromTo() {}, killTweensOf() {} };
-    export const ccemMotion = { duration: { base: 0, handoff: 0, quick: 0 }, ease: { standard: 'none' } };
-  `,
   '@/components/NativeBackgroundTaskAppGuard': `
     export const NativeBackgroundTaskAppGuardProvider = ({ children }) => children;
     export const useNativeBackgroundTaskAppGuard = () => ({ requestQuit() {} });

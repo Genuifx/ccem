@@ -31,7 +31,6 @@ import { LocaleProvider, useLocale } from '@/locales';
 import { shallow } from 'zustand/shallow';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { scheduleAfterFirstPaint } from '@/lib/idle';
-import { ccemMotion, clearMotionProps, gsap, shouldReduceMotion, useGSAP } from '@/lib/gsapMotion';
 import { StartupSplash } from '@/components/layout/StartupSplash';
 import { useStartup } from '@/hooks/useStartup';
 import type { PetOpenSessionRequest } from '@/types/pet';
@@ -137,8 +136,6 @@ function AppContent() {
   const [petOpenRequest, setPetOpenRequest] = useState<(PetOpenSessionRequest & { navToken?: number }) | null>(null);
   const [workspaceSessionLinkRequest, setWorkspaceSessionLinkRequest] = useState<{ id: number; link: string; navToken?: number } | null>(null);
   const [workspaceComposeSeed, setWorkspaceComposeSeed] = useState<{ id: number; value: string; navToken?: number } | null>(null);
-  const appPageMotionRef = useRef<HTMLDivElement | null>(null);
-  const hasAnimatedAppPageRef = useRef(false);
   const lastFocusSyncAtRef = useRef(0);
   const launchInFlightRef = useRef<Set<string>>(new Set());
   const workspaceNavBridgeRef = useRef<WorkspaceNavigationBridge | null>(null);
@@ -450,39 +447,6 @@ function AppContent() {
       setStartupSplashVisible(true);
     }
   }, [startupReady]);
-
-  useGSAP(() => {
-    const page = appPageMotionRef.current;
-    if (!startupReady || !page) {
-      return;
-    }
-
-    // The splash owns the startup transition. Draw the first page directly
-    // underneath it, without a second full-window fade or suspended ticker.
-    if (!hasAnimatedAppPageRef.current || shouldReduceMotion() || document.hidden) {
-      clearMotionProps(page);
-      hasAnimatedAppPageRef.current = true;
-      return;
-    }
-
-    gsap.killTweensOf(page);
-    gsap.fromTo(
-      page,
-      {
-        autoAlpha: 0.72,
-        y: 8,
-        scale: 0.998,
-      },
-      {
-        autoAlpha: 1,
-        y: 0,
-        scale: 1,
-        duration: ccemMotion.duration.base,
-        ease: ccemMotion.ease.standard,
-        clearProps: 'opacity,visibility,transform',
-      },
-    );
-  }, { dependencies: [activeTab, startupReady], scope: appPageMotionRef, revertOnUpdate: true });
 
   const openWorkspaceCronCreate = useCallback(() => {
     const navToken = navigationCoordinator.beginNavigation();
@@ -925,7 +889,6 @@ function AppContent() {
               fullBleed={isFullBleedTab}
             >
               <div
-                ref={appPageMotionRef}
                 data-motion-page={activeTab}
                 className={isFullBleedTab ? 'h-full w-full' : 'w-full min-w-0'}
               >
