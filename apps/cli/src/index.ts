@@ -162,12 +162,9 @@ const buildShellEnvCommands = (envName: string | undefined, env: EnvConfig): str
   );
 };
 
-// 确保配置目录存在
-ensureCcemDir();
-
-const config = new Conf({
+const openConfig = () => new Conf({
   projectName: 'claude-code-env-manager',
-  cwd: getCcemConfigDir(),  // 使用新路径
+  cwd: ensureCcemDir(),
   defaults: {
     registries: {
       [OFFICIAL_ENV_NAME]: DEFAULT_OFFICIAL_ENV,
@@ -175,6 +172,13 @@ const config = new Conf({
     current: OFFICIAL_ENV_NAME,
     defaultMode: null as string | null
   }
+});
+
+// 定时任务列表不使用环境配置。等 Commander 解析完命令再决定是否创建配置或修改目录权限。
+let config: ReturnType<typeof openConfig>;
+program.hook('preAction', (_, action) => {
+  if (action.parent?.name() === 'cron' && action.name() === 'list') return;
+  config = openConfig();
 });
 
 type DesktopCommandJsonOption = {

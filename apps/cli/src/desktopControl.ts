@@ -134,6 +134,8 @@ export function requireReportBackCapability(health: unknown): void {
 }
 
 export interface RequestDesktopControlOptions {
+  /** Read-only callers still reject dead owners but leave the descriptor intact. */
+  preserveStaleDescriptor?: boolean;
   /** AbortSignal provided by the caller. */
   signal?: AbortSignal;
   /** Per-request timeout in milliseconds. Defaults to 5000ms. */
@@ -363,6 +365,7 @@ function isDescriptor(value: unknown): value is DesktopControlDescriptor {
 
 export function resolveDesktopControlDescriptor(
   descriptorPath = getDesktopControlDescriptorPath(),
+  options: Pick<RequestDesktopControlOptions, 'preserveStaleDescriptor'> = {},
 ): DesktopControlDescriptor {
   if (!fs.existsSync(descriptorPath)) {
     throw new Error(`CCEM Desktop control endpoint not found at ${descriptorPath}. Start CCEM Desktop first.`);
@@ -381,7 +384,7 @@ export function resolveDesktopControlDescriptor(
   // Verify desktop process is still alive (prevents stale descriptors).
   const pid = readPid(parsed.pid);
   if (pid !== null && !isPidAlive(pid)) {
-    const cleanedUp = safeRemoveStaleDescriptor(descriptorPath);
+    const cleanedUp = !options.preserveStaleDescriptor && safeRemoveStaleDescriptor(descriptorPath);
     throw new StaleDesktopControlDescriptorError({
       reason: 'dead-pid',
       descriptorPath,
@@ -401,19 +404,19 @@ export async function requestDesktopControl<T = unknown>(
 ): Promise<T> {
   const descriptorPath = getDesktopControlDescriptorPath();
   const hasInjectedDescriptor = isDescriptor(descriptorOrOptions);
-  const descriptor = hasInjectedDescriptor
-    ? descriptorOrOptions
-    : resolveDesktopControlDescriptor(descriptorPath);
   const options = hasInjectedDescriptor
     ? maybeOptions
     : ((descriptorOrOptions as RequestDesktopControlOptions | undefined) ?? maybeOptions ?? {});
+  const descriptor = hasInjectedDescriptor
+    ? descriptorOrOptions
+    : resolveDesktopControlDescriptor(descriptorPath, options);
   const timeoutMs = options.timeoutMs ?? options.fetchTimeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS;
   const pid = readPid(descriptor.pid);
 
   validateLoopbackEndpoint(descriptor.endpoint);
 
   if (pid !== null && !isPidAlive(pid)) {
-    const cleanedUp = hasInjectedDescriptor ? false : safeRemoveStaleDescriptor(descriptorPath);
+    const cleanedUp = !hasInjectedDescriptor && !options.preserveStaleDescriptor && safeRemoveStaleDescriptor(descriptorPath);
     throw new StaleDesktopControlDescriptorError({
       reason: 'dead-pid',
       descriptorPath,

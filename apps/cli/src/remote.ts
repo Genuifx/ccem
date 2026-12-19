@@ -9,11 +9,6 @@ import {
   normalizeEnvConfig,
 } from '@ccem/core';
 
-const config = new Conf({
-  projectName: 'claude-code-env-manager',
-  cwd: getCcemConfigDir(),  // 使用统一的配置目录
-});
-
 /**
  * Remote response encryption envelope.
  *
@@ -334,6 +329,10 @@ export const loadFromRemote = async (url: string, key: string, secret: string): 
   }
 
   // 5. 导入到本地
+  const config = new Conf({
+    projectName: 'claude-code-env-manager',
+    cwd: getCcemConfigDir(),
+  });
   const registries = config.get('registries') as Record<string, EnvConfig> | undefined;
   assertOfficialEnvironmentInvariant(registries);
   const existingNames = new Set(Object.keys(registries));

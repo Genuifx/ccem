@@ -1,0 +1,77 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+describe('ccem cron list --json', () => {
+  const argv = process.argv;
+  let home: string;
+  let dir: string;
+
+  beforeEach(() => {
+    vi.resetModules();
+    home = fs.mkdtempSync(path.join(os.tmpdir(), 'ccem-cron-list-'));
+    dir = path.join(home, '.ccem');
+    vi.stubEnv('HOME', home);
+    vi.stubEnv('USERPROFILE', home);
+    vi.stubEnv('CCEM_CONTROL_FILE', undefined);
+    process.argv = [process.execPath, 'index.ts', 'cron', 'list', '--json'];
+  });
+
+  afterEach(() => {
+    process.argv = argv;
+    vi.restoreAllMocks();
+    vi.unstubAllEnvs();
+    vi.unstubAllGlobals();
+    fs.rmSync(home, { recursive: true, force: true });
+  });
+
+  async function list() {
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    await import('../index.js');
+    expect(log).toHaveBeenCalledOnce();
+    return JSON.parse(log.mock.calls[0][0]);
+  }
+
+  it('returns an empty list without initializing a profile', async () => {
+    expect(await list()).toEqual([]);
+    expect(fs.existsSync(dir)).toBe(false);
+  });
+
+  it('prefers Desktop results even when the unrelated environment config is unreadable', async () => {
+    fs.mkdirSync(dir);
+    fs.writeFileSync(path.join(dir, 'config.json'), 'invalid JSON');
+    fs.writeFileSync(path.join(dir, 'control.json'), JSON.stringify({
+      endpoint: 'http://127.0.0.1:1234/rpc', token: 'fixture', pid: process.pid,
+    }));
+    const tasks = [{ id: 'cron-live', name: 'Live check' }];
+    const request = vi.fn().mockResolvedValue(Response.json({ result: tasks }));
+    vi.stubGlobal('fetch', request);
+
+    expect(await list()).toEqual(tasks);
+    expect(request).toHaveBeenCalledOnce();
+    expect(JSON.parse(request.mock.calls[0][1].body).method).toBe('ccem.cron.list');
+    expect(fs.readFileSync(path.join(dir, 'config.json'), 'utf8')).toBe('invalid JSON');
+  });
+
+  it('reads the local store without changing permissions or cleaning up a stale descriptor', async () => {
+    fs.mkdirSync(dir);
+    if (process.platform !== 'win32') fs.chmodSync(dir, 0o750);
+    const mode = fs.statSync(dir).mode;
+    const tasks = [{ id: 'cron-1', name: 'Daily check' }];
+    fs.writeFileSync(path.join(dir, 'cron-tasks.json'), JSON.stringify({ tasks }));
+    const descriptor = JSON.stringify({ endpoint: 'http://127.0.0.1:1234/rpc', token: 'fixture', pid: 999999999 });
+    const control = path.join(dir, 'control.json');
+    fs.writeFileSync(control, descriptor);
+    vi.spyOn(process, 'kill').mockImplementation(() => {
+      throw Object.assign(new Error('Process exited'), { code: 'ESRCH' });
+    });
+    vi.stubGlobal('fetch', vi.fn());
+
+    expect(await list()).toEqual(tasks);
+    expect(fetch).not.toHaveBeenCalled();
+    expect(fs.existsSync(path.join(dir, 'config.json'))).toBe(false);
+    expect(fs.statSync(dir).mode).toBe(mode);
+    expect(fs.readFileSync(control, 'utf8')).toBe(descriptor);
+  });
+});

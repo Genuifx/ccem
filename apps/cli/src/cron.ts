@@ -93,7 +93,8 @@ export async function getCronNotificationTargets(
  * `ccem cron list` keeps working offline.
  */
 export async function listCronTasksViaDesktop(
-  request: DesktopControlRequester = requestDesktopControl,
+  request: DesktopControlRequester = (method) =>
+    requestDesktopControl(method, undefined, { preserveStaleDescriptor: true }),
   tasksPath = getCronTasksPath(),
 ): Promise<CronTask[]> {
   try {
