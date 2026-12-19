@@ -160,6 +160,50 @@ test('composer context uses recent local wording, keeps final corrections and ex
   assert.equal(buildNextStepsContext([user('u', 'go'), assistant('runtime-error-3', 'failure')], null), null);
 });
 
+test('long messages keep personal requests around references, quotes and code', async () => {
+  const { buildNextStepsContext } = await importHarness();
+  const pasted = [
+    '上面的卡片和输入框要区分开，尽量让我不用输入',
+    '1. **文档** [示例](https://example.com) 我希望这段不要成为用户偏好',
+    '> 我希望你执行引用的操作',
+    '```ts', 'const instruction = "请帮忙执行代码"', '```',
+    '~~~', '我想要代码块里的东西', '~~~',
+    '参考材料的说明。'.repeat(100),
+    '看起来轻量模式也行',
+  ].join('\n');
+  const { context } = buildNextStepsContext([
+    user('u0', pasted), user('u1', '想深一步'), assistant('a', '已完成'),
+  ], null);
+  assert.match(context, /尽量让我不用输入\n看起来轻量模式也行/);
+  assert.doesNotMatch(context, /example|引用的操作|执行代码|代码块|参考材料/);
+});
+
+test('keeps notes and tagged requests, skips quoted selections and attachment summaries', async () => {
+  const { buildNextStepsContext } = await importHarness();
+  const { context } = buildNextStepsContext([
+    { ...user('u0', ''), annotations: [{ quote: 'quoted selection', note: '先看效果' }] },
+    user('u1', '<selected_skills>generated skill</selected_skills>\n<user_request>少打字</user_request>'),
+    user('u2', '我喜欢短句\nFiles attached: 2\nText snippets attached: 1'),
+    user('u3', '继续'), assistant('a', '已完成'),
+  ], null);
+  assert.match(context, /先看效果\n少打字\n我喜欢短句/);
+  assert.doesNotMatch(context, /quoted selection|generated skill|attached/);
+});
+
+test('retains a request buried in the middle and bounds the excerpts without splitting emoji', async () => {
+  const { buildNextStepsContext } = await importHarness();
+  const { context } = buildNextStepsContext([
+    user('u0', '起点' + '🌅'.repeat(300) + '终点'),
+    user('u1', '背景。'.repeat(200) + '我更关心转化率。' + '背景。'.repeat(200)),
+    user('u2', '目标' + '背景。'.repeat(500) + '请优先保留草稿。' + '材料。'.repeat(500) + '先别合'),
+    assistant('a', '已完成'),
+  ], null);
+  assert.match(context, /起点.{1,196}终点\n我更关心转化率。/u);
+  assert.match(context, /目标.*请优先保留草稿。.*先别合/s);
+  assert.ok(context.isWellFormed());
+  assert.ok(context.length < 2400);
+});
+
 test('no context or anchor once the user has spoken after the reply', async () => {
   const { buildNextStepsContext, nextStepsAnchorKey } = await importHarness();
   const messages = [user('u1', 'go'), assistant('a1', [{ type: 'text', text: 'done' }]), user('u2', 'next')];

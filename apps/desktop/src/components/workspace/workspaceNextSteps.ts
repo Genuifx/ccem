@@ -1,5 +1,6 @@
 import type { ConversationMessageData } from '@/features/conversations/types';
 import type { SessionEventRecord } from '@/lib/tauri-ipc';
+import { extractTaggedUserRequest, splitAttachmentSummaryLines } from './transcriptIdentity';
 import type { WorkspaceTodos } from './workspaceTodos';
 
 export interface NextStepSuggestion {
@@ -17,6 +18,7 @@ export interface WorkspaceNextSteps extends WorkspaceSuggestions {
   anchorKey: string;
 }
 
+const PHRASE_MAX_CHARS = 200;
 const USER_MAX_CHARS = 2_000;
 const REPLY_MAX_CHARS = 4_000;
 
@@ -39,25 +41,79 @@ function isReply(message: ConversationMessageData) {
     && !/^(runtime-error|turn-detail|tool-result-error|runtime-completed)-/.test(message.uuid ?? '');
 }
 
-// Use short, recent examples from this conversation only. Worker receipts,
-// remote messages and pasted documents aren't samples of local writing style.
+// Prefer the user's notes to the quoted selections and generated skill instructions.
+function userWording(message: ConversationMessageData) {
+  const raw = workspaceMessageText(message);
+  if (/^\[(?:CCEM )?回执\]/.test(raw)) return '';
+  const wrapped = /^<(?:workspace_annotations|selected_skills|user_request)>/.test(raw);
+  const request = wrapped ? extractTaggedUserRequest(raw) ?? '' : raw;
+  const notes = message.annotations?.map(({ note }) => note.trim()) ?? [];
+  return [...notes, splitAttachmentSummaryLines(request).text.trim()].filter(Boolean).join('\n');
+}
+
+// The beginning often sets the goal, while a correction can come at the end.
+function clipBothEnds(value: string, budget: number) {
+  if (value.length <= budget) return value;
+  const head = Math.floor(budget / 3);
+  const start = value.slice(0, head).replace(/[\uD800-\uDBFF]$/, '');
+  const end = value.slice(-(budget - head - 1)).replace(/^[\uDC00-\uDFFF]/, '');
+  return start + '…' + end;
+}
+
+// Extract verbatim phrases locally. When a message mixes prose and pasted
+// reference material, prefer explicit asks, preferences and corrections.
+function userProse(text: string) {
+  const lines: string[] = [];
+  let fence = '';
+  for (const raw of text.split(/\r?\n/)) {
+    const line = raw.trim();
+    const marker = /^(?:`{3,}|~{3,})/.exec(line)?.[0];
+    if (marker) {
+      if (!fence && line.endsWith(marker) && line.length >= marker.length * 2) continue;
+      if (!fence) fence = marker;
+      else if (marker.startsWith(fence)) fence = '';
+      continue;
+    }
+    if (fence || !line || /^(?:>|#{1,6}\s|\||https?:\/\/|Images attached: \d+$)/i.test(line)) continue;
+    if (/^(?:[\w+/=-]{100,}|at \S+ \(.*\)|\[?(?:INFO|DEBUG|ERROR|WARN)\b.*)$/.test(line)) continue;
+    if (/^(?:\d+\.|[-*])\s+\*\*/.test(line) && /https?:\/\//.test(line)) continue;
+    lines.push(line);
+  }
+  return lines.join('\n');
+}
+
+function intentSentences(prose: string) {
+  return prose.split(/\n|(?<=[。！？；])|(?<=[.!?])\s+/)
+    .filter(part => /我|希望|想要|尽量|优先|改成|不要|先别|感觉|看起来|能不能|帮忙|[?？]|\b(?:I|we|please|instead|prefer|don't|should)\b/i.test(part))
+    .join('\n');
+}
+
+function clipRequest(text: string) {
+  if (text.length <= USER_MAX_CHARS) return text;
+  const prose = userProse(text) || text;
+  if (prose.length <= USER_MAX_CHARS) return prose;
+  // Reserve space for instructions that would be lost between the goal and final edits.
+  const edge = Math.floor(USER_MAX_CHARS * 0.4);
+  const middle = intentSentences(prose.slice(edge, -edge));
+  if (!middle) return clipBothEnds(prose, USER_MAX_CHARS);
+  return [
+    prose.slice(0, edge).replace(/[\uD800-\uDBFF]$/, ''),
+    clipBothEnds(middle, USER_MAX_CHARS - edge * 2 - 2),
+    prose.slice(-edge).replace(/^[\uDC00-\uDFFF]/, ''),
+  ].join('…');
+}
+
 function priorUserPhrases(messages: ConversationMessageData[], before: number) {
   const phrases: string[] = [];
   for (let i = before - 1; i >= 0 && phrases.length < 5 && i >= before - 60; i--) {
     const message = messages[i]!;
     if (!isUserMessage(message) || message.fromHermes || message.remoteOrigin) continue;
-    const text = workspaceMessageText(message);
-    if (!text || text.length > 200 || text.includes('```') || /^\[(?:CCEM )?回执\]/.test(text)) continue;
-    phrases.push(text);
+    const prose = userProse(userWording(message));
+    if (!prose) continue;
+    const selected = prose.length > PHRASE_MAX_CHARS ? intentSentences(prose) : prose;
+    phrases.push(clipBothEnds(selected || prose, PHRASE_MAX_CHARS));
   }
   return phrases.reverse();
-}
-
-// A long request often opens with the goal and ends with a constraint or correction.
-function clipRequest(value: string) {
-  if (value.length <= USER_MAX_CHARS) return value;
-  const head = Math.floor(USER_MAX_CHARS / 3);
-  return value.slice(0, head) + '…' + value.slice(-(USER_MAX_CHARS - head - 1));
 }
 
 function clipTail(value: string, max: number) {
@@ -112,7 +168,7 @@ export function buildNextStepsContext(
     }
   }
   if (lastUserIndex < 0) return null;
-  const request = workspaceMessageText(messages[lastUserIndex]!);
+  const request = clipRequest(userWording(messages[lastUserIndex]!));
   const phrases = priorUserPhrases(messages, lastUserIndex);
   const reply = messages
     .slice(lastUserIndex + 1)
@@ -123,7 +179,7 @@ export function buildNextStepsContext(
   if (!reply) return null;
   const sections = [
     ...(phrases.length ? [`本会话较早的用户原话（从旧到新）：\n${phrases.join('\n')}`] : []),
-    `用户请求：\n${clipRequest(request) || '（无文字）'}`,
+    `用户请求：\n${request || '（无文字）'}`,
     `助手本轮回复：\n${clipTail(reply, REPLY_MAX_CHARS)}`,
   ];
   if (todos && todos.items.length > 0) {
