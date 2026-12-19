@@ -240,6 +240,33 @@ mod tests {
         }
     }
 
+    #[test]
+    #[ignore = "requires authenticated CLIs and uses one real request per provider"]
+    fn live_composer_connects_the_reported_metric_to_the_users_goal() {
+        // The user has not asked for a metric. A useful prompt closes the
+        // gap between the observed click and the outcome before rollout.
+        let context = "本会话较早的用户原话（从旧到新）：\n我想让更多新用户把作品导出来，先小范围试试\n\n用户请求：\n入口移到右上角那版效果咋样\n\n助手本轮回复：\nA/B 实验里，新版导出按钮的点击率从 12% 提升到 19%。要全量上线吗？";
+        for provider in [NativeProvider::Codex, NativeProvider::Agy] {
+            let result = tauri::async_runtime::block_on(suggest(
+                provider,
+                Some(agent_home::codex_isolated()),
+                context,
+            ))
+            .unwrap_or_else(|| panic!("{provider:?} unavailable"));
+            println!("{provider:?}: {result:?}");
+            let prompt = result
+                .composer_prompt
+                .expect("expected an actionable follow-up");
+            assert!(
+                prompt.contains("导出")
+                    && ["成功", "完成", "导出来", "导出率", "转化"]
+                        .iter()
+                        .any(|word| prompt.contains(word)),
+                "{provider:?}: {prompt}"
+            );
+        }
+    }
+
     #[cfg(unix)]
     #[test]
     fn agy_temporary_home_keeps_login_but_discards_only_its_own_history() {

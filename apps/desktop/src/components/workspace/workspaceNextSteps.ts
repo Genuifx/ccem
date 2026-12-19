@@ -53,6 +53,13 @@ function priorUserPhrases(messages: ConversationMessageData[], before: number) {
   return phrases.reverse();
 }
 
+// A long request often opens with the goal and ends with a constraint or correction.
+function clipRequest(value: string) {
+  if (value.length <= USER_MAX_CHARS) return value;
+  const head = Math.floor(USER_MAX_CHARS / 3);
+  return value.slice(0, head) + '…' + value.slice(-(USER_MAX_CHARS - head - 1));
+}
+
 function clipTail(value: string, max: number) {
   return value.length > max ? `…${value.slice(value.length - max)}` : value;
 }
@@ -116,7 +123,7 @@ export function buildNextStepsContext(
   if (!reply) return null;
   const sections = [
     ...(phrases.length ? [`本会话较早的用户原话（从旧到新）：\n${phrases.join('\n')}`] : []),
-    `用户请求：\n${clipTail(request, USER_MAX_CHARS) || '（无文字）'}`,
+    `用户请求：\n${clipRequest(request) || '（无文字）'}`,
     `助手本轮回复：\n${clipTail(reply, REPLY_MAX_CHARS)}`,
   ];
   if (todos && todos.items.length > 0) {

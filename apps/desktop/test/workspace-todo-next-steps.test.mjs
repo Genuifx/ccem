@@ -149,13 +149,13 @@ test('composer context uses recent local wording, keeps final corrections and ex
     { ...user('d', 'remote'), remoteOrigin: 'phone' },
     user('pasted', 'pasted'.repeat(200)),
     user('style', '我一般先看图'),
-    user('now', 'x'.repeat(2500) + '先别合'),
+    user('now', '让新用户顺利导出作品' + 'x'.repeat(2500) + '先别合'),
     assistant('a', 'y'.repeat(4500) + '已完成'),
     assistant('turn-detail-42', 'synthetic'),
   ], todos([{ text: 'z'.repeat(5000), status: 'pending' }]));
   assert.equal(built.anchorKey, 'a');
   assert.ok(built.context.length <= 8000);
-  assert.match(built.context, /偏好0[\s\S]*我一般先看图[\s\S]*先别合[\s\S]*已完成/);
+  assert.match(built.context, /偏好0[\s\S]*我一般先看图[\s\S]*让新用户顺利导出作品[\s\S]*先别合[\s\S]*已完成/);
   assert.doesNotMatch(built.context, /too old|worker|bot|remote|pasted|synthetic/);
   assert.equal(buildNextStepsContext([user('u', 'go'), assistant('runtime-error-3', 'failure')], null), null);
 });
