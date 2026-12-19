@@ -1,6 +1,6 @@
 import chalk from 'chalk';
 import Table from 'cli-table3';
-import type { Command } from 'commander';
+import { type Command, Option } from 'commander';
 import {
   createCronTaskWithNotifications,
   getCronNotificationTargets,
@@ -21,10 +21,14 @@ export function registerCronCommands(program: Command): void {
   cronCmd
     .command('list')
     .description('List CCEM cron tasks')
+    .addOption(new Option('--status <status>', 'Filter by scheduling status').choices(['enabled', 'disabled']))
     .option('--json', 'Output as JSON')
     .action(async (options) => {
       try {
-        const tasks = await listCronTasksViaDesktop();
+        const allTasks = await listCronTasksViaDesktop();
+        const tasks = options.status
+          ? allTasks.filter(task => task.enabled === (options.status === 'enabled'))
+          : allTasks;
         if (options.json) {
           console.log(JSON.stringify(tasks, null, 2));
           return;

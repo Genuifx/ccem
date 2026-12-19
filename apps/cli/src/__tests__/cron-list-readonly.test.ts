@@ -54,6 +54,24 @@ describe('ccem cron list --json', () => {
     expect(fs.readFileSync(path.join(dir, 'config.json'), 'utf8')).toBe('invalid JSON');
   });
 
+  it.each(['enabled', 'disabled'])('filters %s tasks offline without rewriting the store', async status => {
+    fs.mkdirSync(dir);
+    const tasks = [
+      { id: 'a', enabled: true },
+      { id: 'b', enabled: false },
+      { id: 'c', enabled: true },
+      { id: 'unknown' },
+    ];
+    const store = path.join(dir, 'cron-tasks.json');
+    const original = JSON.stringify({ tasks });
+    fs.writeFileSync(store, original);
+    process.argv.push('--status', status);
+
+    expect(await list()).toEqual(status === 'enabled' ? [tasks[0], tasks[2]] : [tasks[1]]);
+    expect(fs.readFileSync(store, 'utf8')).toBe(original);
+    expect(fs.readdirSync(dir)).toEqual(['cron-tasks.json']);
+  });
+
   it('reads the local store without changing permissions or cleaning up a stale descriptor', async () => {
     fs.mkdirSync(dir);
     if (process.platform !== 'win32') fs.chmodSync(dir, 0o750);
