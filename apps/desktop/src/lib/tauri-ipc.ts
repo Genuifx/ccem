@@ -363,6 +363,7 @@ export interface TauriCommands extends RelayCommands {
       workingDir?: string | null;
       initialPrompt: string;
       initialDisplayPrompt?: string | null;
+      useSharedMemory?: boolean;
       initialImages?: NativePromptImageInput[] | null;
       initialAnnotations?: SessionPromptAnnotation[] | null;
       providerSessionId?: string | null;

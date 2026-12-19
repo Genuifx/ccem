@@ -978,6 +978,7 @@ export function useTauriCommands() {
     workingDir?: string | null;
     initialPrompt: string;
     initialDisplayPrompt?: string | null;
+    useSharedMemory?: boolean;
     initialImages?: NativePromptImageInput[];
     initialAnnotations?: SessionPromptAnnotation[];
     providerSessionId?: string | null;
@@ -1005,6 +1006,7 @@ export function useTauriCommands() {
       workingDir: options.workingDir ?? selectedWorkingDir ?? null,
       initialPrompt: options.initialPrompt,
       initialDisplayPrompt: options.initialDisplayPrompt ?? null,
+      ...(options.useSharedMemory ? { useSharedMemory: true } : {}),
       initialImages: options.initialImages?.length ? options.initialImages : null,
       initialAnnotations: options.initialAnnotations?.length ? options.initialAnnotations : null,
       providerSessionId: options.providerSessionId ?? null,

@@ -65,6 +65,7 @@ mod session_next_steps;
 mod session_provenance;
 mod session_references;
 mod session_titles;
+mod shared_memory;
 mod skills;
 mod slash_commands;
 mod startup;
@@ -1409,6 +1410,7 @@ async fn create_native_session(
     working_dir: Option<String>,
     initial_prompt: String,
     initial_display_prompt: Option<String>,
+    use_shared_memory: Option<bool>,
     initial_images: Option<Vec<PromptImage>>,
     initial_annotations: Option<Vec<SessionPromptAnnotation>>,
     provider_session_id: Option<String>,
@@ -1498,6 +1500,14 @@ async fn create_native_session(
     let initial_images = initial_images.filter(|images| !images.is_empty());
     let user_visible_initial_prompt =
         initial_display_prompt.unwrap_or_else(|| initial_prompt.clone());
+    let initial_prompt = shared_memory::prepare(
+        initial_prompt,
+        &effective_working_dir,
+        use_shared_memory.unwrap_or(false),
+        provider_session_id.is_some(),
+        effective_runtime_perm_mode.as_deref().unwrap_or(&effective_perm_mode),
+    )
+    .map_err(native_create_rejection)?;
 
     let options = match provider {
         NativeProvider::Claude => {
@@ -6465,6 +6475,9 @@ pub fn run_desktop_app() -> i32 {
             codex_migration::preflight_codex_model_migration,
             create_native_session,
             list_native_sessions,
+            shared_memory::read_shared_memory,
+            shared_memory::save_shared_memory,
+            shared_memory::maintenance::tidy_shared_memory,
             session_references::list_workspace_session_references,
             session_references::read_workspace_session_reference,
             session_references::send_workspace_session_handoff,
@@ -6841,6 +6854,7 @@ pub fn run_desktop_app() -> i32 {
                 }
 
                 if automatic_background_services_enabled {
+                    shared_memory::maintenance::start();
                     start_session_monitor(startup_app.clone(), session_manager_for_setup.clone());
 
                     let cron_app = startup_app.clone();

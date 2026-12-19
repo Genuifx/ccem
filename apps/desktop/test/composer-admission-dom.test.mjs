@@ -211,6 +211,7 @@ async function importHarness() {
         const ProcessingActionIcon = () => <span>stop</span>;
         import { WorkspaceSessionComposer } from '@/components/workspace/WorkspaceSessionComposer';
         import { COMPOSER_DELIVERY_UNCERTAIN_TOAST_ID, nativeComposerFailureResult, nativeCreateFailure } from '@/components/workspace/composerSubmissionResult';
+        import { isAgyAuthRequiredError } from '@/lib/agy-runtime';
         import { isClaudeRuntimeRequiredError } from '@/lib/claude-runtime';
         import { readRecoveryDraft, writeRecoveryDraft, recoveryDraftDiagnostics } from '@/lib/recoveryDrafts';
         export const seedRecovery = writeRecoveryDraft;
@@ -448,6 +449,10 @@ async function importHarness() {
             const effectiveComposeDir = route.noWorkingDir ? null : '/tmp';
             const composeRouteDraftRef = { current: { optIn: false } };
             const historyRouteDraftRef = composeRouteDraftRef;
+            const sharedMemory = { skipped: route.skipMemory ?? false };
+            const effectiveComposeAgyModel = 'fixture';
+            const agyModels = [];
+            const resolveAgyEffortLevels = () => [];
             const composeProvider = route.provider ?? 'claude';
             const currentEnv = 'fixture';
             const historyEnv = currentEnv;
@@ -1877,3 +1882,23 @@ test('cancelling an optimistic agy queued row waits for in-flight enqueue settle
   assert.equal(rejectMount.rowsCount(), 0, 'rejected enqueue rolls back without cancelling or toasting');
   rejectMount.unmount();
 });
+
+for (const provider of ['claude', 'codex', 'agy']) {
+  for (const skipMemory of [false, true]) {
+    test(provider + ' fresh prompt respects shared MEMORY.md opt-out ' + skipMemory, async t => {
+      const { container, restore } = installDom();
+      const harness = await (importedHarnessPromise ??= importHarness());
+      const mounted = harness.mountFailure(container, false, null, null, { launch: 'compose', provider, skipMemory });
+      t.after(() => { mounted.unmount(); restore(); });
+      await mounted.submit();
+      assert.equal(mounted.state.calls, 1);
+      const payload = mounted.state.payloads[0];
+      assert.equal(payload.provider, provider);
+      assert.equal(payload.useSharedMemory, !skipMemory);
+      assert.equal(payload.initialDisplayPrompt, 'valuable follow-up draft');
+      assert.equal(payload.initialPrompt, 'valuable follow-up draft');
+      await mounted.reject('NATIVE_CREATE_REJECTED: Cannot load memory');
+      assert.match(mounted.text(), /valuable follow-up draft/);
+    });
+  }
+}

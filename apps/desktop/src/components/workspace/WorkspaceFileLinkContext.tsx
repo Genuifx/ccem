@@ -5,6 +5,7 @@ export interface WorkspaceFileLinkTarget {
   /** Relative document links resolve beside the previewed document. */
   documentPath?: string;
   workingDir?: string;
+  remember?: (text: string) => void;
 }
 
 export const WorkspaceFileLinkContext = createContext<WorkspaceFileLinkTarget | null>(null);

@@ -40,6 +40,7 @@ import { cn } from '@/lib/utils';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { Dialog, DialogContent, DialogPortal, DialogOverlay } from '@/components/ui/dialog';
+import { useWorkspaceFileLinks } from './WorkspaceFileLinkContext';
 import { useLocale } from '@/locales';
 import type {
   ConversationContentBlock,
@@ -1340,6 +1341,7 @@ const MessageMetaBar = memo(function MessageMetaBar({
   onRewindFiles?: (message: ConversationMessageData) => void;
   turnMetrics?: ConversationMessageData['turnMetrics'];
 }) {
+  const remember = useWorkspaceFileLinks()?.remember;
   const [copied, setCopied] = useState(false);
   const [exportingImage, setExportingImage] = useState(false);
   const [imageCopied, setImageCopied] = useState(false);
@@ -1432,6 +1434,17 @@ const MessageMetaBar = memo(function MessageMetaBar({
         {copied ? t('workspace.copied') : t('workspace.copyMessage')}
       </TooltipContent>
     </Tooltip>
+    {remember && copyText && (
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <button type="button" onClick={() => remember(copyText)} aria-label={t('memory.remember')}
+            className="inline-flex h-5 w-5 items-center justify-center rounded text-muted-foreground/70 hover:bg-muted/50 hover:text-foreground">
+            <Brain className="h-3.5 w-3.5" />
+          </button>
+        </TooltipTrigger>
+        <TooltipContent>{t('memory.remember')}</TooltipContent>
+      </Tooltip>
+    )}
       {isUser && onRewindFiles ? (
         <Tooltip>
           <TooltipTrigger asChild>

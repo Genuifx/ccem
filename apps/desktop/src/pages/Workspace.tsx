@@ -80,6 +80,7 @@ import {
 } from '@/pages/workspaceEscape';
 import type { RouterLaunchDraft } from '@ccem/core/browser';
 import { WorkspaceSidePanel, WorkspaceSidePanelContext, useWorkspaceSidePanelController, isFileTab, type WorkspaceSideTab } from '@/components/workspace/WorkspaceSidePanel';
+import { MemoryButton, useSharedMemory } from '@/components/workspace/SharedMemoryPanel';
 import { WorkspaceFileLinkContext } from '@/components/workspace/WorkspaceFileLinkContext';
 import { BrowserPanel } from '@/components/workspace/BrowserPanel';
 import { useNativeBrowserActivation } from '@/components/workspace/useNativeBrowserActivation';
@@ -2094,7 +2095,12 @@ export function Workspace({
       return sidePanel.open(tab, filePath);
     },
   }), [sidePanel, closeSidePanel, activeBrowserSessionId, browserActivation]);
-  const fileLinkTarget = useMemo(() => ({ workingDir: sidePanelWorkingDir, openFile: (path: string) => userSidePanel.open('browse', path) }), [sidePanelWorkingDir, userSidePanel.open]);
+  const sharedMemory = useSharedMemory(sidePanelWorkingDir, workspaceMode === 'compose');
+  const fileLinkTarget = useMemo(() => ({
+    workingDir: sidePanelWorkingDir,
+    openFile: (path: string) => userSidePanel.open('browse', path),
+    remember: sidePanelWorkingDir ? sharedMemory.open : undefined,
+  }), [sidePanelWorkingDir, userSidePanel.open, sharedMemory.open]);
   // Opening the panel returns to the tab the user last had. Without one, it
   // lands on files: a browser instance is only created when explicitly chosen.
   const toggleSidePanel = useCallback((workingDir: string | null | undefined, changeCount: number) => {
@@ -4448,6 +4454,8 @@ export function Workspace({
             workingDir,
             initialPrompt: dispatch.prompt,
             initialDisplayPrompt: previewPrompt,
+            useSharedMemory: !sharedMemory.skipped && !isCronCommand && !!displayPrompt.trim()
+              && !displayPrompt.trimStart().startsWith('/'),
             initialImages: images.length > 0 ? images : undefined,
             initialAnnotations: payload?.annotations,
             model: composeProvider === 'agy' ? effectiveComposeAgyModel : null,
@@ -4553,6 +4561,7 @@ export function Workspace({
     createNativeSession,
     currentEnv,
     effectiveComposeDir,
+    sharedMemory.skipped,
     isCreatingNativeSession,
     permissionMode,
     preflightCodexModelMigration,
@@ -4896,6 +4905,7 @@ export function Workspace({
         runtimePermMode: parent.runtime_perm_mode ?? null,
         workingDir: parent.project_dir,
         initialPrompt: suggestion.prompt,
+        useSharedMemory: true,
         codexIsolated: parent.provider === 'codex' ? parent.codex_isolated ?? false : null,
         effort: parent.effort ?? null,
       });
@@ -5424,28 +5434,31 @@ export function Workspace({
           opencodeInstalled={opencodeInstalled}
           onLaunchNewSession={handleNewSession}
           secondaryActions={(
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <span className="inline-flex">
-                  <Button
-                    type="button"
-                    size="icon"
-                    variant="ghost"
-                    className="h-8 w-8 rounded-full"
-                    aria-label={t('workspace.nativeOpenTerminal')}
-                    disabled={isLaunchingComposeTerminal}
-                    onClick={() => void handleLaunchComposeTerminal()}
-                  >
-                    {isLaunchingComposeTerminal ? (
-                      <LoaderCircle className="h-4 w-4 animate-spin" />
-                    ) : (
-                      <Terminal className="h-4 w-4" />
-                    )}
-                  </Button>
-                </span>
-              </TooltipTrigger>
-              <TooltipContent side="top">{t('workspace.nativeOpenTerminal')}</TooltipContent>
-            </Tooltip>
+            <>
+              <MemoryButton memory={sharedMemory} disabled={!effectiveComposeDir || isCreatingNativeSession} />
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <span className="inline-flex">
+                    <Button
+                      type="button"
+                      size="icon"
+                      variant="ghost"
+                      className="h-8 w-8 rounded-full"
+                      aria-label={t('workspace.nativeOpenTerminal')}
+                      disabled={isLaunchingComposeTerminal}
+                      onClick={() => void handleLaunchComposeTerminal()}
+                    >
+                      {isLaunchingComposeTerminal ? (
+                        <LoaderCircle className="h-4 w-4 animate-spin" />
+                      ) : (
+                        <Terminal className="h-4 w-4" />
+                      )}
+                    </Button>
+                  </span>
+                </TooltipTrigger>
+                <TooltipContent side="top">{t('workspace.nativeOpenTerminal')}</TooltipContent>
+              </Tooltip>
+            </>
           )}
           controls={(
             <ComposerControls
@@ -6628,6 +6641,7 @@ export function Workspace({
         </WorkspaceSidePanel>
       </div>
 
+      {sharedMemory.dialog}
       <WorkspaceForkDialog
         open={forkDialog !== null}
         target={forkDialog?.target ?? null}

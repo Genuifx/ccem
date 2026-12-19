@@ -52,6 +52,9 @@ fn trusted_app_acl_manifest_includes_environment_router_references() {
     }
     assert!(allowed.iter().any(|entry| entry.as_str() == Some("steer_native_session_input_queue")));
     for command in [
+        "read_shared_memory",
+        "save_shared_memory",
+        "tidy_shared_memory",
         "lead_overview",
         "lead_create",
         "lead_update",
