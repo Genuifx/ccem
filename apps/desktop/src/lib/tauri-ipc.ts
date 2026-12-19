@@ -35,8 +35,6 @@ import type {
 // Environment Commands
 // ============================================
 
-export type SharedMemoryRef = { id: number; revision: number };
-
 export interface TauriCommands extends RelayCommands {
   get_agent_profiles: [void, AgentProfileStatus[]];
   set_codex_isolation: [{ isolated: boolean }, AgentProfileStatus[]];
@@ -365,7 +363,7 @@ export interface TauriCommands extends RelayCommands {
       workingDir?: string | null;
       initialPrompt: string;
       initialDisplayPrompt?: string | null;
-      sharedMemories?: Array<SharedMemoryRef>;
+      useSharedMemory?: boolean;
       initialImages?: NativePromptImageInput[] | null;
       initialAnnotations?: SessionPromptAnnotation[] | null;
       providerSessionId?: string | null;

@@ -80,7 +80,6 @@ import {
 import type { RouterLaunchDraft } from '@ccem/core/browser';
 import { WorkspaceSidePanel, WorkspaceSidePanelContext, useWorkspaceSidePanelController, isFileTab, type WorkspaceSideTab } from '@/components/workspace/WorkspaceSidePanel';
 import { MemoryButton, useSharedMemory } from '@/components/workspace/SharedMemoryPanel';
-import { reference as memoryReference } from '@/components/workspace/sharedMemory';
 import { WorkspaceFileLinkContext } from '@/components/workspace/WorkspaceFileLinkContext';
 import { BrowserPanel } from '@/components/workspace/BrowserPanel';
 import { useNativeBrowserActivation } from '@/components/workspace/useNativeBrowserActivation';
@@ -1867,8 +1866,7 @@ export function Workspace({
       return sidePanel.open(tab, filePath);
     },
   }), [sidePanel, closeSidePanel, activeBrowserSessionId, browserActivation]);
-  const sharedMemory = useSharedMemory(sidePanelWorkingDir, workspaceMode === 'compose',
-    composePlanModeEnabled && composeProvider === 'codex');
+  const sharedMemory = useSharedMemory(sidePanelWorkingDir, workspaceMode === 'compose');
   const fileLinkTarget = useMemo(() => ({
     workingDir: sidePanelWorkingDir,
     openFile: (path: string) => userSidePanel.open('browse', path),
@@ -3654,8 +3652,8 @@ export function Workspace({
             workingDir,
             initialPrompt: dispatch.prompt,
             initialDisplayPrompt: previewPrompt,
-            sharedMemories: isCronCommand || !displayPrompt.trim() || displayPrompt.trimStart().startsWith('/')
-              ? undefined : sharedMemory.select(displayPrompt).map(memoryReference),
+            useSharedMemory: !sharedMemory.skipped && !isCronCommand && !!displayPrompt.trim()
+              && !displayPrompt.trimStart().startsWith('/'),
             initialImages: images.length > 0 ? images : undefined,
             initialAnnotations: payload?.annotations,
             model: composeProvider === 'agy' ? effectiveComposeAgyModel : null,
@@ -3727,10 +3725,7 @@ export function Workspace({
       console.error('Failed to create native workspace session:', error);
       if (createAccepted) return true;
       const failure = nativeCreateFailure(error);
-      if (failure.detail?.includes('STALE_MEMORY')) {
-        void sharedMemory.reload();
-        toast.error(t('memory.stale'));
-      } else if (composeProvider === 'claude' && isClaudeRuntimeRequiredError(error)) {
+      if (composeProvider === 'claude' && isClaudeRuntimeRequiredError(error)) {
         setClaudeRuntimeRequired(true);
       } else if (composeProvider === 'agy' && isAgyAuthRequiredError(error)) {
         setAgyAuthRequired(true);
@@ -3754,8 +3749,7 @@ export function Workspace({
     createNativeSession,
     currentEnv,
     effectiveComposeDir,
-    sharedMemory.select,
-    sharedMemory.reload,
+    sharedMemory.skipped,
     isCreatingNativeSession,
     permissionMode,
     preflightCodexModelMigration,
@@ -4060,6 +4054,7 @@ export function Workspace({
         runtimePermMode: parent.runtime_perm_mode ?? null,
         workingDir: parent.project_dir,
         initialPrompt: suggestion.prompt,
+        useSharedMemory: true,
         codexIsolated: parent.provider === 'codex' ? parent.codex_isolated ?? false : null,
         effort: parent.effort ?? null,
       });
@@ -4513,9 +4508,9 @@ export function Workspace({
           agyInstalled={agyInstalled}
           opencodeInstalled={opencodeInstalled}
           onLaunchNewSession={handleNewSession}
-          secondaryActions={prompt => (
+          secondaryActions={(
             <>
-              <MemoryButton prompt={prompt} memory={sharedMemory} disabled={!effectiveComposeDir || isCreatingNativeSession} />
+              <MemoryButton memory={sharedMemory} disabled={!effectiveComposeDir || isCreatingNativeSession} />
               <Tooltip>
                 <TooltipTrigger asChild>
                   <span className="inline-flex">

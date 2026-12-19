@@ -1410,7 +1410,7 @@ async fn create_native_session(
     working_dir: Option<String>,
     initial_prompt: String,
     initial_display_prompt: Option<String>,
-    shared_memories: Option<Vec<shared_memory::Reference>>,
+    use_shared_memory: Option<bool>,
     initial_images: Option<Vec<PromptImage>>,
     initial_annotations: Option<Vec<SessionPromptAnnotation>>,
     provider_session_id: Option<String>,
@@ -1503,8 +1503,9 @@ async fn create_native_session(
     let initial_prompt = shared_memory::prepare(
         initial_prompt,
         &effective_working_dir,
-        shared_memories,
+        use_shared_memory.unwrap_or(false),
         provider_session_id.is_some(),
+        effective_runtime_perm_mode.as_deref().unwrap_or(&effective_perm_mode),
     )
     .map_err(native_create_rejection)?;
 
@@ -6474,8 +6475,8 @@ pub fn run_desktop_app() -> i32 {
             codex_migration::preflight_codex_model_migration,
             create_native_session,
             list_native_sessions,
-            shared_memory::list_shared_memories,
-            shared_memory::change_shared_memory,
+            shared_memory::read_shared_memory,
+            shared_memory::save_shared_memory,
             session_references::list_workspace_session_references,
             session_references::read_workspace_session_reference,
             session_references::send_workspace_session_handoff,

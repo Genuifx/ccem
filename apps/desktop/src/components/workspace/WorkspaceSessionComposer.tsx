@@ -215,7 +215,7 @@ interface WorkspaceSessionComposerProps {
   primaryActionVariant?: ButtonProps['variant'];
   primaryActionClassName?: string;
   controls?: ReactNode;
-  secondaryActions?: ReactNode | ((prompt: string) => ReactNode);
+  secondaryActions?: ReactNode;
   textareaProps?: Omit<TextareaHTMLAttributes<HTMLTextAreaElement>, 'value' | 'onChange' | 'placeholder' | 'disabled'>;
   provider?: WorkspaceComposerProvider;
   /** Active native session runtimeId — enables the Route pill above the textarea. */
@@ -2278,7 +2278,7 @@ function WorkspaceSessionComposer({
             {compact ? promptAreaNode : null}
 
             <div className={cn('flex shrink-0 items-center', compact ? 'gap-1' : cn('ml-auto gap-1.5', hero ? '-mr-2' : '-mr-1.5'))}>
-              {typeof secondaryActions === 'function' ? secondaryActions(composerPlainText) : secondaryActions}
+              {secondaryActions}
 
               <Button
                 ref={primaryActionButtonRef}

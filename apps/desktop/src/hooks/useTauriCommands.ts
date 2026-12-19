@@ -36,7 +36,6 @@ import type {
   NativePromptImageInput,
   NativeQueuedInputSnapshotItem,
   SessionPromptAnnotation,
-  SharedMemoryRef,
   NativeSessionSummary,
   RouterLaunchDraft,
   NativeTerminalType,
@@ -979,7 +978,7 @@ export function useTauriCommands() {
     workingDir?: string | null;
     initialPrompt: string;
     initialDisplayPrompt?: string | null;
-    sharedMemories?: Array<SharedMemoryRef>;
+    useSharedMemory?: boolean;
     initialImages?: NativePromptImageInput[];
     initialAnnotations?: SessionPromptAnnotation[];
     providerSessionId?: string | null;
@@ -1007,7 +1006,7 @@ export function useTauriCommands() {
       workingDir: options.workingDir ?? selectedWorkingDir ?? null,
       initialPrompt: options.initialPrompt,
       initialDisplayPrompt: options.initialDisplayPrompt ?? null,
-      ...(options.sharedMemories?.length ? { sharedMemories: options.sharedMemories } : {}),
+      ...(options.useSharedMemory ? { useSharedMemory: true } : {}),
       initialImages: options.initialImages?.length ? options.initialImages : null,
       initialAnnotations: options.initialAnnotations?.length ? options.initialAnnotations : null,
       providerSessionId: options.providerSessionId ?? null,
