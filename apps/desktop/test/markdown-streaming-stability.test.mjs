@@ -214,3 +214,30 @@ test('markdown images reserve a stable placeholder until load and forward intrin
     stopEsbuild();
   }
 });
+
+test('unbroken tokens wrap without changing markdown, selection text or Unicode', async () => {
+  const dom = installDom();
+  const { harness, tempDir } = await importHarness();
+  const container = document.getElementById('root');
+  const token = 'x'.repeat(234627);
+  const prefix = '中文 👩‍💻 ';
+  const content = prefix + token + ' **END**';
+  let mounted;
+  try {
+    mounted = harness.mount(container, { content });
+    const p = container.querySelector('p');
+    assert.ok(p.querySelector('wbr'));
+    assert.equal(p.textContent, prefix + token + ' END');
+    assert.equal(p.querySelector('strong').textContent, 'END');
+    const range = document.createRange();
+    range.selectNodeContents(p);
+    assert.equal(range.toString(), p.textContent);
+    mounted.render({ content: 'word '.repeat(500) + 'end' });
+    assert.equal(container.querySelector('wbr'), null);
+  } finally {
+    mounted?.unmount();
+    dom.window.close();
+    await fs.rm(tempDir, { recursive: true, force: true });
+    stopEsbuild();
+  }
+});

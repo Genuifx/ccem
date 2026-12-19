@@ -448,6 +448,7 @@ export interface TauriCommands extends RelayCommands {
       runtimeId: string;
       sinceSeq?: number | null;
       limit?: number | null;
+      preview?: boolean;
     },
     ReplayBatch
   ];

@@ -3095,6 +3095,16 @@ impl NativeRuntimeManager {
         self.event_log.attention_summary(runtime_id)
     }
 
+    pub fn replay_preview(&self, runtime_id: &str, limit: u64) -> Result<ReplayBatch, String> {
+        if let Ok(batch) = self.event_log.replay_preview(runtime_id, limit) {
+            if batch.newest_available_seq.is_some() {
+                return Ok(batch);
+            }
+        }
+        // Preserve the live-store fallback and unknown-runtime behavior.
+        self.replay_events_limited(runtime_id, None, Some(limit))
+    }
+
     pub fn replay_events_limited(
         &self,
         runtime_id: &str,
@@ -3161,6 +3171,24 @@ impl NativeRuntimeManager {
                 }
                 batch
             })
+    }
+
+    pub fn replay_event_page_json(
+        &self,
+        runtime_id: &str,
+        after_seq: Option<u64>,
+        snapshot_newest_seq: Option<u64>,
+        limit: u64,
+    ) -> Result<String, String> {
+        if after_seq.is_none() || snapshot_newest_seq.is_some() {
+            if let Some(page) = self.event_log.replay_page_json(
+                runtime_id, after_seq, snapshot_newest_seq, limit,
+            ) {
+                return Ok(page);
+            }
+        }
+        let page = self.replay_event_page(runtime_id, after_seq, snapshot_newest_seq, limit)?;
+        serde_json::to_string(&page).map_err(|error| error.to_string())
     }
 
     pub fn replay_event_page(

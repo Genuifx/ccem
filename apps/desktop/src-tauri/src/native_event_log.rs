@@ -14,6 +14,9 @@ use std::sync::Arc;
 use std::sync::Mutex;
 use std::time::Duration;
 
+#[path = "native_event_page_json.rs"]
+mod page_json;
+
 const EVENT_LOG_FLUSH_BATCH_SIZE: usize = 64;
 const ATTENTION_SUMMARY_TAIL_FALLBACK_LIMIT: u64 = 2000;
 pub(crate) const MAX_EVENT_REPLAY_PAGE_SIZE: u64 = 2000;
@@ -297,6 +300,61 @@ impl NativeEventLog {
                 unloaded_gap_starts,
                 oldest_available_seq,
                 newest_available_seq,
+                events,
+            })
+        })
+    }
+
+    /// The workspace immediately follows an incomplete preview with a
+    /// verified, paged replay. Seek directly to the tail here: looking for
+    /// every historical prompt/checkpoint would scan the entire runtime
+    /// before showing the first token. Other limited reads still get anchors.
+    pub fn replay_preview(&self, runtime_id: &str, limit: u64) -> Result<ReplayBatch, String> {
+        self.flush_pending()?;
+        self.with_conn(|conn| {
+            let (oldest, newest) = event_seq_bounds(conn, runtime_id)?;
+            let budget = MAX_EVENT_REPLAY_PAGE_BYTES - EVENT_REPLAY_PAGE_ENVELOPE_BYTES;
+            let mut stmt = conn
+                .prepare_cached(
+                    "SELECT seq, occurred_at,
+                            CASE WHEN octet_length(payload_json) <= ?4 THEN payload_json END
+                     FROM native_session_events
+                     WHERE runtime_id = ?1 AND seq <= ?2 ORDER BY seq DESC LIMIT ?3",
+                )
+                .map_err(|error| format!("Failed to prepare native preview: {error}"))?;
+            let rows = stmt
+                .query_map(
+                    params![runtime_id, newest, limit.clamp(1, MAX_EVENT_REPLAY_PAGE_SIZE), budget],
+                    |row| Ok((row.get(0)?, row.get(1)?, row.get::<_, Option<String>>(2)?)),
+                )
+                .map_err(|error| format!("Failed to query native preview: {error}"))?;
+            let mut events = Vec::new();
+            let mut remaining = budget;
+            for row in rows {
+                let (seq, time, payload) =
+                    row.map_err(|error| format!("Failed to read native preview: {error}"))?;
+                let Some(payload) = payload else { continue };
+                let Some(record) = event_row_to_record_lossy(runtime_id, (seq, time, payload)) else {
+                    continue;
+                };
+                let bytes = serialized_event_size(&record)?.saturating_add(1);
+                if bytes > budget {
+                    continue;
+                }
+                if bytes > remaining {
+                    break;
+                }
+                remaining -= bytes;
+                events.push(record);
+            }
+            events.reverse();
+            Ok(ReplayBatch {
+                source_available: true,
+                gap_detected: false,
+                truncated: replay_batch_is_truncated(&events, None, oldest, newest, false),
+                unloaded_gap_starts: Vec::new(),
+                oldest_available_seq: oldest,
+                newest_available_seq: newest,
                 events,
             })
         })

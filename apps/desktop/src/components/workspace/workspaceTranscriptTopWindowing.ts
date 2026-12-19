@@ -28,6 +28,8 @@ export interface TranscriptItemHeightCache {
    * live outside `offsetHeight`, so margins must be part of the height.
    */
   heights: Map<string, number>;
+  /** Hold one estimate while jumping between unmeasured sections. */
+  estimatedHeight?: number;
   /** Vertical margin per item key (measured once; stable for a given key). */
   margins: Map<string, number>;
   /**
@@ -109,7 +111,7 @@ export function computeTopSpacerHeight(
       total += cached;
       continue;
     }
-    fallbackHeight ??= medianMeasuredItemHeight(cache.heights);
+    fallbackHeight ??= cache.estimatedHeight ?? medianMeasuredItemHeight(cache.heights);
     total += fallbackHeight;
   }
   return Math.round(total);
@@ -134,6 +136,8 @@ export interface TopWindowCountParams {
   heightCache: TranscriptItemHeightCache;
   viewportsAbove?: number;
   minRenderedItems?: number;
+  /** Measure the hidden suffix from the bottom edge instead of the prefix. */
+  fromEnd?: boolean;
 }
 
 export function computeNextTopWindowCount(params: TopWindowCountParams): number {
@@ -156,10 +160,11 @@ export function computeNextTopWindowCount(params: TopWindowCountParams): number 
   let fallbackHeight: number | null = null;
   let accumulatedHeight = 0;
   for (let index = 0; index < maxHidden; index += 1) {
-    const cached = heightCache.heights.get(itemKeys[index]!);
+    const key = itemKeys[params.fromEnd ? itemKeys.length - 1 - index : index]!;
+    const cached = heightCache.heights.get(key);
     let itemHeight = cached;
     if (itemHeight == null || itemHeight <= 0) {
-      fallbackHeight ??= medianMeasuredItemHeight(heightCache.heights);
+      fallbackHeight ??= heightCache.estimatedHeight ?? medianMeasuredItemHeight(heightCache.heights);
       itemHeight = fallbackHeight;
     }
     if (accumulatedHeight + itemHeight > hideablePx) {

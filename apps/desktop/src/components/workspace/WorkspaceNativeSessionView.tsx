@@ -174,13 +174,14 @@ import {
   includePendingTranscriptPartialObservation,
   inspectIncrementalTranscriptReplay,
   markTranscriptPartialObservation,
-  resolveTranscriptBackfillReplay,
+  transcriptBackfillIntegrity,
   resolveTranscriptBackfillPresentation,
   resolveCommittedReplayCursor,
   replayBatchCoversSequenceAfter,
   runTranscriptBackfillWithRetry,
   runTranscriptPagedBackfill,
   transcriptBackfillCommitMatches,
+  INITIAL_EVENT_REPLAY_LIMIT,
   NATIVE_TRANSCRIPT_REPLAY_PAGE_LIMIT,
   type PendingTranscriptPartialObservation,
   type TranscriptBackfillCommitIdentity,
@@ -384,7 +385,6 @@ const SUMMARY_REFRESH_COOLDOWN_MS = 5000;
 // mirror only survives remounts within a session — backend replay refills it.
 const CACHE_FLUSH_MAX_INTERVAL_MS = 10_000;
 const FILE_REWIND_TIMEOUT_MS = 30_000;
-const INITIAL_EVENT_REPLAY_LIMIT = 1200;
 const NATIVE_EVENT_CACHE_KEY_PREFIX = 'ccem-workspace-native-events:';
 const NATIVE_EVENT_CACHE_LIMIT = 1500;
 // Prune hysteresis: only prune once the raw tail exceeds the limit by this
@@ -2876,11 +2876,7 @@ const WorkspaceNativeSessionViewContent = memo(function WorkspaceNativeSessionVi
     }
 
     const fullBatch = result.value;
-    const resolution = resolveTranscriptBackfillReplay(
-      result.status,
-      fullBatch,
-      [],
-    );
+    const resolution = transcriptBackfillIntegrity(result.status, fullBatch);
     const replayCursor = fullBatch.newest_available_seq ?? latestEventSeq(fullBatch.events);
 
     const presentationAtCommit = () => resolveTranscriptBackfillPresentation(
@@ -2966,6 +2962,7 @@ const WorkspaceNativeSessionViewContent = memo(function WorkspaceNativeSessionVi
             session.runtime_id,
             null,
             INITIAL_EVENT_REPLAY_LIMIT,
+            { preview: true },
           ),
           isComplete: () => true,
           physicalRequestKey: `${session.runtime_id}:initial`,
@@ -4918,6 +4915,7 @@ const WorkspaceNativeSessionViewContent = memo(function WorkspaceNativeSessionVi
               isAwaitingResponse={isAwaitingResponse}
               liveProgress={isAwaitingResponse ? transcriptDerivation.liveProgress : undefined}
               enableTopWindowing
+              followTail={!autoScrollDetachedRef.current}
               viewportRef={containerRef}
               onForkTurn={onForkTurnRequest ? handleForkTurn : undefined}
               rewindableMessageIds={rewindableMessageIds}

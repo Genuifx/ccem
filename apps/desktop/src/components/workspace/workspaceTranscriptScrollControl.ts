@@ -38,7 +38,7 @@ export interface TranscriptReadingAnchor {
 }
 
 interface AnchoredContainer {
-  getBoundingClientRect: () => { top: number };
+  getBoundingClientRect: () => { top: number; bottom: number };
   scrollTop: number;
 }
 
@@ -51,11 +51,13 @@ export function findTranscriptReadingAnchor(
   container: AnchoredContainer,
   root: ParentNode,
 ): TranscriptReadingAnchor | null {
-  const containerTop = container.getBoundingClientRect().top;
+  const { top: containerTop, bottom: containerBottom } = container.getBoundingClientRect();
   const children = root.querySelectorAll<HTMLElement>('[data-transcript-item-key]');
   for (const child of Array.from(children)) {
     const rect = child.getBoundingClientRect();
-    if (rect.bottom > containerTop + 1) {
+    // During a scrollbar jump the viewport can be entirely inside a spacer.
+    // Pinning the next offscreen item would undo the jump when new rows mount.
+    if (rect.bottom > containerTop + 1 && rect.top < containerBottom - 1) {
       return {
         key: child.dataset.transcriptItemKey ?? '',
         viewportTopOffset: rect.top - containerTop,

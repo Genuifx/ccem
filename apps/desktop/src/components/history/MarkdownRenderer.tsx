@@ -525,6 +525,28 @@ const markdownComponentsCache = new Map<string, Components>();
 
 const REMARK_PLUGINS = [remarkGfm];
 
+// WebKit can lay out the last line of a very long unbroken token outside
+// the viewport even with overflow-wrap: break-word. Add soft break points
+// after markdown parsing, without inserting characters into copied text.
+function wrapLongTokens(children: React.ReactNode): React.ReactNode {
+  if (Array.isArray(children)) return children.map(wrapLongTokens);
+  const chunkSize = 2048;
+  if (typeof children !== 'string' || children.length <= chunkSize) return children;
+
+  const parts: React.ReactNode[] = [];
+  let start = 0;
+  for (const match of children.matchAll(/[!-~]+/g)) {
+    const end = match.index + match[0].length;
+    for (let at = match.index + chunkSize; at < end; at += chunkSize) {
+      parts.push(children.slice(start, at), <wbr key={at} />);
+      start = at;
+    }
+  }
+  if (start === 0) return children;
+  parts.push(children.slice(start));
+  return parts;
+}
+
 function getMarkdownComponents(
   variant: NonNullable<MarkdownRendererProps['variant']>,
   codeTone: NonNullable<MarkdownRendererProps['codeTone']>,
@@ -557,7 +579,7 @@ function getMarkdownComponents(
 
           // Paragraph
           p: ({ children }) => (
-            <p className="break-words text-[14px] leading-[1.75] mb-3 last:mb-0">{children}</p>
+            <p className="break-words text-[14px] leading-[1.75] mb-3 last:mb-0">{wrapLongTokens(children)}</p>
           ),
 
           // Lists — font-relative `em` padding scales with WebKit pageZoom/CSS zoom
@@ -570,7 +592,7 @@ function getMarkdownComponents(
             <ol className="pl-[2em] list-decimal text-[14px] leading-[1.75] mb-3 last:mb-0 space-y-1 [&_ul]:mt-1 [&_ol]:mt-1 [&_ul]:mb-0 [&_ol]:mb-0">{children}</ol>
           ),
           li: ({ children }) => (
-            <li className="break-words text-[14px] leading-[1.75]">{children}</li>
+            <li className="break-words text-[14px] leading-[1.75]">{wrapLongTokens(children)}</li>
           ),
 
           // Links

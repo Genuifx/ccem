@@ -129,6 +129,12 @@ test('reading anchor picks the first item intersecting the viewport top', async 
     assert.equal(edgeAnchor.key, 'visible');
     assert.equal(edgeAnchor.viewportTopOffset, 0);
 
+    // Jumping into the top spacer must not pin the next offscreen row.
+    setBox(visible, { top: 720, bottom: 820 });
+    setBox(below, { top: 820, bottom: 920 });
+    syncRects(rectTable, [visible, below]);
+    assert.equal(mod.findTranscriptReadingAnchor(container, container), null);
+
     // No item reaches the viewport top → no anchor.
     setBox(visible, { top: -150, bottom: -100 });
     setBox(above, { top: -400, bottom: -300 });

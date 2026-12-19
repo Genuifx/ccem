@@ -275,6 +275,7 @@ import {
   shouldSkipProviderSeedHydration,
 } from '@/components/workspace/workspaceEventTranscript';
 import {
+  INITIAL_EVENT_REPLAY_LIMIT,
   NATIVE_TRANSCRIPT_REPLAY_PAGE_LIMIT,
   runTranscriptPagedBackfill,
 } from '@/components/workspace/workspaceTranscriptBackfill';
@@ -1388,6 +1389,26 @@ export function Workspace({
             }
           }
 
+          // Provider-less archives can still show the most recent reply while
+          // paging. A late preview must never replace a completed read or the
+          // next selection. The full replay owns retries and error reporting.
+          if (!providerHasTranscript && showLoading && resetBeforeLoad && options.nativeHistorySession) {
+            void getNativeSessionEvents(
+              options.nativeHistorySession.runtime_id, null, INITIAL_EVENT_REPLAY_LIMIT, { preview: true },
+            ).then((preview) => {
+              if (requestController.signal.aborted
+                || conversationLoadAbortRef.current !== requestController
+                || requestSeq !== conversationRequestSeqRef.current
+                || !preview.truncated) return;
+              const tail = buildMessagesFromEvents([], [], preview.events);
+              if (!hasNativeHistoryTranscriptMessages(tail)) return;
+              setMessages(tail);
+              setSegments([]);
+              setHistoryTranscriptBackfillState('loading');
+              updateIsLoadingMessages(false);
+            }).catch(() => { /* The authoritative request is still in flight. */ });
+          }
+
           const nativeHistoryResult = await nativeHistoryPromise;
           if (requestSeq !== conversationRequestSeqRef.current) {
             return;
@@ -1407,10 +1428,11 @@ export function Workspace({
             setHistoryTranscriptBackfillState('idle');
             return;
           }
-          if (nativeHistory) {
+          if (!nativeHistoryResult.error) {
             setHistoryTranscriptBackfillState(
-              nativeHistory.integrity === 'partial' ? 'partial' : 'idle',
+              nativeHistory?.integrity === 'partial' ? 'partial' : 'idle',
             );
+            if (!nativeHistory) setMessages(providerHistory?.messages ?? []);
           }
           if (
             nativeHistory
@@ -1461,7 +1483,7 @@ export function Workspace({
         }
       }
     },
-    [loadNativeHistoryConversation, updateIsLoadingMessages]
+    [getNativeSessionEvents, loadNativeHistoryConversation, updateIsLoadingMessages]
   );
 
   const refreshWorkspaceData = useCallback(
@@ -2196,7 +2218,9 @@ export function Workspace({
     hydratingLiveRuntimeIdsRef.current.add(session.runtime_id);
 
     try {
-      const replayBatch = session.last_event_seq == null
+      // A zero boundary already rules out provider seed messages. Avoid a
+      // second full anchor scan on the critical path to opening the session.
+      const replayBatch = session.last_event_seq == null || session.seed_boundary_message_count === 0
         ? null
         : await getNativeSessionEvents(session.runtime_id, null, 1).catch((error) => {
           console.error('Failed to read native session prompt anchors:', error);
@@ -2215,9 +2239,6 @@ export function Workspace({
       if (
         shouldSkipProviderSeedHydration(replayBatch, seedBoundaryMessageCount)
       ) {
-        upsertLiveSessionEntry(session, {
-          seedMessages: [],
-        });
         hydratedLiveRuntimeIdsRef.current.add(session.runtime_id);
         return [];
       }
@@ -2237,9 +2258,9 @@ export function Workspace({
         seedBoundaryMessageCount,
       );
 
-      upsertLiveSessionEntry(session, {
-        seedMessages,
-      });
+      const current = liveSessionsByRuntimeIdRef.current[session.runtime_id];
+      if (!current || current.session.provider_session_id !== session.provider_session_id) return null;
+      upsertLiveSessionEntry(current.session, { seedMessages });
       hydratedLiveRuntimeIdsRef.current.add(session.runtime_id);
 
       return seedMessages;
@@ -2266,16 +2287,10 @@ export function Workspace({
   const ensureLiveEntryForSession = useCallback(async (
     session: HistorySessionItem,
   ): Promise<WorkspaceLiveSessionEntry | null> => {
+    // The active-entry effect hydrates provider seeds in the background.
+    // Let the view request its native tail as soon as the entry is known.
     const existing = findLiveEntryForSession(session);
-    if (existing) {
-      const hydratedMessages = shouldHydrateLiveEntryFromHistory(existing)
-        ? await hydrateLiveEntryFromHistory(existing.session)
-        : null;
-      return {
-        ...existing,
-        seedMessages: hydratedMessages ?? existing.seedMessages,
-      };
-    }
+    if (existing) return existing;
 
     // Pick one deterministic authoritative record first, then decide whether
     // it is recoverable. Never hunt for an older routed/recoverable sibling.
@@ -2285,19 +2300,16 @@ export function Workspace({
     }
 
     upsertLiveSessionEntry(matchingSession);
-    const hydratedMessages = await hydrateLiveEntryFromHistory(matchingSession);
     return {
       session: matchingSession,
       initialPrompt: null,
       initialImages: null,
       initialAnnotations: null,
-      seedMessages: hydratedMessages ?? [],
+      seedMessages: [],
     };
   }, [
     findNativeHistorySessionForSession,
     findLiveEntryForSession,
-    hydrateLiveEntryFromHistory,
-    shouldHydrateLiveEntryFromHistory,
     upsertLiveSessionEntry,
   ]);
 

@@ -21,10 +21,12 @@ import {
   type ToolDigestEntry,
 } from './WorkspaceMessageBubble';
 import {
+  TOP_WINDOWING_MIN_RENDERED_ITEMS,
   computeNextTopWindowCount,
   computeTopSpacerHeight,
   createTranscriptItemHeightCache,
   isWindowingViewportMeasurable,
+  medianMeasuredItemHeight,
   shouldMeasureTranscriptItem,
   transcriptItemIntersectsViewport,
   type TranscriptItemHeightCache,
@@ -296,6 +298,8 @@ interface WorkspaceTranscriptListProps {
    * and review-detail lists keep the full render.
    */
   enableTopWindowing?: boolean;
+  /** Large snapshots may start at the tail only when the reader is following it. */
+  followTail?: boolean;
   /** Scroll container (ScrollArea viewport) — required for top-windowing. */
   viewportRef?: RefObject<HTMLElement | null>;
   /**
@@ -319,10 +323,11 @@ interface WorkspaceTranscriptListProps {
 
 export const WorkspaceTranscriptList = memo(function WorkspaceTranscriptList({
   messages,
-  isVisible: _isVisible = true,
+  isVisible = true,
   isAwaitingResponse = false,
   liveProgress,
   enableTopWindowing = false,
+  followTail = false,
   viewportRef,
   onForkTurn,
   rewindableMessageIds,
@@ -343,6 +348,8 @@ export const WorkspaceTranscriptList = memo(function WorkspaceTranscriptList({
     fromWindowCount: number;
   } | null>(null);
   const topWindowCountRef = useRef(0);
+  const windowEndRef = useRef<number | null>(null);
+  const [windowEnd, setWindowEnd] = useState<number | null>(null);
   const wasViewportMeasurableRef = useRef(false);
   const lastVisibleScrollTopRef = useRef(0);
   const itemResizeObserverRef = useRef<ResizeObserver | null>(null);
@@ -350,9 +357,11 @@ export const WorkspaceTranscriptList = memo(function WorkspaceTranscriptList({
   const lastMeasuredCommitRef = useRef<{
     displayItems: WorkspaceTranscriptItem[];
     topWindowCount: number;
+    end: number;
     width: number | null;
   } | null>(null);
-  const [topWindowCount, setTopWindowCount] = useState(0);
+  const [measuredWindowCount, setTopWindowCount] = useState(0);
+  const committedItemCountRef = useRef(0);
   const mergedMessages = useMemo(() => mergeToolResults(messages), [messages]);
   const transcriptItems = useMemo(
     () => buildWorkspaceTranscriptItems(mergedMessages),
@@ -406,6 +415,33 @@ export const WorkspaceTranscriptList = memo(function WorkspaceTranscriptList({
     () => displayItems.map((item) => item.key),
     [displayItems],
   );
+  // A full replay can prepend thousands of expensive markdown/tool rows in
+  // one commit. Start with a generous tail before measuring anything, then let
+  // the normal scroll window choose its measured buffer. Never skip a detached
+  // reader's anchor, including when switching back to a hidden session.
+  const initialTailSize = 2 * TOP_WINDOWING_MIN_RENDERED_ITEMS;
+  const largePrepend = displayItems.length - committedItemCountRef.current > initialTailSize;
+  const startAtTail = enableTopWindowing && followTail && isVisible && largePrepend;
+  const topWindowCount = startAtTail
+    ? displayItems.length - initialTailSize
+    : Math.min(measuredWindowCount, Math.max(0, displayItems.length - TOP_WINDOWING_MIN_RENDERED_ITEMS));
+
+  const end = windowEnd == null || largePrepend
+    ? displayItems.length
+    : Math.min(displayItems.length, Math.max(windowEnd, topWindowCount + TOP_WINDOWING_MIN_RENDERED_ITEMS));
+
+  useLayoutEffect(() => {
+    committedItemCountRef.current = displayItems.length;
+    if (largePrepend && windowEndRef.current != null) {
+      windowEndRef.current = null;
+      setWindowEnd(null);
+    }
+    if (topWindowCount !== measuredWindowCount) {
+      topWindowCountRef.current = topWindowCount;
+      setTopWindowCount(topWindowCount);
+    }
+  }, [displayItems.length, largePrepend, measuredWindowCount, topWindowCount]);
+
   // The entrance effect only needs to know when NEW items appear at the tail
   // (streaming appends, segment growth, pending-response toggle); a
   // {length, lastKey} signal is O(1) where the joined key string was O(N).
@@ -476,8 +512,8 @@ export const WorkspaceTranscriptList = memo(function WorkspaceTranscriptList({
     );
   }, { dependencies: [displayItemTailSignal], scope: listRef, revertOnUpdate: true });
 
-  // --- Top windowing (opt-in) ---------------------------------------------
-  // Items more than N viewports above the scroll top collapse into a spacer.
+  // --- Transcript windowing (opt-in) --------------------------------------
+  // Far-away items on either side collapse into measured spacers.
   // Heights are cached per item key (stable across sessions switches); the
   // spacer sums cached heights and falls back to the MEDIAN measured height
   // for rows never measured — one dynamically expanded digest only affects
@@ -520,6 +556,10 @@ export const WorkspaceTranscriptList = memo(function WorkspaceTranscriptList({
     const fresh = createTranscriptItemHeightCache();
     fresh.width = width;
     heightCacheRef.current = fresh;
+    if (windowEndRef.current != null) {
+      windowEndRef.current = null;
+      setWindowEnd(null);
+    }
     if (topWindowCountRef.current !== 0) {
       topWindowCountRef.current = 0;
       setTopWindowCount(0);
@@ -607,6 +647,9 @@ export const WorkspaceTranscriptList = memo(function WorkspaceTranscriptList({
     // Content-space top of the list (spacer included; the spacer is the list's
     // first child, so the list element's top is a stable anchor).
     const listTopInContent = container.scrollTop + (listRect.top - containerRect.top);
+    const cache = heightCacheRef.current;
+    // A new median on every scroll would move thousands of unseen rows at once.
+    if (cache.heights.size > 0) cache.estimatedHeight ??= medianMeasuredItemHeight(cache.heights);
     const next = computeNextTopWindowCount({
       scrollTop: container.scrollTop,
       listTopInContent,
@@ -614,14 +657,28 @@ export const WorkspaceTranscriptList = memo(function WorkspaceTranscriptList({
       itemKeys: displayItemKeys,
       heightCache: heightCacheRef.current,
     });
+    // Count from the opposite edge with the same cumulative-height model.
+    // A jump to the start should not mount the rest of a long conversation.
+    const hiddenBelow = computeNextTopWindowCount({
+      scrollTop: listRect.bottom - containerRect.bottom,
+      listTopInContent: 0,
+      viewportHeight: container.clientHeight,
+      itemKeys: displayItemKeys,
+      heightCache: cache,
+      minRenderedItems: next + TOP_WINDOWING_MIN_RENDERED_ITEMS,
+      fromEnd: true,
+    });
+    const nextEnd = hiddenBelow > 0 ? displayItemKeys.length - hiddenBelow : null;
     const previous = topWindowCountRef.current;
-    if (next === previous) {
+    if (next === previous && nextEnd === windowEndRef.current) {
       return;
     }
     // Capture the reading anchor BEFORE the state update; the layout effect
     // below re-applies it from the real post-render rect, so compensation is
     // exact even when cached heights already match the spacer change.
-    captureFirstVisibleAnchor(previous);
+    if (next !== previous) captureFirstVisibleAnchor(previous);
+    windowEndRef.current = nextEnd;
+    setWindowEnd(nextEnd);
     topWindowCountRef.current = next;
     setTopWindowCount(next);
   }, [captureFirstVisibleAnchor, displayItemKeys, resetHeightCacheForWidth, viewportRef]);
@@ -703,7 +760,11 @@ export const WorkspaceTranscriptList = memo(function WorkspaceTranscriptList({
       if (savedScrollTop > 0 && container.scrollTop === 0) {
         container.scrollTop = savedScrollTop;
       }
-      recomputeTopWindow();
+      // On first mount the parent pins to the bottom after this effect.
+      // Recomputing from scrollTop=0 here would immediately mount every row.
+      if (heightCacheRef.current.width != null) {
+        recomputeTopWindow();
+      }
     }
 
     const width = container.clientWidth;
@@ -724,6 +785,7 @@ export const WorkspaceTranscriptList = memo(function WorkspaceTranscriptList({
     if (
       lastMeasured
       && lastMeasured.displayItems === displayItems
+      && lastMeasured.end === end
       && lastMeasured.topWindowCount === topWindowCount
       && lastMeasured.width === width
       && (displayItems.length === 0 || itemResizeObserverRef.current !== null)
@@ -760,7 +822,7 @@ export const WorkspaceTranscriptList = memo(function WorkspaceTranscriptList({
     }
 
     syncItemResizeObserver(measuredChildren);
-    lastMeasuredCommitRef.current = { displayItems, topWindowCount, width };
+    lastMeasuredCommitRef.current = { displayItems, topWindowCount, end, width };
 
     lastVisibleScrollTopRef.current = container.scrollTop;
   });
@@ -795,16 +857,19 @@ export const WorkspaceTranscriptList = memo(function WorkspaceTranscriptList({
     }
   });
 
-  const windowedItems = enableTopWindowing && topWindowCount > 0
-    ? displayItems.slice(topWindowCount)
+  const windowedItems = enableTopWindowing
+    ? displayItems.slice(topWindowCount, end)
     : displayItems;
+  const bottomSpacerHeight = enableTopWindowing && end < displayItems.length
+    ? computeTopSpacerHeight(displayItemKeys.slice(end), heightCacheRef.current)
+    : 0;
   const topSpacerHeight = enableTopWindowing && topWindowCount > 0
     ? computeTopSpacerHeight(
       displayItemKeys.slice(0, topWindowCount),
       heightCacheRef.current,
     )
     : 0;
-  const windowStartIndex = displayItems.length - windowedItems.length;
+  const windowStartIndex = enableTopWindowing ? topWindowCount : 0;
 
   return (
     <>
@@ -899,6 +964,14 @@ export const WorkspaceTranscriptList = memo(function WorkspaceTranscriptList({
           </div>
         );
       })}
+      {bottomSpacerHeight > 0 ? (
+        <div
+          key="workspace-transcript-bottom-spacer"
+          data-workspace-transcript-bottom-spacer="true"
+          style={{ height: bottomSpacerHeight }}
+          aria-hidden="true"
+        />
+      ) : null}
     </div>
     {shouldShowWorkspaceTodoList(todos, isAwaitingResponse) ? (
       <WorkspaceTodoList todos={todos} />

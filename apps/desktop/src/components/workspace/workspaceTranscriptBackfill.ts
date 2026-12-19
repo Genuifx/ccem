@@ -91,6 +91,7 @@ const physicalBackfillReads = new Map<string, PhysicalBackfillRead>();
 const pendingPhysicalBackfillReads = new Map<string, Set<PhysicalBackfillRead>>();
 const MAX_PENDING_READS_PER_RUNTIME = 2;
 const DEFAULT_MAX_BACKFILL_PAGES = 100_000;
+export const INITIAL_EVENT_REPLAY_LIMIT = 1_200;
 export const NATIVE_TRANSCRIPT_REPLAY_PAGE_LIMIT = 2_000;
 
 class TranscriptBackfillTimeoutError extends Error {
@@ -302,10 +303,6 @@ interface TranscriptPagedBackfillOptions {
   yieldBetweenPages?: () => Promise<void>;
 }
 
-function defaultPageYield(): Promise<void> {
-  return new Promise((resolve) => globalThis.setTimeout(resolve, 0));
-}
-
 /**
  * Recover a fixed native-event snapshot through bounded keyset pages.
  *
@@ -326,7 +323,7 @@ export async function runTranscriptPagedBackfill({
   timeoutMs,
   maxPages = DEFAULT_MAX_BACKFILL_PAGES,
   signal,
-  yieldBetweenPages = defaultPageYield,
+  yieldBetweenPages,
 }: TranscriptPagedBackfillOptions): Promise<TranscriptBackfillResult<ReplayBatch>> {
   const events: SessionEventRecord[] = [];
   let attempts = 0;
@@ -437,7 +434,9 @@ export async function runTranscriptPagedBackfill({
     afterSeq = nextCursor;
 
     try {
-      await yieldBetweenPages();
+      // Each Tauri invocation already crosses the event loop. An extra timer
+      // per page adds hundreds of milliseconds on long, timer-clamped replays.
+      if (yieldBetweenPages) await yieldBetweenPages();
     } catch (error) {
       if (isCancelled(error, signal)) {
         return { status: 'cancelled', attempts };
@@ -531,17 +530,17 @@ export function reconcileCompleteReplayEvents(
     return tagReplayReplacedEvents([]);
   }
 
-  const seenSeqs = new Set(completeReplay.map((event) => event.seq));
-  const snapshotNewestSeq = replaySnapshotNewestSeq ?? lastReplayEvent.seq;
+  // Pages are strictly ordered and snapshot-bounded. No live event above
+  // both bounds can be in the replay, so avoid indexing the entire log.
+  const snapshotNewestSeq = Math.max(replaySnapshotNewestSeq ?? 0, lastReplayEvent.seq);
   const newerLiveEvents = currentEvents
     .filter((event) => (
       event.runtime_id === lastReplayEvent.runtime_id
       && event.seq > snapshotNewestSeq
-      && !seenSeqs.has(event.seq)
     ))
     .sort((left, right) => left.seq - right.seq);
 
-  return tagReplayReplacedEvents([...completeReplay, ...newerLiveEvents]);
+  return tagReplayReplacedEvents(completeReplay.concat(newerLiveEvents));
 }
 
 function mergeReadableFallbackEvents(
@@ -564,17 +563,35 @@ function mergeReadableFallbackEvents(
   return tagReplayReplacedEvents(ordered, true);
 }
 
+export function transcriptBackfillIntegrity(
+  status: 'success' | 'partial',
+  replayBatch: ReplayBatch,
+) {
+  const persistedSourceUnavailable = replayBatch.source_available === false;
+  const decodedNoEvents = status === 'partial' && replayBatch.events.length === 0;
+  return {
+    state: status === 'partial' || persistedSourceUnavailable
+      ? 'partial' as const
+      : 'idle' as const,
+    // Once a full read decodes rows, any remaining gap is real and the
+    // persistent partial status covers missing head/tail rows. If it decodes
+    // nothing, keep cached seam suppression with the readable cached tail.
+    clearProvisionalGaps: !decodedNoEvents && !persistedSourceUnavailable,
+    // Keep the expanded cache intact while persisted history is unavailable.
+    // A later authoritative full replay may safely settle and prune the tail.
+    rawTailSettled: !persistedSourceUnavailable,
+  };
+}
+
 export function resolveTranscriptBackfillReplay(
   status: 'success' | 'partial',
   replayBatch: ReplayBatch,
   currentEvents: SessionEventRecord[],
   requestStartNewestSeq?: number | null,
 ) {
-  const persistedSourceUnavailable = replayBatch.source_available === false;
-  const decodedNoEvents = status === 'partial' && replayBatch.events.length === 0;
-  const events = persistedSourceUnavailable
+  const events = replayBatch.source_available === false
     ? mergeReadableFallbackEvents(currentEvents, replayBatch.events)
-    : decodedNoEvents
+    : status === 'partial' && replayBatch.events.length === 0
     ? currentEvents
     : status === 'success'
       && replayBatch.events.length === 0
@@ -588,19 +605,7 @@ export function resolveTranscriptBackfillReplay(
       replayBatch.newest_available_seq,
     );
 
-  return {
-    events,
-    state: status === 'partial' || persistedSourceUnavailable
-      ? 'partial' as const
-      : 'idle' as const,
-    // Once a full read decodes rows, any remaining gap is real and the
-    // persistent partial status covers missing head/tail rows. If it decodes
-    // nothing, keep cached seam suppression with the readable cached tail.
-    clearProvisionalGaps: !decodedNoEvents && !persistedSourceUnavailable,
-    // Keep the expanded cache intact while persisted history is unavailable.
-    // A later authoritative full replay may safely settle and prune the tail.
-    rawTailSettled: !persistedSourceUnavailable,
-  };
+  return { events, ...transcriptBackfillIntegrity(status, replayBatch) };
 }
 
 export function createTranscriptBackfillEventUpdate(

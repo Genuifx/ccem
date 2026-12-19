@@ -1140,11 +1140,13 @@ export function useTauriCommands() {
     runtimeId: string,
     sinceSeq?: number | null,
     limit?: number | null,
+    options?: { preview?: boolean },
   ): Promise<ReplayBatch> => {
     return invoke<ReplayBatch>('get_native_session_events', {
       runtimeId,
       sinceSeq: sinceSeq ?? null,
       limit: limit ?? null,
+      preview: options?.preview,
     });
   }, []);
 

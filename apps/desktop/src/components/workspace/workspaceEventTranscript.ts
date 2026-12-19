@@ -929,40 +929,28 @@ export function stabilizeMessageRefs(
 }
 
 function appendTextBlock(blocks: ConversationContentBlock[], text: string) {
-  if (!text) {
-    return;
-  }
-
+  if (!text) return;
   const last = blocks[blocks.length - 1];
   if (last?.type === 'text') {
-    blocks[blocks.length - 1] = {
-      ...last,
-      text: `${last.text || ''}${text}`,
-    };
-    return;
+    blocks[blocks.length - 1] = { ...last, text: (last.text || '') + text };
+  } else {
+    blocks.push({ type: 'text', text });
   }
-
-  blocks.push({
-    type: 'text',
-    text,
-  });
 }
 
 function appendThinkingBlock(
   blocks: ConversationContentBlock[],
   text: string,
-  occurredAt?: number,
+  startedAt?: number,
+  completedAt?: number,
 ) {
-  if (!text) {
-    return;
-  }
-
+  if (!text) return;
   const last = blocks[blocks.length - 1];
   if (last?.type === 'thinking') {
     blocks[blocks.length - 1] = {
       ...last,
       thinking: `${last.thinking || last.text || ''}${text}`,
-      ...(occurredAt != null ? { _completedAt: occurredAt } : {}),
+      ...(completedAt != null ? { _completedAt: completedAt } : {}),
     };
     return;
   }
@@ -970,7 +958,8 @@ function appendThinkingBlock(
   blocks.push({
     type: 'thinking',
     thinking: text,
-    ...(occurredAt != null ? { _startedAt: occurredAt, _completedAt: occurredAt } : {}),
+    ...(startedAt != null ? { _startedAt: startedAt } : {}),
+    ...(completedAt != null ? { _completedAt: completedAt } : {}),
   });
 }
 
@@ -1290,7 +1279,8 @@ function foldTranscriptEvents(
   suppressGapBeforeSeqs?: ReadonlySet<number>,
 ): TranscriptDerivationState {
   let previousEventSeq = state.consumedSeq;
-  for (const event of events) {
+  for (let index = 0; index < events.length; index++) {
+    const event = events[index]!;
     const occurredAt = parseOccurredAt(event.occurred_at);
     if (
       previousEventSeq != null
@@ -1332,19 +1322,41 @@ function foldTranscriptEvents(
         );
         break;
       }
-      case 'system_message': {
-        appendThinkingBlock(
-          foldEnsurePendingTurn(state, event, occurredAt).contentBlocks,
-          event.payload.message,
-          occurredAt,
-        );
-        break;
-      }
+      case 'system_message':
       case 'assistant_chunk': {
-        appendTextBlock(
-          foldEnsurePendingTurn(state, event, occurredAt).contentBlocks,
-          event.payload.text,
-        );
+        // A streamed answer may contain hundreds of thousands of tiny deltas.
+        // Fold contiguous nonempty runs once. An optimistic prompt can belong
+        // between any two deltas, so keep the ordinary per-event path there.
+        const kind = event.payload.type;
+        let text = event.payload.type === 'system_message' ? event.payload.message : event.payload.text;
+        let lastAt = occurredAt;
+        if (text && !state.promptQueue.length) {
+          let end = index;
+          while (end + 1 < events.length) {
+            const next = events[end + 1]!;
+            if (next.seq !== events[end]!.seq + 1 || next.payload.type !== kind) break;
+            const chunk = next.payload.type === 'system_message' ? next.payload.message : next.payload.text;
+            if (!chunk) break;
+            text += chunk;
+            end++;
+          }
+          // Invalid legacy timestamps must not erase the last valid timestamp.
+          for (let i = end; i > index; i--) {
+            const parsed = parseOccurredAt(events[i]!.occurred_at);
+            if (parsed != null) {
+              lastAt = parsed;
+              break;
+            }
+          }
+          index = end;
+          previousEventSeq = events[end]!.seq;
+        }
+        const turn = foldEnsurePendingTurn(state, event, lastAt);
+        if (kind === 'system_message') {
+          appendThinkingBlock(turn.contentBlocks, text, occurredAt, lastAt);
+        } else {
+          appendTextBlock(turn.contentBlocks, text);
+        }
         break;
       }
       case 'tool_use_started': {

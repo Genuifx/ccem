@@ -1894,9 +1894,13 @@ async fn get_native_session_events(
     runtime_id: String,
     since_seq: Option<u64>,
     limit: Option<u64>,
+    preview: Option<bool>,
 ) -> Result<event_bus::ReplayBatch, String> {
     let native_state = native_state.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
+        if let (Some(true), None, Some(limit @ 1..)) = (preview, since_seq, limit) {
+            return native_state.replay_preview(&runtime_id, limit);
+        }
         native_state.replay_events_limited(&runtime_id, since_seq, limit)
     })
     .await
@@ -1910,10 +1914,12 @@ async fn get_native_session_event_page(
     after_seq: Option<u64>,
     snapshot_newest_seq: Option<u64>,
     limit: u64,
-) -> Result<event_bus::NativeEventReplayPage, String> {
+) -> Result<tauri::ipc::Response, String> {
     let native_state = native_state.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
-        native_state.replay_event_page(&runtime_id, after_seq, snapshot_newest_seq, limit)
+        native_state
+            .replay_event_page_json(&runtime_id, after_seq, snapshot_newest_seq, limit)
+            .map(tauri::ipc::Response::new)
     })
     .await
     .map_err(|error| format!("Native event page task failed: {}", error))?

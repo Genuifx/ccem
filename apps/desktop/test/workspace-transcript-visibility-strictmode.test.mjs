@@ -52,9 +52,9 @@ async function importHarness() {
         import { WorkspaceTranscriptList } from '@/components/workspace/WorkspaceTranscriptList';
 import { TooltipProvider } from '@/components/ui/tooltip';
 
-        export function mount(container, { viewport, messages, isVisible, strict = false }) {
+        export function mount(container, { viewport, messages, isVisible, followTail = false, strict = false }) {
           const root = createRoot(container);
-          let state = { messages, isVisible, strict };
+          let state = { messages, isVisible, followTail, strict };
           const viewportRef = { current: viewport };
           const render = () => act(() => {
             const list = React.createElement(
@@ -63,6 +63,7 @@ import { TooltipProvider } from '@/components/ui/tooltip';
               React.createElement(WorkspaceTranscriptList, {
                 messages: state.messages,
                 enableTopWindowing: true,
+                followTail: state.followTail,
                 viewportRef,
                 isVisible: state.isVisible,
               }),
@@ -74,6 +75,13 @@ import { TooltipProvider } from '@/components/ui/tooltip';
             setProps(patch) {
               state = { ...state, ...patch };
               render();
+            },
+            async scrollTo(top) {
+              await act(async () => {
+                viewport.scrollTop = top;
+                viewport.dispatchEvent(new window.Event('scroll'));
+                await new Promise(resolve => setTimeout(resolve, 15));
+              });
             },
             unmount() {
               act(() => root.unmount());
@@ -244,6 +252,47 @@ test('WorkspaceTranscriptList re-attaches ResizeObserver cleanly under React Str
       env.root.querySelectorAll('[data-transcript-item-key]').length,
       'every rendered transcript row must remain observed after StrictMode effect re-run',
     );
+  } finally {
+    mounted?.unmount();
+    env.dom.window.close();
+    await fs.rm(tempDir, { recursive: true, force: true });
+    stopEsbuild();
+  }
+});
+
+test('large replay mounts only the tail and remounts earlier messages on scroll', async () => {
+  const env = setupEnvironment();
+  const { harness, tempDir } = await importHarness();
+  const messages = Array.from({ length: 500 }, (_, i) => ({
+    msgType: 'user', uuid: 'prompt-' + i, segmentIndex: 0, content: 'Prompt #' + i + '.',
+  }));
+  const rows = () => env.root.querySelectorAll('[data-transcript-item-key]');
+  let mounted;
+  try {
+    mounted = harness.mount(env.root, {
+      viewport: env.viewport, messages: messages.slice(-2), isVisible: true, followTail: true,
+    });
+    const list = rows()[0].parentElement;
+    list.getBoundingClientRect = () => ({
+      top: -env.viewport.scrollTop, bottom: 500 * 80 - env.viewport.scrollTop,
+    });
+    env.viewport.scrollTop = 500 * 80 - 400;
+    mounted.setProps({ messages });
+    assert.ok(rows().length <= 48, 'the first commit must not mount all 500 rows');
+    assert.match(env.root.textContent, /Prompt #499\./);
+    assert.doesNotMatch(env.root.textContent, /Prompt #0\./);
+    await mounted.scrollTo(0);
+    assert.match(env.root.textContent, /Prompt #0\./);
+    assert.doesNotMatch(env.root.textContent, /Prompt #499\./);
+    assert.ok(rows().length < 100);
+    await mounted.scrollTo(250 * 80);
+    assert.match(env.root.textContent, /Prompt #250\./);
+    assert.ok(rows().length < 110);
+    await mounted.scrollTo(500 * 80 - 400);
+    assert.match(env.root.textContent, /Prompt #499\./);
+    assert.ok(rows().length < 100);
+    mounted.setProps({ messages: messages.slice(0, 1) });
+    assert.equal(rows().length, 1, 'a shortened replay must not leave a blank window');
   } finally {
     mounted?.unmount();
     env.dom.window.close();

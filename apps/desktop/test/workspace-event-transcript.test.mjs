@@ -1720,3 +1720,26 @@ test('agy turn_progress and turn_metrics preserve ttftMs across streaming append
   assert.notEqual(stabilizeMessageRefs(afterMetrics, beforeMetrics)[0], beforeMetrics[0]);
   assert.deepEqual(finalizeTranscriptMessages(deriveTranscriptReset([], [], events)), afterMetrics);
 });
+
+test('dense text replay matches individual live deltas across timestamps, gaps and local prompts', async () => {
+  const { deriveTranscriptReset, deriveTranscriptAppend, finalizeTranscriptMessages } =
+    await importWorkspaceEventTranscript();
+  const thought = (message) => ({ type: 'system_message', message });
+  const answer = (text) => ({ type: 'assistant_chunk', text });
+  const events = [
+    eventAt(1, thought('一'), ''), event(2, thought('二')), event(3, thought('三')),
+    eventAt(4, thought('四'), 'bad'), event(5, thought('')),
+    event(6, answer('a')), event(7, answer('b')), event(9, answer('c')),
+    event(10, thought('新')), event(11, thought('思考')), event(12, answer('done')),
+    eventAt(13, answer('!'), 'bad'),
+  ];
+  for (const prompts of [[], [{ id: 'local', text: '插入', afterEventSeq: 2 }]]) {
+    const full = deriveTranscriptReset([], prompts, events);
+    const incremental = events.reduce((state, row) => deriveTranscriptAppend(state, [row]),
+      deriveTranscriptReset([], prompts, []));
+    assert.deepEqual(finalizeTranscriptMessages(full), finalizeTranscriptMessages(incremental));
+    assert.equal(full.consumedCount, events.length);
+    assert.equal(full.consumedSeq, 13);
+    assert.deepEqual(full.pendingTurn, incremental.pendingTurn);
+  }
+});
