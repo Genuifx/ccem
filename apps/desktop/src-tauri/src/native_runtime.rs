@@ -3101,31 +3101,6 @@ impl NativeRuntimeManager {
         since_seq: Option<u64>,
         limit: Option<u64>,
     ) -> Result<ReplayBatch, String> {
-        // Fast path for the common idle-poll case: nothing exists after
-        // `since_seq`. Return the same empty batch a full replay would,
-        // without running the events query. Only taken when sqlite knows the
-        // runtime (newest seq present); otherwise fall through so runtimes
-        // backed solely by the in-memory store keep their fallback.
-        if since_seq.is_some() {
-            if let Ok((pending_count, oldest_available_seq, newest_available_seq)) =
-                self.event_log.pending_since(runtime_id, since_seq)
-            {
-                if pending_count == 0 {
-                    if let Some(newest_seq) = newest_available_seq {
-                        return Ok(ReplayBatch {
-                            source_available: true,
-                            gap_detected: false,
-                            truncated: false,
-                            unloaded_gap_starts: Vec::new(),
-                            oldest_available_seq,
-                            newest_available_seq: Some(newest_seq),
-                            events: Vec::new(),
-                        });
-                    }
-                }
-            }
-        }
-
         let sqlite_empty_batch = match self.event_log.replay(runtime_id, since_seq, limit) {
             Ok(batch) if batch.newest_available_seq.is_some() => return Ok(batch),
             Ok(batch) => Some(batch),
@@ -11916,6 +11891,10 @@ fn dedupe_nonempty(values: &mut Vec<String>) {
     let mut seen = std::collections::HashSet::new();
     values.retain(|value| !value.trim().is_empty() && seen.insert(value.clone()));
 }
+
+#[cfg(test)]
+#[path = "native_runtime_replay_tests.rs"]
+mod replay_tests;
 
 #[cfg(all(test, target_os = "macos"))]
 #[path = "native_runtime_handoff_tests.rs"]

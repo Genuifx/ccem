@@ -94,10 +94,29 @@ pub(crate) fn bound_decoded_event_page(
     })
 }
 
+// Apply the same serializer as IPC without allocating a temporary JSON buffer
+// for each record and another for the entire page.
+fn serialized_len(value: &impl serde::Serialize) -> serde_json::Result<usize> {
+    struct ByteCount(usize);
+    impl std::io::Write for ByteCount {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.0 = self.0.saturating_add(bytes.len());
+            Ok(bytes.len())
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    let mut count = ByteCount(0);
+    serde_json::to_writer(&mut count, value)?;
+    Ok(count.0)
+}
+
 pub(crate) fn ensure_event_replay_page_size(page: &NativeEventReplayPage) -> Result<(), String> {
-    let serialized_bytes = serde_json::to_vec(page)
-        .map_err(|error| format!("Failed to measure native event page: {}", error))?
-        .len();
+    let serialized_bytes = serialized_len(page)
+        .map_err(|error| format!("Failed to measure native event page: {}", error))?;
     if serialized_bytes > MAX_EVENT_REPLAY_PAGE_BYTES {
         return Err(format!(
             "Native event page exceeded serialized byte budget: {} > {}",
@@ -108,8 +127,7 @@ pub(crate) fn ensure_event_replay_page_size(page: &NativeEventReplayPage) -> Res
 }
 
 fn serialized_event_size(record: &SessionEventRecord) -> Result<usize, String> {
-    serde_json::to_vec(record)
-        .map(|json| json.len())
+    serialized_len(record)
         .map_err(|error| format!("Failed to measure native event record: {}", error))
 }
 
@@ -249,7 +267,15 @@ impl NativeEventLog {
                 _ => false,
             };
 
-            let events = query_events_since(conn, runtime_id, since_seq, limit)?;
+            // The bounds already tell us whether the cursor has caught up. Do not
+            // count pending rows or repeat the bounds lookup before reading them.
+            let events = match (since_seq, newest_available_seq) {
+                (Some(after), Some(newest)) if after >= newest => {
+                    sqlite_i64_from_u64(after, "since_seq")?;
+                    Vec::new()
+                }
+                _ => query_events_since(conn, runtime_id, since_seq, limit)?,
+            };
             let unloaded_gap_starts = if since_seq.is_none() && limit.is_some_and(|value| value > 0)
             {
                 limited_replay_unloaded_gap_starts(conn, runtime_id, &events)?
@@ -299,14 +325,17 @@ impl NativeEventLog {
             // between calls, retain the original bound and report the missing
             // tail as a real gap instead of silently shrinking the snapshot.
             let snapshot_newest_seq = snapshot_newest_seq.or(current_newest_seq);
-            let Some(snapshot_newest_seq) = snapshot_newest_seq else {
+            // An exhausted snapshot has no rows to scan, even if a newer turn
+            // has arrived. Keep its bound distinct from an empty database.
+            let Some(snapshot_newest_seq) = snapshot_newest_seq.filter(|&end| after_seq != Some(end))
+            else {
                 let page = NativeEventReplayPage {
                     source_available: true,
                     gap_detected: false,
                     decode_failure_count: 0,
                     oversized_event_count: 0,
                     oldest_available_seq,
-                    snapshot_newest_seq: None,
+                    snapshot_newest_seq,
                     next_cursor: None,
                     has_more: false,
                     events: Vec::new(),
@@ -487,48 +516,6 @@ impl NativeEventLog {
             .into_iter()
             .flatten()
             .max())
-    }
-
-    /// Cheapest possible check for incremental replay: how many events exist
-    /// for this runtime after `since_seq`, plus the runtime's global
-    /// oldest/newest seq (matching what `event_seq_bounds` would report).
-    /// Runs after flush_pending, like replay does, so pending writer batches
-    /// stay visible. Lets callers skip the events query entirely when the
-    /// pending count is zero.
-    pub fn pending_since(
-        &self,
-        runtime_id: &str,
-        since_seq: Option<u64>,
-    ) -> Result<(u64, Option<u64>, Option<u64>), String> {
-        self.flush_pending()?;
-        self.with_conn(|conn| {
-            let since = since_seq
-                .map(|seq| sqlite_i64_from_u64(seq, "since_seq"))
-                .transpose()?;
-            let (pending_count, oldest, newest) = conn
-                .query_row(
-                    "SELECT COALESCE(SUM(CASE WHEN ?2 IS NULL OR seq > ?2 THEN 1 ELSE 0 END), 0),
-                            MIN(seq), MAX(seq)
-                     FROM native_session_events
-                     WHERE runtime_id = ?1",
-                    params![runtime_id, since],
-                    |row| {
-                        Ok((
-                            row.get::<_, i64>(0)?,
-                            row.get::<_, Option<i64>>(1)?,
-                            row.get::<_, Option<i64>>(2)?,
-                        ))
-                    },
-                )
-                .map_err(|error| {
-                    format!("Failed to count pending native session events: {}", error)
-                })?;
-            Ok((
-                pending_count as u64,
-                oldest.and_then(non_negative_i64_to_u64),
-                newest.and_then(non_negative_i64_to_u64),
-            ))
-        })
     }
 
     pub fn latest_todo_snapshot(&self, runtime_id: &str) -> Result<Option<TodoSnapshotV1>, String> {
@@ -769,18 +756,25 @@ fn runtime_has_events(conn: &Connection, runtime_id: &str) -> Result<bool, Strin
     Ok(count.is_some())
 }
 
+// A combined MIN/MAX aggregate walks the entire runtime on every poll and
+// backfill page. Each subquery seeks one end of the (runtime_id, seq) primary
+// key. One statement keeps both reads on the same SQLite snapshot.
+const EVENT_SEQ_BOUNDS_SQL: &str = "
+    SELECT
+        (SELECT seq FROM native_session_events WHERE runtime_id = ?1 ORDER BY seq ASC LIMIT 1),
+        (SELECT seq FROM native_session_events WHERE runtime_id = ?1 ORDER BY seq DESC LIMIT 1)";
+
 fn event_seq_bounds(
     conn: &Connection,
     runtime_id: &str,
 ) -> Result<(Option<u64>, Option<u64>), String> {
     let (oldest, newest) = conn
-        .query_row(
-            "SELECT MIN(seq), MAX(seq)
-             FROM native_session_events
-             WHERE runtime_id = ?1",
-            [runtime_id],
-            |row| Ok((row.get::<_, Option<i64>>(0)?, row.get::<_, Option<i64>>(1)?)),
-        )
+        .prepare_cached(EVENT_SEQ_BOUNDS_SQL)
+        .and_then(|mut stmt| {
+            stmt.query_row([runtime_id], |row| {
+                Ok((row.get::<_, Option<i64>>(0)?, row.get::<_, Option<i64>>(1)?))
+            })
+        })
         .map_err(|error| format!("Failed to query native event sequence bounds: {}", error))?;
 
     Ok((
@@ -802,7 +796,7 @@ fn query_events_since(
         if let Some(limit) = limit.filter(|value| *value > 0) {
             let limit_i64 = sqlite_i64_from_u64(limit, "event replay limit")?;
             let mut stmt = conn
-                .prepare(
+                .prepare_cached(
                     "SELECT seq, occurred_at, payload_json
                      FROM native_session_events
                      WHERE runtime_id = ?1 AND seq > ?2
@@ -834,7 +828,7 @@ fn query_events_since(
             }
         } else {
             let mut stmt = conn
-                .prepare(
+                .prepare_cached(
                     "SELECT seq, occurred_at, payload_json
                      FROM native_session_events
                      WHERE runtime_id = ?1 AND seq > ?2
@@ -865,40 +859,40 @@ fn query_events_since(
 
     if let Some(limit) = limit.filter(|value| *value > 0) {
         let limit_i64 = sqlite_i64_from_u64(limit, "event replay limit")?;
+        // Read the tail as one contiguous index range. For earlier rows, gather
+        // just the anchor keys first. IN deduplicates overlapping anchors and
+        // the disjoint ranges keep the UNION ALL free of duplicate events.
         let mut stmt = conn
-            .prepare(
-                "WITH oldest AS (
-                     SELECT MIN(seq) AS seq
-                     FROM native_session_events
-                     WHERE runtime_id = ?1
+            .prepare_cached(
+                r#"WITH tail AS (
+                     SELECT MIN(seq) AS start FROM (
+                         SELECT seq FROM native_session_events
+                         WHERE runtime_id = ?1 ORDER BY seq DESC LIMIT ?2
+                     )
                  ),
-                 tail AS (
-                     SELECT seq
-                     FROM native_session_events
-                     WHERE runtime_id = ?1
-                     ORDER BY seq DESC
-                     LIMIT ?2
-                 ),
-                 latest_pre_tail_todo AS (
-                     SELECT MAX(seq) AS seq
-                     FROM native_session_events
-                     WHERE runtime_id = ?1
-                       AND seq < (SELECT MIN(seq) FROM tail)
-                       AND payload_json LIKE '%\"todo_snapshot\"%'
+                 anchors AS (
+                     SELECT MIN(seq) AS seq FROM native_session_events WHERE runtime_id = ?1
+                     UNION ALL
+                     SELECT MAX(seq) FROM native_session_events
+                     WHERE runtime_id = ?1 AND seq < (SELECT start FROM tail)
+                       AND payload_json LIKE '%"todo_snapshot"%'
+                     UNION ALL
+                     SELECT seq FROM native_session_events
+                     WHERE runtime_id = ?1 AND seq < (SELECT start FROM tail)
+                       AND (
+                         payload_json LIKE '{"type":"user_prompt"%'
+                         OR payload_json LIKE '{"type":"checkpoint_created"%'
+                         OR payload_json LIKE '{"type":"files_rewound"%'
+                         OR payload_json LIKE '{"type":"file_rewind_failed"%'
+                       )
                  )
-                 SELECT seq, occurred_at, payload_json
-                 FROM native_session_events
-                 WHERE runtime_id = ?1
-                   AND (
-                     seq IN (SELECT seq FROM oldest)
-                     OR seq IN (SELECT seq FROM tail)
-                     OR seq IN (SELECT seq FROM latest_pre_tail_todo)
-                     OR payload_json LIKE '{\"type\":\"user_prompt\"%'
-                     OR payload_json LIKE '{\"type\":\"checkpoint_created\"%'
-                     OR payload_json LIKE '{\"type\":\"files_rewound\"%'
-                     OR payload_json LIKE '{\"type\":\"file_rewind_failed\"%'
-                   )
-                 ORDER BY seq ASC",
+                 SELECT seq, occurred_at, payload_json FROM native_session_events
+                 WHERE runtime_id = ?1 AND seq >= (SELECT start FROM tail)
+                 UNION ALL
+                 SELECT seq, occurred_at, payload_json FROM native_session_events
+                 WHERE runtime_id = ?1 AND seq < (SELECT start FROM tail)
+                   AND seq IN (SELECT seq FROM anchors)
+                 ORDER BY seq ASC"#,
             )
             .map_err(|error| format!("Failed to prepare native event tail replay: {}", error))?;
         let rows = stmt
@@ -973,14 +967,10 @@ fn scan_event_page_rows(
     let event_budget_i64 = i64::try_from(event_budget)
         .map_err(|_| "Native event page byte budget exceeds SQLite range".to_string())?;
     let mut metadata_stmt = conn
-        .prepare(
+        .prepare_cached(
             "SELECT seq,
                     occurred_at,
-                    length(CAST(payload_json AS BLOB)),
-                    CASE
-                      WHEN length(CAST(payload_json AS BLOB)) <= ?5 THEN payload_json
-                      ELSE NULL
-                    END
+                    CASE WHEN octet_length(payload_json) <= ?5 THEN payload_json END
              FROM native_session_events
              WHERE runtime_id = ?1 AND seq > ?2 AND seq <= ?3
              ORDER BY seq ASC
@@ -1005,7 +995,9 @@ fn scan_event_page_rows(
     let mut gap_detected = false;
     let mut decode_failure_count = 0_u64;
     let mut oversized_event_count = 0_u64;
-    let mut events = Vec::with_capacity(page_size);
+    // A live poll often has just one new event, even with a 2,000-row limit.
+    let remaining = snapshot_newest_seq_i64 - after_seq;
+    let mut events = Vec::with_capacity(remaining.min(page_size as i64) as usize);
 
     while let Some(row) = rows
         .next()
@@ -1024,31 +1016,26 @@ fn scan_event_page_rows(
         let occurred_at = row
             .get::<_, String>(1)
             .map_err(|error| format!("Failed to read native event page timestamp: {}", error))?;
-        let payload_bytes = row
-            .get::<_, i64>(2)
-            .map_err(|error| format!("Failed to read native event payload length: {}", error))?;
-        let payload_bytes = usize::try_from(payload_bytes).unwrap_or(usize::MAX);
 
         let row_has_gap = previous_raw_seq
             .map(|previous: u64| seq != previous.saturating_add(1))
             .or_else(|| expected_first_seq.map(|expected| seq != expected))
             .unwrap_or(false);
 
-        // A payload that cannot possibly fit is counted and skipped without
-        // copying its body from SQLite into Rust. The raw cursor still moves.
-        if payload_bytes > event_budget {
+        // payload_json is NOT NULL. Only the size guard above returns NULL.
+        // octet_length reads the byte length from SQLite's record metadata.
+        let Some(payload_json) = row
+            .get::<_, Option<String>>(2)
+            .map_err(|error| format!("Failed to read native event payload: {}", error))?
+        else {
             scanned_rows += 1;
             gap_detected |= row_has_gap;
             previous_raw_seq = Some(seq);
             next_cursor = Some(seq);
             oversized_event_count = oversized_event_count.saturating_add(1);
             continue;
-        }
+        };
 
-        let payload_json = row
-            .get::<_, Option<String>>(3)
-            .map_err(|error| format!("Failed to read native event payload: {}", error))?
-            .ok_or_else(|| "Native event payload was unexpectedly omitted".to_string())?;
         let record = event_row_to_record_lossy(runtime_id, (seq_i64, occurred_at, payload_json));
         let Some(record) = record else {
             scanned_rows += 1;
@@ -1343,6 +1330,16 @@ mod tests {
                 text: format!("chunk-{seq}"),
             },
         }
+    }
+
+    #[test]
+    fn native_event_log_counts_escaped_json_and_utf8_bytes_exactly() {
+        let mut record = replay_page_test_record("quoted-\"id", 1234);
+        record.payload = SessionEventPayload::AssistantChunk {
+            text: "多字节 🦀\n\t\"\\\0".repeat(200),
+        };
+        let expected = serde_json::to_vec(&record).unwrap().len();
+        assert_eq!(super::serialized_event_size(&record).unwrap(), expected);
     }
 
     #[test]
@@ -2179,7 +2176,61 @@ mod tests {
     }
 
     #[test]
-    fn native_event_log_pending_since_counts_events_after_seq() {
+    fn caught_up_pages_keep_their_snapshot_and_observe_external_appends() {
+        let dir = tempfile::tempdir().unwrap();
+        let db_path = dir.path().join("state.sqlite");
+        let reader = NativeEventLog::new(db_path.clone());
+        let writer = NativeEventLog::new(db_path);
+        let id = "live";
+        reader.append(&replay_page_test_record(id, 7)).unwrap();
+        let idle = reader.replay_page(id, Some(7), None, 2000).unwrap();
+        assert_eq!(idle.oldest_available_seq, Some(7));
+        assert_eq!(idle.snapshot_newest_seq, Some(7));
+        assert_eq!(idle.next_cursor, None);
+        assert!(idle.source_available && idle.events.is_empty());
+        assert!(!idle.gap_detected && !idle.has_more);
+        assert!(reader.replay_page(id, Some(8), None, 2000).is_err());
+
+        writer.append(&replay_page_test_record(id, 8)).unwrap();
+        writer.flush_pending().unwrap();
+        let fixed = reader.replay_page(id, Some(7), Some(7), 2000).unwrap();
+        assert_eq!(fixed, idle);
+        let fresh = reader.replay_page(id, Some(7), None, 2000).unwrap();
+        assert_eq!(fresh.snapshot_newest_seq, Some(8));
+        assert_eq!(fresh.next_cursor, Some(8));
+        assert_eq!(fresh.events.len(), 1);
+        assert_eq!(fresh.events[0].seq, 8);
+        assert!(!fresh.gap_detected && !fresh.has_more);
+    }
+
+    #[test]
+    fn native_event_bounds_do_not_walk_the_runtime_history() {
+        use rusqlite::StatementStatus;
+
+        let dir = tempfile::tempdir().unwrap();
+        let log = NativeEventLog::new(dir.path().join("state.sqlite"));
+        log.with_conn(|conn| {
+            conn.execute_batch(
+                "WITH RECURSIVE events(seq) AS (
+                     VALUES(1) UNION ALL SELECT seq+1 FROM events WHERE seq < 4096
+                 )
+                 INSERT INTO native_session_events
+                 SELECT 'large', seq, '', '{}', '' FROM events;",
+            )
+            .unwrap();
+            let bounds = super::event_seq_bounds(conn, "large")?;
+            assert_eq!(bounds, (Some(1), Some(4096)));
+            // Count actual SQLite instructions, independent of machine speed.
+            let stmt = conn.prepare_cached(super::EVENT_SEQ_BOUNDS_SQL).unwrap();
+            let steps = stmt.get_status(StatementStatus::VmStep);
+            assert!((1..256).contains(&steps), "bounds took {steps} VM steps");
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    #[test]
+    fn native_event_log_incremental_replay_returns_events_and_global_bounds() {
         let db_path = std::env::temp_dir().join(format!(
             "ccem-native-event-log-pending-test-{}.sqlite",
             Utc::now().timestamp_nanos_opt().unwrap_or_default(),
@@ -2199,43 +2250,26 @@ mod tests {
             .expect("append chunk");
         }
 
-        // Nothing pending after the newest seq; bounds still report the full range.
-        let (count, oldest, newest) = log
-            .pending_since(runtime_id, Some(3))
-            .expect("pending_since at newest");
-        assert_eq!(count, 0);
-        assert_eq!(oldest, Some(1));
-        assert_eq!(newest, Some(3));
+        for cursor in [3, 4] {
+            let replay = log.replay(runtime_id, Some(cursor), None).unwrap();
+            assert!(replay.events.is_empty());
+            assert!(!replay.gap_detected && !replay.truncated);
+            assert_eq!(replay.oldest_available_seq, Some(1));
+            assert_eq!(replay.newest_available_seq, Some(3));
+        }
 
-        // Two events pending after seq 1; newest stays the global max.
-        let (count, oldest, newest) = log
-            .pending_since(runtime_id, Some(1))
-            .expect("pending_since mid-range");
-        assert_eq!(count, 2);
-        assert_eq!(oldest, Some(1));
-        assert_eq!(newest, Some(3));
+        let replay = log.replay(runtime_id, Some(1), None).unwrap();
+        assert_eq!(replay.events.len(), 2);
+        assert_eq!(replay.events[0].seq, 2);
+        assert_eq!(replay.events[1].seq, 3);
+        assert_eq!(replay.oldest_available_seq, Some(1));
+        assert_eq!(replay.newest_available_seq, Some(3));
 
-        // Unknown runtime: no count, no bounds.
-        let (count, oldest, newest) = log
-            .pending_since("runtime-other", None)
-            .expect("pending_since unknown runtime");
-        assert_eq!(count, 0);
-        assert_eq!(oldest, None);
-        assert_eq!(newest, None);
-
-        // Bounds match what a full empty replay reports, so the zero-pending
-        // fast path can reuse them to build an identical empty batch.
-        let (_, pending_oldest, pending_newest) = log
-            .pending_since(runtime_id, Some(3))
-            .expect("pending_since for parity check");
-        let replay = log
-            .replay(runtime_id, Some(3), None)
-            .expect("replay at newest");
-        assert!(replay.events.is_empty());
-        assert!(!replay.gap_detected);
-        assert!(!replay.truncated);
-        assert_eq!(replay.oldest_available_seq, pending_oldest);
-        assert_eq!(replay.newest_available_seq, pending_newest);
+        let unknown = log.replay("runtime-other", None, None).unwrap();
+        assert!(unknown.events.is_empty());
+        assert_eq!(unknown.oldest_available_seq, None);
+        assert_eq!(unknown.newest_available_seq, None);
+        assert!(log.replay(runtime_id, Some(u64::MAX), None).is_err());
 
         let _ = std::fs::remove_file(db_path);
     }
