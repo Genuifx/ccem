@@ -84,7 +84,7 @@ test('ComposerControls renders dynamic Antigravity models and per-model effort l
         name: 'composer-agy-stubs',
         setup(builder) {
           builder.onResolve(
-            { filter: /^(@tauri-apps\/api\/core|@lobehub\/icons|@\/locales|@\/components\/ui\/dropdown-menu|@\/components\/ui\/scroll-area|@\/components\/ui\/select|@\/components\/ui\/tooltip)$/ },
+            { filter: /^(@tauri-apps\/api\/core|@\/lib\/providerIcons|@\/locales|@\/components\/ui\/dropdown-menu|@\/components\/ui\/scroll-area|@\/components\/ui\/select|@\/components\/ui\/tooltip)$/ },
             ({ path: p }) => ({ path: p, namespace: 'fixture' }),
           );
           const resolveDir = path.resolve(import.meta.dirname, '..');
@@ -92,14 +92,13 @@ test('ComposerControls renders dynamic Antigravity models and per-model effort l
             if (p === '@tauri-apps/api/core') {
               return { contents: 'export const invoke = async () => null;', loader: 'js', resolveDir };
             }
-            if (p === '@lobehub/icons') {
+            if (p === '@/lib/providerIcons') {
               return {
                 contents: `
                   function Icon() { return null; }
-                  Icon.Color = Icon;
-                  Icon.Avatar = Icon;
                   export const Antigravity = Icon;
                   export const Claude = Icon;
+                  export const ClaudeColor = Icon;
                   export const Codex = Icon;
                   export const OpenAI = Icon;
                   export const DeepSeek = Icon;

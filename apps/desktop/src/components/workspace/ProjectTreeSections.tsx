@@ -528,7 +528,7 @@ export const ProjectTreeContent = memo(function ProjectTreeContent({
 
 function ProjectTreeSkeleton() {
   return (
-    <div className="animate-pulse flex flex-col gap-2 p-3">
+    <div className="flex flex-col gap-2 p-3">
       {[1, 2, 3].map((i) => (
         <div key={i} className="flex flex-col gap-1.5">
           <div className="flex items-center gap-2 py-1.5">

@@ -42,10 +42,13 @@ export function ChatApp() {
   const hasHydratedChatMotionRef = useRef(false);
 
   useEffect(() => {
+    if (!legacyOpen) return;
+    let cancelled = false;
     getPlatformCapabilities()
-      .then(setPlatformCapabilities)
-      .catch(() => setPlatformCapabilities(null));
-  }, [getPlatformCapabilities]);
+      .then((value) => { if (!cancelled) setPlatformCapabilities(value); })
+      .catch(() => { if (!cancelled) setPlatformCapabilities(null); });
+    return () => { cancelled = true; };
+  }, [getPlatformCapabilities, legacyOpen]);
 
   useGSAP(() => {
     const root = chatMotionRef.current;
@@ -53,12 +56,7 @@ export function ChatApp() {
       return;
     }
 
-    const activeTabButton = root.querySelector<HTMLElement>('[data-chat-platform-active="true"]');
-    const targets = [
-      ...(activeTabButton ? [activeTabButton] : []),
-      ...getMotionTargets(root, '[data-chat-platform-warning]', 1),
-      ...getMotionTargets(root, '[data-chat-platform-panel]', 1),
-    ];
+    const targets = getMotionTargets(root, '[data-chat-platform-active="true"]', 1);
 
     if (!hasHydratedChatMotionRef.current) {
       hasHydratedChatMotionRef.current = true;
@@ -79,19 +77,17 @@ export function ChatApp() {
     gsap.killTweensOf(targets);
     gsap.fromTo(
       targets,
-      { autoAlpha: 0, y: 6, scale: 0.99 },
+      { opacity: 0.9, scale: 0.96 },
       {
-        autoAlpha: 1,
-        y: 0,
+        opacity: 1,
         scale: 1,
         duration: ccemMotion.duration.quick,
         ease: ccemMotion.ease.standard,
-        stagger: 0.025,
         overwrite: 'auto',
         onComplete: () => clearMotionProps(targets),
       },
     );
-  }, { scope: chatMotionRef, dependencies: [activeTab, showTmuxNotice, legacyOpen], revertOnUpdate: true });
+  }, { scope: chatMotionRef, dependencies: [activeTab, legacyOpen], revertOnUpdate: true });
 
   return (
     <div ref={chatMotionRef} className="mx-auto w-full max-w-[1040px] space-y-4">
@@ -135,7 +131,7 @@ export function ChatApp() {
               onClick={() => setActiveTab(tab.id)}
               className={`
                 inline-flex items-center gap-2 rounded-full px-4 py-2
-                text-sm font-medium transition-all duration-150
+                text-sm font-medium transition-colors duration-150
                 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50 focus-visible:ring-offset-2
                 ${isActive
                   ? 'bg-primary text-white shadow-sm'

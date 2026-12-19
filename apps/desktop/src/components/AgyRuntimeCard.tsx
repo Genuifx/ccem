@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Antigravity } from '@lobehub/icons';
+import { Antigravity } from '@/lib/providerIcons';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -59,7 +59,7 @@ export function AgyRuntimeCard({ disabled = false }: { disabled?: boolean }) {
     >
       <div className="flex items-center justify-between gap-4">
         <div className="flex items-center gap-2 min-w-0">
-          <Antigravity.Color size={18} className="shrink-0" />
+          <Antigravity size={18} className="shrink-0" />
           <h3 className="text-sm font-medium">Antigravity</h3>
           {status && (
             <span
@@ -199,7 +199,7 @@ export function AgyAuthRequiredDialog({
       <DialogContent className="max-w-md" data-testid="agy-auth-required-dialog">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
-            <Antigravity.Color size={18} />
+            <Antigravity size={18} />
             <span>{t('workspace.agyAuthRequiredTitle')}</span>
           </DialogTitle>
           <DialogDescription>{t('workspace.agyAuthRequiredDesc')}</DialogDescription>

@@ -14,7 +14,7 @@ import {
   Sparkles,
   Zap,
 } from '@/lib/lucide-react';
-import { Antigravity } from '@lobehub/icons';
+import { Antigravity } from '@/lib/providerIcons';
 import { ModelIcon } from '@/components/history/ModelIcon';
 import {
   Select,
@@ -552,7 +552,7 @@ function ComposerControlsView({
                     {isAgyProvider
                       ? (selectedAgyModelId
                         ? <EnvironmentLobeIcon hint={selectedAgyModelId} />
-                        : <Antigravity.Color size="0.875rem" className="shrink-0" />)
+                        : <Antigravity size="0.875rem" className="shrink-0" />)
                       : <EnvironmentLobeIcon hint={currentEnvironmentIconHint} />}
                   </span>
                   <span

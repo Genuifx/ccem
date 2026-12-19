@@ -81,10 +81,12 @@ const motionStubPlugin = {
                 return Array.from((root || document).querySelectorAll(selector));
               },
             },
-            fromTo() {},
+            fromTo(target, from) {
+              if (from.autoAlpha === 0) target.dataset.testEntrance = 'true';
+            },
             set() {},
           };
-          export function shouldReduceMotion() { return true; }
+          export function shouldReduceMotion() { return window.matchMedia('(prefers-reduced-motion: reduce)').matches; }
           export function clearMotionProps() {}
           export function useGSAP() {}
         `,
@@ -239,6 +241,8 @@ function installDom() {
   expose('localStorage', window.localStorage);
   expose('sessionStorage', window.sessionStorage);
   expose('Node', window.Node);
+  expose('NodeFilter', window.NodeFilter);
+  expose('HTMLInputElement', window.HTMLInputElement);
   expose('Element', window.Element);
   expose('HTMLElement', window.HTMLElement);
   expose('SVGElement', window.SVGElement);
@@ -346,6 +350,65 @@ function rowsWithKey(root, key) {
   return Array.from(root.querySelectorAll('[data-workspace-session-key]'))
     .filter((element) => element.dataset.workspaceSessionKey === key);
 }
+
+test('restored rows appear immediately but a later new session still animates', async (t) => {
+  const { dom } = installDom();
+  Object.defineProperty(document, 'hidden', { configurable: true, value: false });
+  Object.defineProperty(window, 'matchMedia', { configurable: true, value: () => ({ matches: false }) });
+  const { harness, tempDir } = await importProjectTreeHarness();
+  const container = document.querySelector('#root');
+  const props = { liveEntries: [], historySessions: [], onSelect() {} };
+  const mounted = harness.mountProjectTree(container, { ...props, isLoading: true });
+  t.after(async () => {
+    mounted.unmount();
+    dom.window.close();
+    await fs.rm(tempDir, { recursive: true, force: true });
+    await stopEsbuild();
+  });
+  const first = historySession({ id: 'restored', timestamp: BASE_TIMESTAMP });
+  mounted.render({ ...props, historySessions: [first] });
+  assert.ok(rowsWithKey(container, 'claude:restored').length);
+  assert.equal(container.querySelector('[data-test-entrance]'), null);
+  const second = historySession({ id: 'new', timestamp: BASE_TIMESTAMP + 10 });
+  mounted.render({ ...props, historySessions: [second, first] });
+  assert.equal(rowsWithKey(container, 'claude:new')[0].dataset.testEntrance, 'true');
+});
+
+test('row actions open on demand without selecting a session and use the current row', async (t) => {
+  const { dom } = installDom();
+  const { harness, tempDir } = await importProjectTreeHarness();
+  const container = document.querySelector('#root');
+  const selected = [];
+  const split = [];
+  const rows = ['one', 'two'].map((id) => historySession({ id, timestamp: BASE_TIMESTAMP }));
+  const mounted = harness.mountProjectTree(container, {
+    historySessions: rows,
+    liveEntries: [],
+    onSelect: (session) => selected.push(session.id),
+    onToggleSplit: (session) => split.push(session.id),
+    onSaveAnnotation: async () => {},
+  });
+  t.after(async () => {
+    mounted.unmount();
+    dom.window.close();
+    await fs.rm(tempDir, { recursive: true, force: true });
+    await stopEsbuild();
+  });
+  const row = (id) => rowsWithKey(container, 'claude:' + id)[0];
+  assert.equal(document.querySelector('[role=menuitem], [role=dialog]'), null);
+  mounted.dispatch(row('two'), new window.MouseEvent('contextmenu', { bubbles: true, clientX: 55, clientY: 80 }));
+  assert.match(document.querySelector('[role=menu]').textContent, /复制会话 ID/);
+  mounted.click(document.querySelector('[role=menuitem]'));
+  assert.deepEqual(split, ['two']);
+  const trigger = row('one').querySelector('[aria-label="给这个会话贴贴纸"]');
+  mounted.click(trigger);
+  assert.match(document.querySelector('[role=dialog]').textContent, /保存贴纸/);
+  mounted.click(trigger);
+  assert.equal(document.querySelector('[role=dialog]'), null);
+  assert.deepEqual(selected, []);
+  mounted.click(row('one'));
+  assert.deepEqual(selected, ['one']);
+});
 
 test('ProjectTree keeps three ready active rows visible through runtime-to-provider migration', async (t) => {
   const { dom, scrollCalls } = installDom();

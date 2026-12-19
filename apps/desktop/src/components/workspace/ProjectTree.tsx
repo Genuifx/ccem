@@ -274,7 +274,13 @@ function SessionStickerPreview({
   );
 }
 
-function SessionAnnotationPopover({
+// Radix mounts the portal on demand. Defer building its JSX as well, so
+// closed rows don't allocate every sticker, action and callback on each render.
+function RowOverlayContents({ children }: { children: () => ReactNode }) {
+  return children();
+}
+
+const SessionAnnotationPopover = memo(function SessionAnnotationPopover({
   session,
   t,
   onSaveAnnotation,
@@ -406,125 +412,127 @@ function SessionAnnotationPopover({
         className="frosted-panel glass-noise w-[320px] rounded-xl p-3 shadow-2xl"
         onClick={(event) => event.stopPropagation()}
       >
-        {/* Header — compact, click outside dismisses */}
-        <p className="mb-2.5 text-[12px] font-semibold tracking-tight text-foreground">
-          {t('workspace.annotationTitle')}
-        </p>
+        <RowOverlayContents>{() => (<>
+          {/* Header — compact, click outside dismisses */}
+          <p className="mb-2.5 text-[12px] font-semibold tracking-tight text-foreground">
+            {t('workspace.annotationTitle')}
+          </p>
 
-        {/* Stage pills — tight inline row */}
-        <div className="mb-3 flex flex-wrap gap-1.5">
-          {SESSION_TASK_STAGES.map((stage) => {
-            const selected = draftStage === stage.id;
-            return (
-              <button
-                key={stage.id}
-                type="button"
-                onClick={() => setDraftStage(selected ? undefined : stage.id)}
-                className={cn(
-                  'inline-flex h-[22px] items-center rounded-md px-2 text-[10px] font-medium',
-                  'transition-all duration-[var(--duration-fast,150ms)]',
-                  selected
-                    ? cn(stage.className, 'shadow-sm')
-                    : 'bg-muted/25 text-muted-foreground hover:bg-muted/50 hover:text-foreground'
-                )}
-              >
-                {t(stage.labelKey)}
-              </button>
-            );
-          })}
-        </div>
-
-        {/* Sticker grid — compact 4-col, tactile hover */}
-        <div className="mb-3 grid grid-cols-4 gap-1.5">
-          {SESSION_STICKERS.filter((sticker) => sticker.id !== 'archived').map((sticker) => {
-            const selected = draftSticker === sticker.id;
-            return (
-              <button
-                key={sticker.id}
-                type="button"
-                onClick={() => setDraftSticker(selected ? undefined : sticker.id)}
-                aria-label={t(sticker.labelKey)}
-                title={t(sticker.labelKey)}
-                className={cn(
-                  'group/sticker relative inline-flex h-[52px] items-center justify-center rounded-lg',
-                  'transition-all duration-[var(--duration-fast,150ms)]',
-                  selected
-                    ? 'bg-primary/10 shadow-[inset_0_0_0_1.5px_hsl(var(--primary)/0.3)]'
-                    : 'hover:bg-muted/30 hover:-translate-y-0.5 hover:shadow-md active:translate-y-0 active:shadow-none'
-                )}
-              >
-                <SessionStickerPreview
-                  sticker={sticker.id}
-                  size="lg"
+          {/* Stage pills — tight inline row */}
+          <div className="mb-3 flex flex-wrap gap-1.5">
+            {SESSION_TASK_STAGES.map((stage) => {
+              const selected = draftStage === stage.id;
+              return (
+                <button
+                  key={stage.id}
+                  type="button"
+                  onClick={() => setDraftStage(selected ? undefined : stage.id)}
                   className={cn(
-                    'transition-transform duration-[var(--duration-fast,150ms)]',
-                    '!h-9 !w-9',
-                    !selected && 'group-hover/sticker:scale-110'
+                    'inline-flex h-[22px] items-center rounded-md px-2 text-[10px] font-medium',
+                    'transition-all duration-[var(--duration-fast,150ms)]',
+                    selected
+                      ? cn(stage.className, 'shadow-sm')
+                      : 'bg-muted/25 text-muted-foreground hover:bg-muted/50 hover:text-foreground'
                   )}
-                />
-                {selected && (
-                  <span className="absolute -top-0.5 -right-0.5 flex h-3.5 w-3.5 items-center justify-center rounded-full bg-primary text-primary-foreground shadow-sm">
-                    <Check className="h-2 w-2" strokeWidth={3} />
-                  </span>
-                )}
-              </button>
-            );
-          })}
-        </div>
+                >
+                  {t(stage.labelKey)}
+                </button>
+              );
+            })}
+          </div>
 
-        {/* Label input — inline, no section header */}
-        <div className="relative mb-3">
-          <input
-            value={draftLabel}
-            onChange={(event) => setDraftLabel(event.target.value.slice(0, MAX_LABEL_LENGTH))}
-            placeholder={t('workspace.annotationLabelPlaceholder')}
-            className={cn(
-              'h-8 w-full rounded-lg border border-border/50 bg-surface-sunken/50 px-2.5 text-[12px] text-foreground outline-none',
-              'transition-all duration-[var(--duration-fast,150ms)]',
-              'placeholder:text-muted-foreground/50',
-              'focus:border-primary/40 focus:ring-1 focus:ring-primary/15'
-            )}
-          />
-          <span className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[9px] tabular-nums text-muted-foreground/40">
-            {draftLabel.length}/{MAX_LABEL_LENGTH}
-          </span>
-        </div>
+          {/* Sticker grid — compact 4-col, tactile hover */}
+          <div className="mb-3 grid grid-cols-4 gap-1.5">
+            {SESSION_STICKERS.filter((sticker) => sticker.id !== 'archived').map((sticker) => {
+              const selected = draftSticker === sticker.id;
+              return (
+                <button
+                  key={sticker.id}
+                  type="button"
+                  onClick={() => setDraftSticker(selected ? undefined : sticker.id)}
+                  aria-label={t(sticker.labelKey)}
+                  title={t(sticker.labelKey)}
+                  className={cn(
+                    'group/sticker relative inline-flex h-[52px] items-center justify-center rounded-lg',
+                    'transition-all duration-[var(--duration-fast,150ms)]',
+                    selected
+                      ? 'bg-primary/10 shadow-[inset_0_0_0_1.5px_hsl(var(--primary)/0.3)]'
+                      : 'hover:bg-muted/30 hover:-translate-y-0.5 hover:shadow-md active:translate-y-0 active:shadow-none'
+                  )}
+                >
+                  <SessionStickerPreview
+                    sticker={sticker.id}
+                    size="lg"
+                    className={cn(
+                      'transition-transform duration-[var(--duration-fast,150ms)]',
+                      '!h-9 !w-9',
+                      !selected && 'group-hover/sticker:scale-110'
+                    )}
+                  />
+                  {selected && (
+                    <span className="absolute -top-0.5 -right-0.5 flex h-3.5 w-3.5 items-center justify-center rounded-full bg-primary text-primary-foreground shadow-sm">
+                      <Check className="h-2 w-2" strokeWidth={3} />
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </div>
 
-        {/* Footer — tight action row */}
-        <div className="flex items-center justify-between gap-2">
-          <button
-            type="button"
-            onClick={clear}
-            disabled={isSaving || !hasSessionAnnotation(session)}
-            className={cn(
-              'inline-flex h-7 items-center gap-1 rounded-md px-2 text-[11px] text-muted-foreground',
-              'transition-colors duration-[var(--duration-fast,150ms)]',
-              'hover:bg-muted/40 hover:text-foreground',
-              'disabled:pointer-events-none disabled:opacity-30'
-            )}
-          >
-            <X className="h-3 w-3" />
-            {t('workspace.annotationClear')}
-          </button>
-          <button
-            type="button"
-            onClick={save}
-            disabled={isSaving}
-            className={cn(
-              'inline-flex h-7 items-center gap-1 rounded-md bg-primary px-3 text-[11px] font-medium text-primary-foreground',
-              'transition-all duration-[var(--duration-fast,150ms)]',
-              'hover:bg-primary/90 active:scale-[0.96]',
-              'disabled:pointer-events-none disabled:opacity-50'
-            )}
-          >
-            <Check className="h-3 w-3" />
-            {isSaving ? t('workspace.annotationSaving') : t('workspace.annotationSave')}
-          </button>
-        </div>
+          {/* Label input — inline, no section header */}
+          <div className="relative mb-3">
+            <input
+              value={draftLabel}
+              onChange={(event) => setDraftLabel(event.target.value.slice(0, MAX_LABEL_LENGTH))}
+              placeholder={t('workspace.annotationLabelPlaceholder')}
+              className={cn(
+                'h-8 w-full rounded-lg border border-border/50 bg-surface-sunken/50 px-2.5 text-[12px] text-foreground outline-none',
+                'transition-all duration-[var(--duration-fast,150ms)]',
+                'placeholder:text-muted-foreground/50',
+                'focus:border-primary/40 focus:ring-1 focus:ring-primary/15'
+              )}
+            />
+            <span className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[9px] tabular-nums text-muted-foreground/40">
+              {draftLabel.length}/{MAX_LABEL_LENGTH}
+            </span>
+          </div>
+
+          {/* Footer — tight action row */}
+          <div className="flex items-center justify-between gap-2">
+            <button
+              type="button"
+              onClick={clear}
+              disabled={isSaving || !hasSessionAnnotation(session)}
+              className={cn(
+                'inline-flex h-7 items-center gap-1 rounded-md px-2 text-[11px] text-muted-foreground',
+                'transition-colors duration-[var(--duration-fast,150ms)]',
+                'hover:bg-muted/40 hover:text-foreground',
+                'disabled:pointer-events-none disabled:opacity-30'
+              )}
+            >
+              <X className="h-3 w-3" />
+              {t('workspace.annotationClear')}
+            </button>
+            <button
+              type="button"
+              onClick={save}
+              disabled={isSaving}
+              className={cn(
+                'inline-flex h-7 items-center gap-1 rounded-md bg-primary px-3 text-[11px] font-medium text-primary-foreground',
+                'transition-all duration-[var(--duration-fast,150ms)]',
+                'hover:bg-primary/90 active:scale-[0.96]',
+                'disabled:pointer-events-none disabled:opacity-50'
+              )}
+            >
+              <Check className="h-3 w-3" />
+              {isSaving ? t('workspace.annotationSaving') : t('workspace.annotationSave')}
+            </button>
+          </div>
+        </>)}</RowOverlayContents>
       </PopoverContent>
     </Popover>
   );
-}
+});
 
 const EMPTY_PARENT_KEY_MAP: ReadonlyMap<string, string> = new Map();
 
@@ -572,7 +580,6 @@ export const ProjectTree = memo(function ProjectTree({
   const treeMotionRef = useRef<HTMLDivElement>(null);
   const sessionElementRef = useRef<Map<string, HTMLElement>>(new Map());
   const previousTreeRectsRef = useRef<Map<string, DOMRect>>(new Map());
-  const hasHydratedTreeMotionRef = useRef(false);
   const stableProjectNodesRef = useRef<ProjectNode[]>([]);
   const lastRevealedSelectedKeyRef = useRef<string | null>(null);
   const [freshDotKeys, setFreshDotKeys] = useState<Set<string>>(new Set());
@@ -1449,7 +1456,10 @@ export const ProjectTree = memo(function ProjectTree({
 
   useLayoutEffect(() => {
     const root = treeMotionRef.current;
-    if (!root) {
+    // The loading placeholder isn't a previous layout. The first real rows
+    // must be readable on their first frame, even if the ticker is suspended.
+    if (!root || isLoading) {
+      previousTreeRectsRef.current.clear();
       return;
     }
 
@@ -1466,7 +1476,7 @@ export const ProjectTree = memo(function ProjectTree({
       nextRects.set(key, target.getBoundingClientRect());
     }
 
-    if (!reduceMotion && hasHydratedTreeMotionRef.current) {
+    if (!reduceMotion && previousRects.size > 0 && !document.hidden) {
       for (const target of targets) {
         const key = target.dataset.projectMotionKey;
         if (!key) {
@@ -1512,8 +1522,7 @@ export const ProjectTree = memo(function ProjectTree({
     }
 
     previousTreeRectsRef.current = nextRects;
-    hasHydratedTreeMotionRef.current = true;
-  }, [treeMotionKey]);
+  }, [treeMotionKey, isLoading]);
 
   useLayoutEffect(() => {
     if (!canonicalSelectedKey) {
@@ -1926,57 +1935,59 @@ export const ProjectTree = memo(function ProjectTree({
       <ContextMenu key={key}>
         <ContextMenuTrigger asChild>{row}</ContextMenuTrigger>
         <ContextMenuContent className="w-52">
-          {onToggleSplit && (
-            <>
-              <ContextMenuItem onClick={() => onToggleSplit(session)}>
-                <Columns2 className="mr-2 h-3.5 w-3.5" />
-                {isInSplit ? t('workspace.splitRemove') : t('workspace.splitAdd')}
-                <ContextMenuShortcut>{t('workspace.splitShortcut')}</ContextMenuShortcut>
-              </ContextMenuItem>
-              <ContextMenuSeparator />
-            </>
-          )}
-          <ContextMenuItem
-            onClick={() => {
-              void copyText(session.id);
-            }}
-          >
-            <Copy className="mr-2 h-3.5 w-3.5" />
-            {t('workspace.copySessionId')}
-          </ContextMenuItem>
-          <ContextMenuSeparator />
-          {sessionLink && (
-          <ContextMenuItem
-            onClick={() => {
-              void copyText(sessionLink);
-            }}
-          >
-            <Link className="mr-2 h-3.5 w-3.5" />
-            {t('workspace.copySessionLink')}
-          </ContextMenuItem>
-          )}
-          {sessionLink && (canPromote || resetOverrideKey) && <ContextMenuSeparator />}
-          {canPromote && (
-            <ContextMenuItem onClick={() => promoteSessionProject(session.project)}>
-              <FolderOpen className="mr-2 h-3.5 w-3.5" />
-              {t('workspace.showAsSeparateProject')}
+          <RowOverlayContents>{() => (<>
+            {onToggleSplit && (
+              <>
+                <ContextMenuItem onClick={() => onToggleSplit(session)}>
+                  <Columns2 className="mr-2 h-3.5 w-3.5" />
+                  {isInSplit ? t('workspace.splitRemove') : t('workspace.splitAdd')}
+                  <ContextMenuShortcut>{t('workspace.splitShortcut')}</ContextMenuShortcut>
+                </ContextMenuItem>
+                <ContextMenuSeparator />
+              </>
+            )}
+            <ContextMenuItem
+              onClick={() => {
+                void copyText(session.id);
+              }}
+            >
+              <Copy className="mr-2 h-3.5 w-3.5" />
+              {t('workspace.copySessionId')}
             </ContextMenuItem>
-          )}
-          {resetOverrideKey && (
-            <ContextMenuItem onClick={() => projectActions.onResetProjectClassification(resetOverrideKey)}>
-              <RotateCcw className="mr-2 h-3.5 w-3.5" />
-              {t('workspace.resetProjectClassification')}
+            <ContextMenuSeparator />
+            {sessionLink && (
+            <ContextMenuItem
+              onClick={() => {
+                void copyText(sessionLink);
+              }}
+            >
+              <Link className="mr-2 h-3.5 w-3.5" />
+              {t('workspace.copySessionLink')}
             </ContextMenuItem>
-          )}
-          {canArchive && (
-            <>
-              <ContextMenuSeparator />
-              <ContextMenuItem onClick={() => archiveSessions([session])}>
-                <Archive className="mr-2 h-3.5 w-3.5" />
-                {t('workspace.archiveSession')}
+            )}
+            {sessionLink && (canPromote || resetOverrideKey) && <ContextMenuSeparator />}
+            {canPromote && (
+              <ContextMenuItem onClick={() => promoteSessionProject(session.project)}>
+                <FolderOpen className="mr-2 h-3.5 w-3.5" />
+                {t('workspace.showAsSeparateProject')}
               </ContextMenuItem>
-            </>
-          )}
+            )}
+            {resetOverrideKey && (
+              <ContextMenuItem onClick={() => projectActions.onResetProjectClassification(resetOverrideKey)}>
+                <RotateCcw className="mr-2 h-3.5 w-3.5" />
+                {t('workspace.resetProjectClassification')}
+              </ContextMenuItem>
+            )}
+            {canArchive && (
+              <>
+                <ContextMenuSeparator />
+                <ContextMenuItem onClick={() => archiveSessions([session])}>
+                  <Archive className="mr-2 h-3.5 w-3.5" />
+                  {t('workspace.archiveSession')}
+                </ContextMenuItem>
+              </>
+            )}
+          </>)}</RowOverlayContents>
         </ContextMenuContent>
       </ContextMenu>
     );

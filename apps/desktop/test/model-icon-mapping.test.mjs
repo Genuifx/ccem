@@ -4,10 +4,34 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'path';
 import ts from 'typescript';
+import { build } from 'esbuild';
+import { createRequire } from 'node:module';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const desktopDir = path.resolve(__dirname, '..');
+
+test('provider variants render directly without bundling unused wordmarks', async () => {
+  const result = await build({
+    absWorkingDir: desktopDir,
+    entryPoints: ['src/components/history/ModelIcon.tsx'],
+    alias: { '@': path.join(desktopDir, 'src') },
+    bundle: true, write: false, platform: 'node', format: 'cjs', jsx: 'automatic',
+    external: ['react', 'react-dom'], metafile: true,
+  });
+  const module = { exports: {} };
+  new Function('module', 'require', result.outputFiles[0].text)(module, createRequire(import.meta.url));
+  for (const model of ['claude', 'codex', 'agy', 'grok', 'mimo', 'kimi', 'openai', 'gemini', 'deepseek', 'qwen', 'glm', 'ollama', 'minimax', 'openrouter']) {
+    const html = renderToStaticMarkup(createElement(module.exports.ModelIcon, { model }));
+    assert.match(html, /<svg\b/, model);
+  }
+  const [{ inputs }] = Object.values(result.metafile.outputs);
+  const wordmarks = Object.entries(inputs).filter(([file, meta]) =>
+    file.includes('@lobehub/icons/') && /\/(Text|Combine)\.js$/.test(file) && meta.bytesInOutput > 0);
+  assert.deepEqual(wordmarks, []);
+});
 
 async function transpilePureSource(source, fileName) {
   const output = ts.transpileModule(source, {

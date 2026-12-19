@@ -1,5 +1,5 @@
 // apps/desktop/src/components/analytics/HeatmapCalendar.tsx
-import { useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { memo, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { DailyActivity } from '@/types/analytics';
 import { useLocale } from '@/locales';
 import { cn, formatTokens } from '@/lib/utils';
@@ -28,6 +28,7 @@ const CELL_GAP_PX = 4;
 type ActivityWeek = (DailyActivity | null)[];
 
 function getMonthLabelsForWeeks(weeks: ActivityWeek[], dateLocale: string) {
+  const formatter = new Intl.DateTimeFormat(dateLocale, { month: 'short' });
   const labels: { label: string; weekIndex: number }[] = [];
   let lastMonth = '';
 
@@ -35,7 +36,7 @@ function getMonthLabelsForWeeks(weeks: ActivityWeek[], dateLocale: string) {
     const firstActivity = week.find((a) => a !== null);
     if (!firstActivity) return;
 
-    const month = new Date(firstActivity.date).toLocaleDateString(dateLocale, { month: 'short' });
+    const month = formatter.format(new Date(firstActivity.date));
     if (month !== lastMonth) {
       labels.push({ label: month, weekIndex });
       lastMonth = month;
@@ -48,7 +49,7 @@ function getMonthLabelsForWeeks(weeks: ActivityWeek[], dateLocale: string) {
   }));
 }
 
-export function HeatmapCalendar({ activities, compact = false }: HeatmapCalendarProps) {
+export const HeatmapCalendar = memo(function HeatmapCalendar({ activities, compact = false }: HeatmapCalendarProps) {
   const { lang, t } = useLocale();
   const dateLocale = lang === 'zh' ? 'zh-CN' : 'en-US';
 
@@ -61,16 +62,24 @@ export function HeatmapCalendar({ activities, compact = false }: HeatmapCalendar
     });
   }, [dateLocale]);
 
-  const formatTooltip = (activity: DailyActivity): string => {
-    const date = new Date(activity.date).toLocaleDateString(dateLocale, {
+  // A year of cells shares one formatter. Both the accessible name and the
+  // native tooltip use the same localized string, including after a resize.
+  const formatTooltip = useMemo(() => {
+    const formatter = new Intl.DateTimeFormat(dateLocale, {
       year: 'numeric',
       month: 'short',
       day: 'numeric',
     });
-    const tokens = formatTokens(activity.tokens);
-    const cost = `$${activity.cost.toFixed(2)}`;
-    return `${date}, ${tokens} tokens, ${cost}`;
-  };
+    const labels = new WeakMap<DailyActivity, string>();
+    return (activity: DailyActivity) => {
+      const existing = labels.get(activity);
+      if (existing) return existing;
+      const date = formatter.format(new Date(activity.date));
+      const value = `${date}, ${formatTokens(activity.tokens)} tokens, $${activity.cost.toFixed(2)}`;
+      labels.set(activity, value);
+      return value;
+    };
+  }, [dateLocale]);
 
   // Memoize the expensive week/month computation
   const weeks = useMemo(() => {
@@ -150,7 +159,7 @@ export function HeatmapCalendar({ activities, compact = false }: HeatmapCalendar
       t={t}
     />
   );
-}
+});
 
 /** Fits as many whole weeks as the container width allows, so the grid always fills its row. */
 function ExpandedHeatmap({
@@ -167,23 +176,24 @@ function ExpandedHeatmap({
   t: (key: string, params?: Record<string, string | number>) => string;
 }) {
   const containerRef = useRef<HTMLDivElement>(null);
-  const [width, setWidth] = useState(0);
+  const [fittedWeekCount, setFittedWeekCount] = useState(DEFAULT_WEEK_COUNT);
 
   useLayoutEffect(() => {
     const node = containerRef.current;
     if (!node) return;
-    setWidth(node.getBoundingClientRect().width);
-    const observer = new ResizeObserver(([entry]) => setWidth(entry.contentRect.width));
+    const fit = (width: number) => {
+      if (width <= 0) return;
+      const count = Math.floor((width - LABEL_COLUMN_PX + CELL_GAP_PX) / (MIN_CELL_PX + CELL_GAP_PX));
+      setFittedWeekCount(Math.max(MIN_WEEK_COUNT, Math.min(MAX_WEEK_COUNT, count)));
+    };
+    fit(node.getBoundingClientRect().width);
+    const observer = new ResizeObserver(([entry]) => fit(entry.contentRect.width));
     observer.observe(node);
     return () => observer.disconnect();
   }, []);
 
-  const fittedWeekCount = width > 0
-    ? Math.floor((width - LABEL_COLUMN_PX + CELL_GAP_PX) / (MIN_CELL_PX + CELL_GAP_PX))
-    : DEFAULT_WEEK_COUNT;
-  const weekCount = Math.max(MIN_WEEK_COUNT, Math.min(MAX_WEEK_COUNT, fittedWeekCount, weeks.length || MIN_WEEK_COUNT));
-  const displayWeeks = weeks.slice(-weekCount);
-  const monthLabels = getMonthLabelsForWeeks(displayWeeks, dateLocale);
+  const displayWeeks = useMemo(() => weeks.slice(-fittedWeekCount), [weeks, fittedWeekCount]);
+  const monthLabels = useMemo(() => getMonthLabelsForWeeks(displayWeeks, dateLocale), [displayWeeks, dateLocale]);
 
   return (
     <div ref={containerRef} className="heatmap-enter w-full min-w-0">

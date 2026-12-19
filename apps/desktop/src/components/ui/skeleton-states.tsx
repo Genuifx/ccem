@@ -1,6 +1,6 @@
 // Skeleton loading states — "Skeleton screens, never spinners" (taste spec)
-// Each skeleton matches the layout shape of the page it represents so users
-// get spatial context while data loads.
+// Keep the layout stable but pulse only a small heading. Full-page opacity
+// animations and backdrop filters allocate large backing stores in WebKit.
 
 import { useState, useEffect } from 'react';
 import { Card } from '@/components/ui/card';
@@ -16,18 +16,18 @@ function Bone({ className }: { className?: string }) {
 
 export function WorkspaceSkeleton() {
   return (
-    <div className="flex flex-col h-full">
+    <div className="flex flex-col h-full" aria-busy="true">
       {/* Status strip */}
-      <div className="h-10 border-b border-white/[0.08] bg-background/60 animate-pulse">
+      <div className="h-10 border-b border-white/[0.08] bg-background/60">
         <div className="flex items-center gap-3 px-4 h-full">
-          <Bone className="h-6 w-32 rounded-md" />
+          <Bone className="h-6 w-32 rounded-md skeleton-heading" />
           <Bone className="h-6 w-24 rounded-md" />
           <Bone className="h-6 w-20 rounded-md" />
         </div>
       </div>
 
       {/* Two-column layout */}
-      <div className="flex flex-1 min-h-0 animate-pulse">
+      <div className="flex flex-1 min-h-0">
         {/* Left: Project tree */}
         <div className="w-[300px] border-r border-white/[0.08] bg-background/60 flex flex-col p-3 gap-2">
           <Bone className="h-8 w-full rounded-md" />
@@ -61,11 +61,11 @@ export function WorkspaceSkeleton() {
 
 export function SessionsSkeleton() {
   return (
-    <div className="flex flex-col h-full animate-pulse">
+    <div className="flex flex-col h-full" aria-busy="true">
       {/* Frosted toolbar skeleton */}
       <div className="h-[52px] flex items-center justify-between px-5 border-b border-[hsl(var(--border-subtle))]">
         <div className="flex items-center gap-2.5">
-          <Bone className="h-5 w-16" />
+          <Bone className="h-5 w-16 skeleton-heading" />
           <Bone className="h-5 w-5 rounded-full" />
         </div>
         <div className="flex items-center gap-2">
@@ -107,11 +107,11 @@ export function SessionsSkeleton() {
 
 export function EnvironmentsSkeleton() {
   return (
-    <div className="animate-pulse space-y-6">
+    <div className="space-y-6" aria-busy="true">
       {/* Header */}
       <div className="flex items-center justify-between">
         <div>
-          <Bone className="h-8 w-48 mb-2" />
+          <Bone className="h-8 w-48 mb-2 skeleton-heading" />
           <Bone className="h-4 w-72" />
         </div>
         <Bone className="h-10 w-36" />
@@ -123,7 +123,7 @@ export function EnvironmentsSkeleton() {
       {/* 3 stacked env cards */}
       <div className="space-y-3">
         {[1, 2, 3].map((i) => (
-          <Card key={i} className="p-4" style={{ minHeight: 120 }}>
+          <Card surface="flat" key={i} className="p-4" style={{ minHeight: 120 }}>
             <div className="flex items-center justify-between">
               <div className="space-y-2 flex-1">
                 {/* Name */}
@@ -149,7 +149,7 @@ export function EnvironmentsSkeleton() {
 
 export function AnalyticsSkeleton() {
   return (
-    <div className="animate-pulse space-y-6">
+    <div className="space-y-6" aria-busy="true">
       {/* Granularity controls — right-aligned */}
       <div className="flex items-center justify-end gap-2">
         {[1, 2, 3, 4].map((i) => (
@@ -158,8 +158,8 @@ export function AnalyticsSkeleton() {
       </div>
 
       {/* Hero Stats Card */}
-      <div className="stat-card glass-noise p-6">
-        <Bone className="h-10 w-56 mb-2" />
+      <Card surface="flat" className="rounded-2xl p-6">
+        <Bone className="h-10 w-56 mb-2 skeleton-heading" />
         <Bone className="h-4 w-24 mb-2" />
         <Bone className="h-4 w-40 mb-4" />
         <div className="flex items-end justify-between gap-4">
@@ -175,21 +175,21 @@ export function AnalyticsSkeleton() {
           </div>
           <Bone className="h-16 w-48" />
         </div>
-      </div>
+      </Card>
 
       {/* Chart — h-64 */}
-      <Card className="p-4">
+      <Card surface="flat" className="p-4">
         <Bone className="h-5 w-40 mb-4" />
         <Bone className="h-64 w-full" />
       </Card>
 
       {/* Model Distribution + Daily Token Bar side by side */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-        <Card className="p-4">
+        <Card surface="flat" className="p-4">
           <Bone className="h-5 w-36 mb-4" />
           <Bone className="h-40 w-full" />
         </Card>
-        <Card className="p-4">
+        <Card surface="flat" className="p-4">
           <Bone className="h-5 w-32 mb-4" />
           <Bone className="h-40 w-full" />
         </Card>
@@ -211,10 +211,10 @@ export function AnalyticsSkeleton() {
 
 export function SkillsSkeleton() {
   return (
-    <div className="animate-pulse space-y-6">
+    <div className="space-y-6" aria-busy="true">
       {/* Header */}
       <div>
-        <Bone className="h-8 w-20 mb-2" />
+        <Bone className="h-8 w-20 mb-2 skeleton-heading" />
         <Bone className="h-4 w-56" />
       </div>
 
@@ -236,7 +236,7 @@ export function SkillsSkeleton() {
       {/* Curated grid */}
       <div className="grid grid-cols-2 gap-3">
         {[1, 2, 3, 4].map((i) => (
-          <Card key={i} className="p-4">
+          <Card surface="flat" key={i} className="p-4">
             <div className="flex items-start gap-3">
               <Bone className="h-10 w-10 rounded-lg shrink-0" />
               <div className="flex-1 space-y-2">
@@ -257,7 +257,7 @@ export function SkillsSkeleton() {
 
       <div className="grid grid-cols-2 gap-3">
         {[1, 2].map((i) => (
-          <Card key={i} className="p-4">
+          <Card surface="flat" key={i} className="p-4">
             <div className="flex items-start gap-3">
               <Bone className="h-10 w-10 rounded-lg shrink-0" />
               <div className="flex-1 space-y-2">
@@ -277,15 +277,15 @@ export function SkillsSkeleton() {
 
 export function ChatAppSkeleton() {
   return (
-    <div className="animate-pulse space-y-5">
+    <div className="space-y-5" aria-busy="true">
       {/* Tab bar */}
       <div className="flex gap-2">
-        <Bone className="h-9 w-24 rounded-md" />
+        <Bone className="h-9 w-24 rounded-md skeleton-heading" />
         <Bone className="h-9 w-24 rounded-md" />
       </div>
 
       {/* Main card */}
-      <Card className="p-5">
+      <Card surface="flat" className="p-5">
         <div className="flex items-start justify-between mb-4">
           <div className="space-y-2">
             <Bone className="h-5 w-40" />
@@ -341,16 +341,16 @@ export function SettingsSkeleton() {
   if (!show) return null;
 
   return (
-    <div className="animate-pulse space-y-6">
+    <div className="space-y-6" aria-busy="true">
       <div className="max-w-lg space-y-6">
         {/* Header */}
         <div>
-          <Bone className="h-8 w-24 mb-2" />
+          <Bone className="h-8 w-24 mb-2 skeleton-heading" />
           <Bone className="h-4 w-56" />
         </div>
 
         {/* Appearance card */}
-        <Card className="p-6">
+        <Card surface="flat" className="p-6">
           <Bone className="h-6 w-28 mb-4" />
           <div className="space-y-4">
             <div>
@@ -372,7 +372,7 @@ export function SettingsSkeleton() {
         </Card>
 
         {/* Application card */}
-        <Card className="p-6">
+        <Card surface="flat" className="p-6">
           <Bone className="h-6 w-28 mb-4" />
           <div className="space-y-4">
             {[1, 2, 3].map((i) => (
@@ -388,7 +388,7 @@ export function SettingsSkeleton() {
         </Card>
 
         {/* Permission card */}
-        <Card className="p-6">
+        <Card surface="flat" className="p-6">
           <Bone className="h-6 w-40 mb-4" />
           <Bone className="h-10 w-full mb-2" />
           <Bone className="h-3 w-64" />

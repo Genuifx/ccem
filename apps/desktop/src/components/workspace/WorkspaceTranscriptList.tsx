@@ -462,7 +462,9 @@ export const WorkspaceTranscriptList = memo(function WorkspaceTranscriptList({
     }
 
     const previousKeys = previousMotionKeysRef.current;
-    const isTailAppend = previousKeys.length < currentKeys.length
+    // A replay can arrive after the empty shell was committed. Its rows
+    // are already history, even though the empty list is a valid prefix.
+    const isTailAppend = previousKeys.length > 0 && previousKeys.length < currentKeys.length
       && previousKeys.every((key, index) => currentKeys[index] === key);
     // Historical recovery prepends older messages. Animating every recovered
     // row both misrepresents it as new and can enqueue hundreds of GSAP
@@ -477,7 +479,7 @@ export const WorkspaceTranscriptList = memo(function WorkspaceTranscriptList({
       return;
     }
 
-    if (newKeys.length === 0) {
+    if (newKeys.length === 0 || document.hidden || list.hidden) {
       return;
     }
 
@@ -499,14 +501,13 @@ export const WorkspaceTranscriptList = memo(function WorkspaceTranscriptList({
 
     gsap.fromTo(
       targets,
-      { autoAlpha: 0, y: 12, scale: 0.992 },
+      { opacity: 0.88, y: 4 },
       {
-        autoAlpha: 1,
+        opacity: 1,
         y: 0,
-        scale: 1,
-        duration: ccemMotion.duration.base,
+        duration: ccemMotion.duration.quick,
         ease: ccemMotion.ease.standard,
-        stagger: 0.025,
+        stagger: { amount: 0.05 },
         clearProps: 'opacity,visibility,transform',
       },
     );

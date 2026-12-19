@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { memo, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
@@ -158,12 +158,16 @@ export function ProxyDebug() {
   useEffect(() => { refreshState(); refreshTraffic(); }, []);
 
   useEffect(() => {
-    if (!selectedId) { setDetail(null); return; }
-    (async () => {
-      try { setDetail(await getProxyTrafficDetail(selectedId)); }
-      catch (err) { toast.error(`${t('proxyDebug.loadDetailFailed')}: ${err}`); }
-    })();
-  }, [selectedId]);
+    setDetail(null);
+    if (!selectedId) return;
+    let cancelled = false;
+    void getProxyTrafficDetail(selectedId).then((value) => {
+      if (!cancelled) setDetail(value);
+    }).catch((err) => {
+      if (!cancelled) toast.error(`${t('proxyDebug.loadDetailFailed')}: ${err}`);
+    });
+    return () => { cancelled = true; };
+  }, [selectedId, getProxyTrafficDetail, t]);
 
   const handleToggle = async () => {
     if (!state) return;
@@ -267,13 +271,16 @@ export function ProxyDebug() {
         <DetailPanel
           t={t}
           selectedItem={selectedItem}
-          detail={detail}
+          detail={detail?.item.id === selectedId ? detail : null}
           openBodyDialog={openBodyDialog}
         />
       </div>
 
       {/* Body Viewer Dialog */}
-      <Dialog open={bodyDialogOpen} onOpenChange={setBodyDialogOpen}>
+      <Dialog open={bodyDialogOpen} onOpenChange={(open) => {
+        setBodyDialogOpen(open);
+        if (!open) setBodyDialogText('-');
+      }}>
         <DialogContent className="flex h-[88vh] max-h-[92vh] w-[92vw] max-w-6xl flex-col overflow-hidden">
           <DialogHeader>
             <DialogTitle>{bodyDialogTitle}</DialogTitle>
@@ -391,55 +398,9 @@ function TrafficList({
           </div>
         )}
         <div className="space-y-1.5">
-          {traffic.map((item) => {
-            const active = item.id === selectedId;
-            return (
-              <button
-                key={item.id}
-                onClick={() => setSelectedId(item.id)}
-                className={cn(
-                  'group w-full rounded-lg border px-4 py-3 text-left transition-all active:scale-[0.98]',
-                  active
-                    ? 'border-primary bg-muted'
-                    : 'border-transparent hover:bg-muted/60',
-                )}
-                style={{ contentVisibility: 'auto', containIntrinsicSize: '96px' }}
-              >
-                <div className="flex items-start gap-3">
-                  <div className="flex min-w-0 flex-1 flex-col gap-1.5">
-                    <div className="flex items-center gap-2">
-                      <span className="rounded bg-muted px-1.5 py-0.5 font-mono text-[11px] font-semibold uppercase text-foreground">
-                        {item.method}
-                      </span>
-                      <span className="min-w-0 flex-1 truncate text-[13px] text-foreground">
-                        {item.path}
-                      </span>
-                    </div>
-                    <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-muted-foreground">
-                      <span>{formatTime(item.timestamp)}</span>
-                      <span className="opacity-40">·</span>
-                      <span>{item.client}</span>
-                      <span className="opacity-40">·</span>
-                      <span>{item.durationMs} ms</span>
-                    </div>
-                    {item.promptPreview && (
-                      <div className="line-clamp-2 text-[12px] leading-5 text-muted-foreground">
-                        {item.promptPreview}
-                      </div>
-                    )}
-                  </div>
-                  <span className={cn(
-                    'rounded-full px-2 py-0.5 text-[11px] font-medium tabular-nums',
-                    item.status >= 400
-                      ? 'bg-destructive/10 text-destructive'
-                      : 'bg-success/10 text-success',
-                  )}>
-                    {item.status}
-                  </span>
-                </div>
-              </button>
-            );
-          })}
+          {traffic.map((item) => (
+            <TrafficRow key={item.id} item={item} active={item.id === selectedId} setSelectedId={setSelectedId} />
+          ))}
         </div>
       </div>
 
@@ -453,6 +414,58 @@ function TrafficList({
     </section>
   );
 }
+
+const TrafficRow = memo(function TrafficRow({ item, active, setSelectedId }: {
+  item: ProxyTrafficItem;
+  active: boolean;
+  setSelectedId: (id: string) => void;
+}) {
+  return (
+    <button
+      onClick={() => setSelectedId(item.id)}
+      className={cn(
+        'group w-full rounded-lg border px-4 py-3 text-left transition-colors active:scale-[0.98]',
+        active
+          ? 'border-primary bg-muted'
+          : 'border-transparent hover:bg-muted/60',
+      )}
+      style={{ contentVisibility: 'auto', containIntrinsicSize: '96px' }}
+    >
+      <div className="flex items-start gap-3">
+        <div className="flex min-w-0 flex-1 flex-col gap-1.5">
+          <div className="flex items-center gap-2">
+            <span className="rounded bg-muted px-1.5 py-0.5 font-mono text-[11px] font-semibold uppercase text-foreground">
+              {item.method}
+            </span>
+            <span className="min-w-0 flex-1 truncate text-[13px] text-foreground">
+              {item.path}
+            </span>
+          </div>
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-muted-foreground">
+            <span>{formatTime(item.timestamp)}</span>
+            <span className="opacity-40">·</span>
+            <span>{item.client}</span>
+            <span className="opacity-40">·</span>
+            <span>{item.durationMs} ms</span>
+          </div>
+          {item.promptPreview && (
+            <div className="line-clamp-2 text-[12px] leading-5 text-muted-foreground">
+              {item.promptPreview}
+            </div>
+          )}
+        </div>
+        <span className={cn(
+          'rounded-full px-2 py-0.5 text-[11px] font-medium tabular-nums',
+          item.status >= 400
+            ? 'bg-destructive/10 text-destructive'
+            : 'bg-success/10 text-success',
+        )}>
+          {item.status}
+        </span>
+      </div>
+    </button>
+  );
+});
 
 function DetailPanel({
   t, selectedItem, detail, openBodyDialog,

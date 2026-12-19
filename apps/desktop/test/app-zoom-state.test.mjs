@@ -360,6 +360,7 @@ test('postcss-zoom-rem converts UI px lengths to rem while preserving hairlines,
   const css = `
     :root {
       --ccem-titlebar-height: 48px;
+      --ccem-window-controls-width: 78px;
       --ccem-window-controls-size: 12px;
       --pele-radius: 8px;
     }
@@ -384,6 +385,7 @@ test('postcss-zoom-rem converts UI px lengths to rem while preserving hairlines,
     from: '/app/src/index.css',
   });
   assert.match(appResult.css, /--ccem-titlebar-height:\s*3rem/);
+  assert.match(appResult.css, /--ccem-window-controls-width:\s*78px/);
   assert.match(appResult.css, /--ccem-window-controls-size:\s*12px/);
   assert.match(appResult.css, /--pele-radius:\s*0\.5rem/);
   assert.match(appResult.css, /font-size:\s*0\.875rem/);

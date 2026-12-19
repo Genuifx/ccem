@@ -40,5 +40,9 @@ export function getMotionTargets(
     return [] as HTMLElement[];
   }
 
+  if (limit === 1) {
+    const first = root.querySelector<HTMLElement>(selector);
+    return first ? [first] : [];
+  }
   return Array.from(root.querySelectorAll<HTMLElement>(selector)).slice(0, limit);
 }

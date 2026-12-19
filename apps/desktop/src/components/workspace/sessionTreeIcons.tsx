@@ -1,6 +1,6 @@
 import { memo } from 'react';
 import { BadgeAlert, LoaderCircle } from '@/lib/lucide-react';
-import { Antigravity, Claude, Codex, DeepSeek, Gemini, Grok, Minimax, Moonshot, Ollama, OpenAI, OpenCode, OpenRouter, Qwen, XiaomiMiMo, Zhipu } from '@lobehub/icons';
+import { Antigravity, Claude, ClaudeColor, Codex, DeepSeek, Gemini, Grok, Minimax, Moonshot, Ollama, OpenAI, OpenCode, OpenRouter, Qwen, XiaomiMiMo, Zhipu } from '@/lib/providerIcons';
 import { cn } from '@/lib/utils';
 import type { HistorySessionItem } from '@/features/conversations/types';
 import type { Environment, LaunchClient } from '@/store';
@@ -102,15 +102,15 @@ const SourceIdentityIcon = memo(function SourceIdentityIcon({
   className?: string;
 }) {
   if (client === 'codex') {
-    return <Codex.Color size="0.875rem" className={className} />;
+    return <Codex size="0.875rem" className={className} />;
   }
   if (client === 'agy') {
-    return <Antigravity.Color size="0.875rem" className={className} />;
+    return <Antigravity size="0.875rem" className={className} />;
   }
   if (client === 'opencode') {
     return <OpenCode size="0.875rem" className={className} />;
   }
-  return <Claude.Color size="0.875rem" className={className} />;
+  return <ClaudeColor size="0.875rem" className={className} />;
 });
 
 const TREE_ICON_FRAME_CLASS = 'inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-[5px]';
@@ -131,7 +131,7 @@ const ProviderIdentityIcon = memo(function ProviderIdentityIcon({
   if (normalized.includes('deepseek')) return <DeepSeek className={TREE_ICON_GLYPH_CLASS} color="#4D6BFE" />;
   if (normalized.includes('minimax') || normalized.includes('abab')) return <Minimax className={TREE_ICON_GLYPH_CLASS} color="#F23F5D" />;
   if (normalized.includes('moonshot') || normalized.includes('kimi')) return <Moonshot className={TREE_ICON_GLYPH_CLASS} color="#16191E" />;
-  if (normalized.includes('mimo') || normalized.includes('xiaomimimo')) return <XiaomiMiMo.Avatar className={TREE_ICON_GLYPH_CLASS} size={14} shape="square" />;
+  if (normalized.includes('mimo') || normalized.includes('xiaomimimo')) return <XiaomiMiMo className={TREE_ICON_GLYPH_CLASS} size={14} shape="square" />;
   if (normalized.includes('qwen') || normalized.includes('qwq') || normalized.includes('dashscope') || normalized.includes('tongyi')) return <Qwen className={TREE_ICON_GLYPH_CLASS} color="#615CED" />;
   if (normalized.includes('glm') || normalized.includes('zhipu') || normalized.includes('chatglm')) return <Zhipu className={TREE_ICON_GLYPH_CLASS} color="#3859FF" />;
   if (normalized.includes('gemini') || normalized.includes('google')) return <Gemini className={TREE_ICON_GLYPH_CLASS} color="#4285F4" />;

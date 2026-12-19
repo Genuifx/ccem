@@ -98,33 +98,18 @@ function cloneMessages(messages: ConversationMessageData[]): ConversationMessage
 }
 
 function createUserMessage(prompt: LocalUserPrompt): ConversationMessageData {
-  const imageBlocks = createPromptImageBlocks(prompt.images);
-  if (imageBlocks.length > 0) {
+  let content: ConversationMessageData['content'] = prompt.text;
+  const imageBlocks = prompt.images?.length ? createPromptImageBlocks(prompt.images) : null;
+  if (imageBlocks?.length) {
     const displayText = stripRenderedImageMarkers(prompt.text, imageBlocks);
-    const content: ConversationContentBlock[] = [];
-    if (displayText) {
-      content.push({ type: 'text', text: displayText });
-    }
-    content.push(...imageBlocks);
-
-    return {
-      msgType: 'user',
-      uuid: prompt.id,
-      content,
-      timestamp: prompt.timestamp,
-      segmentIndex: 0,
-      isCompactBoundary: false,
-      ...(prompt.annotations?.length ? { annotations: prompt.annotations } : {}),
-      ...(prompt.fromHermes ? { fromHermes: true } : {}),
-      ...(prompt.remoteOrigin ? { remoteOrigin: prompt.remoteOrigin } : {}),
-      ...(prompt.clientMessageId ? { clientMessageId: prompt.clientMessageId } : {}),
-    };
+    if (displayText) imageBlocks.unshift({ type: 'text', text: displayText });
+    content = imageBlocks;
   }
 
   return {
     msgType: 'user',
     uuid: prompt.id,
-    content: prompt.text,
+    content,
     timestamp: prompt.timestamp,
     segmentIndex: 0,
     isCompactBoundary: false,
@@ -152,11 +137,7 @@ export function createInitialLocalUserPrompts(
   }];
 }
 
-function createPromptImageBlocks(images?: SessionPromptImage[] | null): ConversationContentBlock[] {
-  if (!images?.length) {
-    return [];
-  }
-
+function createPromptImageBlocks(images: SessionPromptImage[]): ConversationContentBlock[] {
   return images
     .map((image, index) => {
       const hasInlineData = typeof image.base64Data === 'string' && image.base64Data.length > 0;

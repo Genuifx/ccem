@@ -158,7 +158,6 @@ export function Analytics() {
   const [showSharePoster, setShowSharePoster] = useState(false);
   const requestSeqRef = useRef(0);
   const analyticsMotionRef = useRef<HTMLDivElement>(null);
-  const hasHydratedAnalyticsMotionRef = useRef(false);
 
   const buildMilestones = useCallback((stats: UsageStats, streakDays: number) => {
     const totalTokens = stats.total.inputTokens + stats.total.outputTokens + stats.total.cacheReadTokens + stats.total.cacheCreationTokens;
@@ -323,50 +322,19 @@ export function Analytics() {
     localStorage.setItem('ccem-ftue-analytics-seen', 'true');
   }, []);
 
-  const analyticsMotionKey = `${usageSource}:${usageStats?.lastUpdated ?? 'empty'}:${isRefreshing ? 'refreshing' : 'settled'}`;
-
   useGSAP(() => {
     const root = analyticsMotionRef.current;
-    if (!root) {
-      return;
-    }
-
-    const targets = [
-      ...getMotionTargets(root, '[data-analytics-motion-panel]', 3),
-      ...getMotionTargets(root, '[data-analytics-motion-cell]', 6),
-      ...getMotionTargets(root, '[data-analytics-motion-action]', 2),
-    ];
-
-    if (!hasHydratedAnalyticsMotionRef.current) {
-      hasHydratedAnalyticsMotionRef.current = true;
-      clearMotionProps(targets);
-      return;
-    }
-
-    if (targets.length === 0) {
-      return;
-    }
-
-    if (shouldReduceMotion()) {
-      clearMotionProps(targets);
-      return;
-    }
-
-    gsap.killTweensOf(targets);
-    gsap.fromTo(
-      targets,
-      { autoAlpha: 0, y: 8 },
-      {
-        autoAlpha: 1,
-        y: 0,
-        duration: ccemMotion.duration.quick,
-        ease: ccemMotion.ease.standard,
-        stagger: 0.025,
-        overwrite: 'auto',
-        onComplete: () => clearMotionProps(targets),
-      },
-    );
-  }, { scope: analyticsMotionRef, dependencies: [analyticsMotionKey] });
+    if (!root || document.hidden || shouldReduceMotion()) return;
+    const [selected] = getMotionTargets(root, '[role="radio"][aria-checked="true"]', 1);
+    if (!selected) return;
+    gsap.fromTo(selected, { scale: 0.96 }, {
+      scale: 1,
+      duration: ccemMotion.duration.quick,
+      ease: ccemMotion.ease.standard,
+      overwrite: 'auto',
+      onComplete: () => clearMotionProps(selected),
+    });
+  }, { scope: analyticsMotionRef, dependencies: [usageSource], revertOnUpdate: true });
 
   // For filtered sources, use local view stats; for 'all', use global store
   const viewStats = usageSource === 'all' ? usageStats : (localViewStats ?? usageStats);
@@ -383,12 +351,6 @@ export function Analytics() {
   const totalUnpricedTokens = viewStats?.total.unpricedTokens ?? 0;
   const weeklyCostIncomplete = viewStats?.week.costIncomplete ?? false;
   const streakDays = continuousUsageDays ?? 0;
-
-  const animatedTotalTokens = useCountUp(totalTokensRaw);
-  const animatedWeeklyTokens = useCountUp(weeklyTokensRaw);
-  const animatedTotalCostCents = useCountUp(Math.round(totalCostRaw * 100));
-  const animatedWeeklyCostCents = useCountUp(Math.round(weeklyCostRaw * 100));
-  const animatedStreakDays = useCountUp(streakDays);
 
   const tokenChange = useMemo(() => {
     if (!viewStats) {
@@ -549,19 +511,19 @@ export function Analytics() {
         <div className="grid grid-cols-2 gap-2 sm:gap-3 lg:grid-cols-4">
           <MetricTile
             label={t('analytics.totalTokens')}
-            value={formatKpiTokens(animatedTotalTokens)}
+            value={<AnimatedMetric target={totalTokensRaw} format={formatKpiTokens} />}
             title={totalTokensRaw.toLocaleString()}
             meta={<span className="tabular-nums">{totalTokensRaw.toLocaleString()}</span>}
           />
           <MetricTile
             label={t('analytics.tokenThisWeek')}
-            value={formatKpiTokens(animatedWeeklyTokens)}
+            value={<AnimatedMetric target={weeklyTokensRaw} format={formatKpiTokens} />}
             title={weeklyTokensRaw.toLocaleString()}
             meta={tokenChange != null ? <TrendBadge value={tokenChange} label={t('analytics.vsLastWeek')} /> : null}
           />
           <MetricTile
             label={t('analytics.costTotal')}
-            value={formatUsd(animatedTotalCostCents / 100)}
+            value={<AnimatedMetric target={Math.round(totalCostRaw * 100)} format={formatCents} />}
             badge={totalCostIncomplete ? (
               <Tooltip>
                 <TooltipTrigger asChild>
@@ -580,14 +542,17 @@ export function Analytics() {
             ) : null}
             meta={(
               <span className="tabular-nums">
-                {t('analytics.thisWeekValue', { value: formatUsd(animatedWeeklyCostCents / 100) })}
+                <AnimatedMetric
+                  target={Math.round(weeklyCostRaw * 100)}
+                  format={(cents) => t('analytics.thisWeekValue', { value: formatCents(cents) })}
+                />
                 {weeklyCostIncomplete && ` · ${t('analytics.costPartial')}`}
               </span>
             )}
           />
           <MetricTile
             label={t('analytics.streak')}
-            value={String(animatedStreakDays)}
+            value={<AnimatedMetric target={streakDays} format={String} />}
             unit={t('analytics.days')}
             badge={(
               <Flame
@@ -669,6 +634,17 @@ function TrendBadge({ value, label }: { value: number; label: string }) {
   );
 }
 
+// Keep animation frames local to the number. Charts and the activity grid
+// should only render when their data changes.
+function AnimatedMetric({ target, format }: { target: number; format: (value: number) => string }) {
+  const value = useCountUp(target, 360);
+  return <>{format(value)}</>;
+}
+
+function formatCents(value: number) {
+  return formatUsd(value / 100);
+}
+
 /** One KPI tile: label on top, headline value, optional one-line context below. */
 function MetricTile({
   label,
@@ -679,7 +655,7 @@ function MetricTile({
   meta,
 }: {
   label: string;
-  value: string;
+  value: React.ReactNode;
   unit?: string;
   title?: string;
   badge?: React.ReactNode;

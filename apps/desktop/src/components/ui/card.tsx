@@ -3,12 +3,13 @@ import { cn } from "@/lib/utils";
 
 const Card = React.forwardRef<
   HTMLDivElement,
-  React.HTMLAttributes<HTMLDivElement>
->(({ className, ...props }, ref) => (
+  React.HTMLAttributes<HTMLDivElement> & { surface?: "glass" | "flat" }
+>(({ className, surface = "glass", ...props }, ref) => (
   <div
     ref={ref}
     className={cn(
-      "rounded-xl glass-card glass-noise text-card-foreground",
+      "rounded-xl text-card-foreground",
+      surface === "flat" ? "border border-[hsl(var(--border-subtle))] bg-card" : "glass-card glass-noise",
       className
     )}
     {...props}

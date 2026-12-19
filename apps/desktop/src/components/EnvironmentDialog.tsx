@@ -32,7 +32,7 @@ import {
   Zap,
 } from "@/lib/lucide-react";
 import { toast } from "sonner";
-import { Zhipu, Moonshot, Minimax, DeepSeek, Qwen, OpenRouter as OpenRouterIcon, Ollama, XiaomiMiMo } from "@lobehub/icons";
+import { Zhipu, Moonshot, Minimax, DeepSeek, Qwen, OpenRouter as OpenRouterIcon, Ollama, XiaomiMiMo } from "@/lib/providerIcons";
 import type { Environment } from "@/store";
 import { suggestCopiedEnvironmentName } from "@/lib/enabledEnvironments";
 
@@ -65,8 +65,7 @@ function PresetProviderIcon({ entry }: { entry?: PresetIconEntry }) {
   const IconComp = entry.icon;
 
   if (entry.variant === "avatar") {
-    const AvatarIcon = IconComp.Avatar;
-    return <AvatarIcon size={20} shape="square" />;
+    return <IconComp size={20} shape="square" />;
   }
 
   const iconEl = (

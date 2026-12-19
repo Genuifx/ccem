@@ -9,7 +9,6 @@ import { useAppStore } from '@/store';
 import { useTauriCommands } from '@/hooks/useTauriCommands';
 import { useLocale } from '../locales';
 import { EnvironmentsSkeleton } from '@/components/ui/skeleton-states';
-import { isEnvironmentEnabled } from '@/lib/enabledEnvironments';
 import { ModelIcon } from '@/components/history/ModelIcon';
 import { shallow } from 'zustand/shallow';
 
@@ -71,9 +70,8 @@ export function Environments({ onAddEnv, onEditEnv, onCopyEnv, onDeleteEnv }: En
         items: environments,
       };
     }
-    const items = environments.filter((env) =>
-      isEnvironmentEnabled(env.name, enabledEnvironments),
-    );
+    const enabled = new Set(enabledEnvironments);
+    const items = environments.filter((env) => enabled.has(env.name));
     return {
       mode: 'managed' as const,
       count: items.length,
@@ -151,8 +149,10 @@ export function Environments({ onAddEnv, onEditEnv, onCopyEnv, onDeleteEnv }: En
             <div className="flex items-center gap-0.5 p-[3px] rounded-full border border-border-subtle bg-surface-raised/50">
               <button
                 type="button"
+                aria-pressed={viewMode === 'grid'}
+                data-env-view="grid"
                 onClick={() => setViewMode('grid')}
-                className={`h-7 w-7 rounded-full flex items-center justify-center transition-all duration-150 ${
+                className={`h-7 w-7 rounded-full flex items-center justify-center transition-colors duration-150 ${
                   viewMode === 'grid'
                     ? 'bg-primary text-primary-foreground shadow-sm'
                     : 'text-muted-foreground hover:text-foreground'
@@ -163,8 +163,10 @@ export function Environments({ onAddEnv, onEditEnv, onCopyEnv, onDeleteEnv }: En
               </button>
               <button
                 type="button"
+                aria-pressed={viewMode === 'list'}
+                data-env-view="list"
                 onClick={() => setViewMode('list')}
-                className={`h-7 w-7 rounded-full flex items-center justify-center transition-all duration-150 ${
+                className={`h-7 w-7 rounded-full flex items-center justify-center transition-colors duration-150 ${
                   viewMode === 'list'
                     ? 'bg-primary text-primary-foreground shadow-sm'
                     : 'text-muted-foreground hover:text-foreground'

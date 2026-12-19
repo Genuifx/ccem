@@ -1,6 +1,6 @@
 import { memo } from 'react';
 import { Bot } from '@/lib/lucide-react';
-import { Antigravity, Claude, Codex, OpenAI, DeepSeek, Grok, Minimax, Moonshot, Zhipu, Gemini, Ollama, OpenRouter as OpenRouterIcon, Qwen, XiaomiMiMo } from '@lobehub/icons';
+import { Antigravity, Claude, Codex, OpenAI, DeepSeek, Grok, Minimax, Moonshot, Zhipu, Gemini, Ollama, OpenRouter as OpenRouterIcon, Qwen, XiaomiMiMo } from '@/lib/providerIcons';
 
 interface ModelIconProps {
   model?: string;
@@ -59,12 +59,11 @@ export const ModelIcon = memo(function ModelIcon({
   }
 
   if (entry.variant === 'color') {
-    return <entry.icon.Color className={className} size={remSize} />;
+    return <entry.icon className={className} size={remSize} />;
   }
 
   if (entry.variant === 'avatar') {
-    const AvatarIcon = entry.icon.Avatar;
-    return <AvatarIcon className={className} size={size} shape="square" />;
+    return <entry.icon className={className} size={size} shape="square" />;
   }
 
   const style = entry.color ? { color: entry.color } : undefined;

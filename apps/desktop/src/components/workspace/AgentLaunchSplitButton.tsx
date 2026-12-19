@@ -1,4 +1,4 @@
-import { Antigravity, Claude, Codex, OpenCode } from '@lobehub/icons';
+import { Antigravity, ClaudeColor, Codex, OpenCode } from '@/lib/providerIcons';
 import { ChevronDown } from '@/lib/lucide-react';
 import { cn } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
@@ -53,7 +53,7 @@ export function AgentLaunchSplitButton({
         onClick={onLaunchClaude}
         aria-label={`${newSessionLabel}: ${claudeLabel}`}
       >
-        <Claude.Color size="0.875rem" />
+        <ClaudeColor size="0.875rem" />
         <span className="text-xs font-semibold">{claudeLabel}</span>
       </Button>
 
@@ -73,7 +73,7 @@ export function AgentLaunchSplitButton({
               : `${codexLabel} ${codexUnavailableLabel}`
           }
         >
-          <Codex.Color size="0.875rem" />
+          <Codex size="0.875rem" />
           <span className="text-xs font-semibold">{codexLabel}</span>
           {!codexInstalled && (
             <span className="text-2xs text-muted-foreground">({codexUnavailableLabel})</span>
@@ -108,7 +108,7 @@ export function AgentLaunchSplitButton({
                     : `${agyLabel} ${codexUnavailableLabel}`
                 }
               >
-                <Antigravity.Color className="mr-2 h-4 w-4" size={16} />
+                <Antigravity className="mr-2 h-4 w-4" size={16} />
                 <span>{agyLabel}</span>
                 {!agyInstalled && (
                   <span className="ml-auto text-2xs text-muted-foreground">

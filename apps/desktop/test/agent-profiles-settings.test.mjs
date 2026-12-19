@@ -76,9 +76,9 @@ test('Codex defaults to shared state, toggles persist, and failed preparation ke
       },
       outfile, bundle: true, platform: 'node', format: 'cjs', jsx: 'automatic', logLevel: 'silent',
       plugins: [{ name: 'ipc-boundary', setup(builder) {
-        builder.onResolve({ filter: /^(@tauri-apps\/api\/core|sonner|@lobehub\/icons|@\/locales|@\/store|@\/features\/conversations\/historyData|@\/lib\/nativeSurfaceOcclusion|@\/lib\/nativeBrowserOverlay)$/ }, ({ path }) => ({ path, namespace: 'fixture' }));
+        builder.onResolve({ filter: /^(@tauri-apps\/api\/core|sonner|@\/lib\/providerIcons|@\/locales|@\/store|@\/features\/conversations\/historyData|@\/lib\/nativeSurfaceOcclusion|@\/lib\/nativeBrowserOverlay)$/ }, ({ path }) => ({ path, namespace: 'fixture' }));
         builder.onLoad({ filter: /.*/, namespace: 'fixture' }, ({ path }) => ({
-          contents: path === '@lobehub/icons' ? 'function Icon(){return null;} Icon.Color = Icon; export const Antigravity = Icon;'
+          contents: path === '@/lib/providerIcons' ? 'function Icon(){return null;} export const Antigravity = Icon;'
             : path === '@/lib/nativeSurfaceOcclusion' ? 'export const useNativeSurfaceOcclusion = open => open;'
             : path === '@/lib/nativeBrowserOverlay' ? 'export const useNativeBrowserOverlayRef = ref => ref;'
             : path === '@/store'

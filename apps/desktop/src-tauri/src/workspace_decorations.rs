@@ -23,6 +23,12 @@ pub struct WorkspaceDecorationSessionInput {
     pub env_name: Option<String>,
 }
 
+impl WorkspaceDecorationSessionInput {
+    fn isolated_codex(&self) -> bool {
+        self.source == "codex" && self.codex_isolated == Some(true)
+    }
+}
+
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct WorkspaceSessionDecoration {
@@ -81,14 +87,14 @@ pub fn build_workspace_session_decorations(
     runtimes: &[WorkspaceRuntimeDescriptor],
     attention_by_runtime: &HashMap<String, AttentionSummary>,
 ) -> Vec<WorkspaceSessionDecoration> {
-    let matched_runtime_by_session_key = build_runtime_match_map(sessions, runtimes);
+    let matches = match_runtimes(sessions, runtimes);
     let mut decorations = Vec::new();
 
-    for session in sessions {
-        let session_key = session_key(&session.source, &session.id, session.codex_isolated);
-        let Some(runtime) = matched_runtime_by_session_key.get(&session_key) else {
+    for (session, runtime) in sessions.iter().zip(matches) {
+        let Some(runtime) = runtime else {
             continue;
         };
+        let session_key = session_key(&session.source, &session.id, session.codex_isolated);
         let is_active = runtime.is_active();
         let attention_kind = is_active
             .then(|| {
@@ -167,16 +173,18 @@ pub fn legacy_interactive_runtime_descriptor(session: &Session) -> WorkspaceRunt
 }
 
 impl WorkspaceRuntimeDescriptor {
-    fn matches_profile(&self, session: &WorkspaceDecorationSessionInput) -> bool {
-        if session.source != "codex" {
-            return true;
-        }
-        let isolated = match self {
-            Self::Native { codex_isolated, .. }
-            | Self::LegacyInteractive { codex_isolated, .. } => codex_isolated.unwrap_or(false),
-            _ => false,
-        };
-        isolated == session.codex_isolated.unwrap_or(false)
+    fn isolated_codex(&self) -> bool {
+        self.client() == "codex"
+            && matches!(
+                self,
+                Self::Native {
+                    codex_isolated: Some(true),
+                    ..
+                } | Self::LegacyInteractive {
+                    codex_isolated: Some(true),
+                    ..
+                }
+            )
     }
 
     fn id(&self) -> &str {
@@ -243,53 +251,74 @@ impl WorkspaceRuntimeDescriptor {
             Self::Native {
                 provider_session_id,
                 ..
-            } => provider_session_id.as_deref(),
+            } => provider_session_id
+                .as_deref()
+                .map(str::trim)
+                .filter(|id| !id.is_empty()),
             Self::LegacyInteractive { .. } => None,
         }
     }
 }
 
-fn build_runtime_match_map(
+fn match_runtimes<'a>(
     sessions: &[WorkspaceDecorationSessionInput],
-    runtimes: &[WorkspaceRuntimeDescriptor],
-) -> HashMap<String, WorkspaceRuntimeDescriptor> {
-    let mut matched_by_key = HashMap::new();
-    let mut used_runtime_ids = HashSet::new();
-    let mut history_by_timestamp = sessions.to_vec();
-    history_by_timestamp.sort_by_key(|session| Reverse(session.timestamp));
-    let mut runtimes_by_priority = runtimes.to_vec();
-    runtimes_by_priority
-        .sort_by_key(|runtime| Reverse((runtime.is_active(), runtime.created_at())));
+    runtimes: &'a [WorkspaceRuntimeDescriptor],
+) -> Vec<Option<&'a WorkspaceRuntimeDescriptor>> {
+    let mut by_priority: Vec<_> = runtimes.iter().collect();
+    by_priority.sort_by_key(|runtime| Reverse((runtime.is_active(), runtime.created_at())));
 
-    for session in &history_by_timestamp {
-        let direct_match = runtimes_by_priority.iter().find(|runtime| {
-            !used_runtime_ids.contains(runtime.id())
-                && runtime.client() == session.source
-                && runtime.matches_profile(session)
-                && runtime.provider_identity() == Some(session.id.as_str())
-        });
-
-        if let Some(runtime) = direct_match {
-            matched_by_key.insert(
-                session_key(&session.source, &session.id, session.codex_isolated),
-                runtime.clone(),
-            );
-            used_runtime_ids.insert(runtime.id().to_string());
-        }
+    // Mirror liveSessionSidebarId. Until the provider assigns an ID, a native
+    // row uses its runtime ID. Reserve those exact matches before guessing by
+    // timestamp, or two sessions created together can swap on every refresh.
+    let mut by_identity = HashMap::with_capacity(runtimes.len());
+    for &runtime in &by_priority {
+        let id = match runtime.provider_identity() {
+            Some(id) => id,
+            None if matches!(runtime, WorkspaceRuntimeDescriptor::Native { .. }) => runtime.id(),
+            None => continue,
+        };
+        by_identity
+            .entry((runtime.client(), runtime.isolated_codex(), id))
+            .or_insert(runtime);
     }
 
-    for runtime in &runtimes_by_priority {
-        if used_runtime_ids.contains(runtime.id()) || runtime.provider_identity().is_some() {
+    let mut used = HashSet::new();
+    let mut matches = Vec::with_capacity(sessions.len());
+    let mut remaining = Vec::new();
+    for (index, session) in sessions.iter().enumerate() {
+        let key = (
+            session.source.as_str(),
+            session.isolated_codex(),
+            session.id.as_str(),
+        );
+        let matched = by_identity.get(&key).copied();
+        if let Some(runtime) = matched {
+            used.insert(runtime.id());
+        } else {
+            remaining.push(index);
+        }
+        matches.push(matched);
+    }
+
+    // Most refreshes only need the identity index. Sort and inspect project
+    // paths only if a runtime needs the legacy time-based fallback.
+    by_priority.retain(|r| r.provider_identity().is_none() && !used.contains(r.id()));
+    if remaining.is_empty() || by_priority.is_empty() {
+        return matches;
+    }
+    remaining.sort_by_key(|&i| Reverse(sessions[i].timestamp));
+    for runtime in by_priority {
+        if used.contains(runtime.id()) {
             continue;
         }
-
         let project_dir = normalize_path(runtime.project_dir());
         let project_dir_base = basename(runtime.project_dir());
-        let candidate = history_by_timestamp.iter().find(|session| {
-            let key = session_key(&session.source, &session.id, session.codex_isolated);
-            if matched_by_key.contains_key(&key)
+        let candidate = remaining.iter().copied().find(|&index| {
+            let session = &sessions[index];
+            if matches[index].is_some()
                 || session.source != runtime.client()
-                || !runtime.matches_profile(session)
+                || session.isolated_codex() != runtime.isolated_codex()
+                || !can_use_history_fallback_match(runtime, session)
             {
                 return false;
             }
@@ -298,28 +327,18 @@ fn build_runtime_match_map(
                     return false;
                 }
             }
-            if !can_use_history_fallback_match(runtime, session) {
-                return false;
-            }
-
             let history_project = normalize_path(&session.project);
             if !history_project.is_empty() && !project_dir.is_empty() {
                 return history_project == project_dir;
             }
-
             basename(&session.project_name) == project_dir_base
         });
-
-        if let Some(session) = candidate {
-            matched_by_key.insert(
-                session_key(&session.source, &session.id, session.codex_isolated),
-                runtime.clone(),
-            );
-            used_runtime_ids.insert(runtime.id().to_string());
+        if let Some(index) = candidate {
+            matches[index] = Some(runtime);
+            used.insert(runtime.id());
         }
     }
-
-    matched_by_key
+    matches
 }
 
 /// Incrementally maintained attention state derived from a session's event
@@ -551,6 +570,34 @@ mod tests {
                 .unwrap_or("unknown")
                 .to_string(),
             env_name: Some("dev".to_string()),
+        }
+    }
+
+    #[test]
+    fn native_rows_without_provider_ids_keep_their_runtime_across_refreshes() {
+        let sessions = ["short", "long", "older", "fallback"]
+            .map(|id| session(id, "claude", 200_000, "/repo/a"));
+        let mut runtimes =
+            ["unknown", "long", "short", "older"].map(|id| WorkspaceRuntimeDescriptor::Native {
+                id: id.into(),
+                client: "claude".into(),
+                status: "idle".into(),
+                is_active: true,
+                env_name: "dev".into(),
+                project_dir: "/repo/a".into(),
+                created_at: if id == "older" { 1 } else { 200_000 },
+                provider_session_id: (id == "short").then(|| " ".into()),
+                codex_isolated: None,
+            });
+        for _ in 0..runtimes.len() {
+            let rows = build_workspace_session_decorations(&sessions, &runtimes, &HashMap::new());
+            assert_eq!(
+                rows.iter()
+                    .map(|r| r.runtime_id.as_deref())
+                    .collect::<Vec<_>>(),
+                [Some("short"), Some("long"), Some("older"), Some("unknown")]
+            );
+            runtimes.rotate_left(1);
         }
     }
 

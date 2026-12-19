@@ -30,7 +30,7 @@ import { toast } from 'sonner';
 import { shallow } from 'zustand/shallow';
 import { getRemotePlatformFromSource } from '@/lib/remote-platforms';
 import { scheduleAfterFirstPaint } from '@/lib/idle';
-import { ccemMotion, clearMotionProps, gsap, shouldReduceMotion, useGSAP } from '@/lib/gsapMotion';
+import { ccemMotion, clearMotionProps, getMotionTargets, gsap, shouldReduceMotion, useGSAP } from '@/lib/gsapMotion';
 import type {
   UnifiedSessionInfo,
   ManagedSessionSource,
@@ -245,11 +245,14 @@ export function Sessions({ onLaunch, onLaunchWithDir }: SessionsProps) {
   useEffect(() => {
     let cancelled = false;
 
+    let loading = false;
     const load = async () => {
+      if (loading) return;
       if (typeof document !== 'undefined' && document.visibilityState !== 'visible') {
         return;
       }
 
+      loading = true;
       try {
         const infos = await listUnifiedSessions();
         if (!cancelled) {
@@ -263,6 +266,8 @@ export function Sessions({ onLaunch, onLaunchWithDir }: SessionsProps) {
         }
       } catch (err) {
         console.error('Failed to load unified sessions:', err);
+      } finally {
+        loading = false;
       }
     };
 
@@ -701,40 +706,35 @@ export function Sessions({ onLaunch, onLaunchWithDir }: SessionsProps) {
 
   // Total count for display (merged)
   const totalDisplayCount = totalCount;
-  const sessionMotionKey = filteredSessions
+  const sessionMotionKey = useMemo(() => filteredSessions
+    .slice(0, 6)
     .map((item) => item.session.id)
-    .join('\u0000');
+    .join('\u0000'), [filteredSessions]);
+  const previousCards = useRef<WeakSet<HTMLElement> | null>(null);
 
   useGSAP(() => {
     const root = sessionsMotionRef.current;
-    if (!root) {
-      return;
-    }
-
-    const cards = gsap.utils.toArray<HTMLElement>('[data-session-motion-card]', root);
-    if (cards.length === 0) {
-      return;
-    }
-    if (shouldReduceMotion()) {
-      clearMotionProps(cards);
-      return;
-    }
+    if (!root) return;
+    const cards = getMotionTargets(root, '[data-session-motion-card]', 6);
+    const previous = previousCards.current;
+    previousCards.current = new WeakSet(cards);
+    if (!previous || document.hidden || shouldReduceMotion()) return;
+    const inserted = cards.filter((card) => !previous.has(card));
+    if (!inserted.length) return;
 
     gsap.fromTo(
-      cards,
-      { autoAlpha: 0, y: 8, scale: 0.985 },
+      inserted,
+      { y: 3, opacity: 0.86 },
       {
-        autoAlpha: 1,
         y: 0,
-        scale: 1,
-        duration: ccemMotion.duration.base,
+        opacity: 1,
+        duration: ccemMotion.duration.quick,
         ease: ccemMotion.ease.standard,
-        stagger: 0.025,
         overwrite: 'auto',
-        onComplete: () => clearMotionProps(cards),
-      }
+        onComplete: () => clearMotionProps(inserted),
+      },
     );
-  }, { scope: sessionsMotionRef, dependencies: [effectiveViewMode, sessionMotionKey] });
+  }, { scope: sessionsMotionRef, dependencies: [effectiveViewMode, sessionMotionKey], revertOnUpdate: true });
 
   const runtimeEnvironments = useMemo(
     () => filterRuntimeEnvironments(environments, enabledEnvironments, { currentEnv }),

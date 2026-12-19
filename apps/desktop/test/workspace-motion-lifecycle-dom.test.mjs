@@ -104,6 +104,10 @@ async function mountEffect(motionCase, { reduced = false, windowSize = Infinity,
     const previousMotionKeysRef = React.useRef([]);
     const hasHydratedMotionRef = React.useRef(false);
     const hasHydratedChatMotionRef = React.useRef(false);
+    const previousCards = React.useRef(null);
+    const hasHydratedCronMotionRef = React.useRef(false);
+    const seenCronMotionTargetsRef = React.useRef(new Set());
+    const previousActionRef = React.useRef({ resolvedActionLabel: String(revision), isSubmitting: revision % 2 === 0 });
     const previousAttachmentIdsRef = React.useRef([]);
     const displayItems = [...prefix, ...Array.from({ length: count }, (_, index) => `row-${index}`)]
       .map((key) => ({ key }));
@@ -117,11 +121,21 @@ async function mountEffect(motionCase, { reduced = false, windowSize = Infinity,
       },
       listRef: rootRef,
       chatMotionRef: rootRef,
+      sessionsMotionRef: rootRef,
+      previousCards,
+      effectiveViewMode: 'card',
+      sessionMotionKey: String(revision),
+      cronMotionRef: rootRef,
+      hasHydratedCronMotionRef,
+      seenCronMotionTargetsRef,
+      cronMotionStructureKey: String(revision),
+      isLoadingCron: false,
       attentionPanelRef: rootRef,
       composerShellRef: rootRef,
       attentionDockRef: rootRef,
       attachmentStripRef: rootRef,
       primaryActionButtonRef: rootRef,
+      previousActionRef,
       detailBodyRef: rootRef,
       digestBodyRef: rootRef,
       previousMotionKeysRef,
@@ -149,6 +163,9 @@ async function mountEffect(motionCase, { reduced = false, windowSize = Infinity,
         key,
         'data-transcript-item-key': key,
         'data-native-attention-card': key,
+        'data-session-motion-card': true,
+        'data-cron-motion-card': true,
+        'data-cron-task-id': key,
         'data-composer-attachment-chip': true,
         'data-attachment-id': key,
       }, key)),
@@ -194,6 +211,40 @@ function assertVisible(element) {
   assert.equal(element.style.transform, '', 'completed/interrupted entrance releases its transform');
 }
 
+for (const [name, file, scope, limit] of [
+  ['sessions', 'pages/Sessions.tsx', 'sessionsMotionRef', 6],
+  ['scheduled tasks', 'pages/CronTasks.tsx', 'cronMotionRef', 3],
+]) {
+  test(`${name} only animate inserted cards, capped and readable on the first frame`, async (t) => {
+    const mounted = await mountEffect([name, file, scope, 0]);
+    t.after(() => mounted.unmount());
+    assert.equal(mounted.pendingEntrances().length, 0);
+    const original = mounted.container.querySelector('[data-session-motion-card]');
+    mounted.render({ count: 12 });
+    const changed = mounted.pendingEntrances().flatMap((tween) => tween.targets());
+    assert.ok(changed.length > 0 && changed.length <= limit);
+    assert.ok(!changed.includes(original));
+    for (const card of changed) assert.ok(Number(getComputedStyle(card).opacity) >= 0.8);
+    mounted.render({ count: 12, revision: 13 });
+    assert.equal(mounted.pendingEntrances().length, 0);
+    for (const card of changed) assertVisible(card);
+    Object.defineProperty(document, 'hidden', { configurable: true, value: true });
+    mounted.render({ count: 13, prefix: ['new-in-background'] });
+    assert.equal(mounted.pendingEntrances().length, 0);
+  });
+}
+
+test('the submit button starts at full size and animates subsequent state changes', async (t) => {
+  const mounted = await mountEffect(motionCases.find(([name]) => name === 'submit button'));
+  t.after(() => mounted.unmount());
+  assert.equal(mounted.pendingEntrances().length, 0);
+  assertVisible(mounted.container.firstElementChild);
+  mounted.render({ count: 2 });
+  assert.equal(mounted.pendingEntrances().length, 1);
+  mounted.advance(1);
+  assertVisible(mounted.container.firstElementChild);
+});
+
 test('background legacy channel controls are visible on first expansion without advancing the animation clock', async (t) => {
   const mounted = await mountEffect(['chat channels', 'pages/ChatApp.tsx', 'chatMotionRef'], { pageHidden: true });
   t.after(() => mounted.unmount());
@@ -209,7 +260,8 @@ test('background legacy channel switches clear an interrupted foreground entranc
   t.after(() => mounted.unmount());
   mounted.render({ count: 1, legacyOpen: true });
   mounted.advance(0.3);
-  assert.notEqual(mounted.container.querySelector('[data-chat-platform-panel]').style.opacity, '');
+  assertVisible(mounted.container.querySelector('[data-chat-platform-panel]'));
+  assert.notEqual(mounted.container.querySelector('[data-chat-platform-active]').style.transform, '');
   Object.defineProperty(document, 'hidden', { configurable: true, value: true });
   mounted.render({ count: 1, revision: 2, legacyOpen: true });
   assert.equal(mounted.pendingEntrances().length, 0, 'the old channel animation cannot resume after the switch');
@@ -235,6 +287,18 @@ for (const motionCase of motionCases) {
     });
   }
 }
+
+test('empty-to-restored transcripts are readable immediately and only later appends animate', async (t) => {
+  const mounted = await mountEffect(motionCases[0]);
+  t.after(() => mounted.unmount());
+  mounted.render({ count: 0 });
+  mounted.render({ count: 8 });
+  assert.equal(mounted.pendingEntrances().length, 0);
+  for (const row of mounted.container.querySelectorAll('[data-transcript-item-key]')) assertVisible(row);
+  mounted.render({ count: 9 });
+  assert.equal(mounted.pendingEntrances().length, 1);
+  assert.ok(Number(getComputedStyle(mounted.container.querySelector('[data-transcript-item-key="row-8"]')).opacity) >= 0.8);
+});
 
 test('rapid transcript append restores interrupted rows and preserves history prepend / hidden return', async (t) => {
   const mounted = await mountEffect(motionCases[0]);

@@ -3,6 +3,7 @@ const BASE_FONT_SIZE_PX = 16;
 // Native macOS fullscreen traffic-light dots and GPU blur kernels stay anchored
 // in logical host pixels rather than scaling with content typography.
 const FIXED_PX_PROPS = new Set([
+  '--ccem-window-controls-width',
   '--ccem-window-controls-inset-left',
   '--ccem-window-controls-size',
   '--ccem-window-controls-half-size',

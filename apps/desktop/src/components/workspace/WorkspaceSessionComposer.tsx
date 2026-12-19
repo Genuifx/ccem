@@ -1870,7 +1870,11 @@ function WorkspaceSessionComposer({
     );
   }, { dependencies: [attachmentMotionKey, isDragTarget], scope: composerShellRef, revertOnUpdate: true });
 
+  const previousActionRef = useRef({ resolvedActionLabel, isSubmitting });
   useGSAP(() => {
+    const previous = previousActionRef.current;
+    if (previous.resolvedActionLabel === resolvedActionLabel && previous.isSubmitting === isSubmitting) return;
+    previousActionRef.current = { resolvedActionLabel, isSubmitting };
     const button = primaryActionButtonRef.current;
     if (!button || shouldReduceMotion()) {
       return;

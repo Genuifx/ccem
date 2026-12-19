@@ -105,14 +105,13 @@ const externalStubPlugin = {
         export function clearMotionProps() {}
       `,
     }));
-    builder.onResolve({ filter: /^@lobehub\/icons/ }, () => ({
+    builder.onResolve({ filter: /^@\/lib\/providerIcons/ }, () => ({
       path: 'lobehub-stub', namespace: 'dsh-test-stubs',
     }));
     builder.onLoad({ filter: /^lobehub-stub$/, namespace: 'dsh-test-stubs' }, () => ({
       loader: 'js',
       contents: `
         function NullComp() { return null; }
-        NullComp.Color = NullComp;
         export const Antigravity = NullComp;
         export const Claude = NullComp;
         export const Codex = NullComp;

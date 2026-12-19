@@ -656,6 +656,8 @@
 
 :root {
   --ccem-titlebar-height: 48px;
+  /* Match SidebarProvider's initial inset before its first effect. */
+  --ccem-window-controls-width: 78px;
   --ccem-sidebar-toggle-size: 28px;
   --ccem-sidebar-toggle-gap: 4px;
   --ccem-nav-history-gap: 2px;
@@ -975,11 +977,8 @@
   min-height: 100vh;
   place-items: center;
   overflow: hidden;
-  isolation: isolate;
-  color: hsl(var(--foreground));
-  background:
-    radial-gradient(circle at 50% 42%, hsl(211 58% 12% / 0.82) 0%, transparent 34%),
-    linear-gradient(135deg, hsl(30 5% 5%) 0%, hsl(204 24% 7%) 48%, hsl(30 5% 6%) 100%);
+  color: hsl(0 0% 90%);
+  background: hsl(210 12% 7%);
 }
 
 .startup-splash[data-exiting='true'] {
@@ -1000,20 +999,10 @@
 
 .startup-logo-aura {
   position: absolute;
-  width: 146px;
-  height: 146px;
-  top: -28px;
-  border-radius: 50%;
-  background:
-    conic-gradient(
-      from 180deg,
-      hsl(211 85% 52% / 0.34),
-      hsl(186 52% 38% / 0.20),
-      hsl(38 72% 42% / 0.11),
-      hsl(211 85% 52% / 0.34)
-    );
-  filter: blur(30px);
-  opacity: 0.58;
+  width: 240px;
+  height: 240px;
+  top: -77px;
+  background: radial-gradient(closest-side, hsl(211 85% 52% / 0.26), transparent);
 }
 
 .startup-progress {
@@ -1055,9 +1044,6 @@
   height: 86px;
   border-radius: 21px;
   object-fit: cover;
-  filter:
-    drop-shadow(0 22px 46px hsl(0 0% 0% / 0.32))
-    drop-shadow(0 0 24px hsl(211 85% 52% / 0.18));
 }
 
 .startup-brand {
@@ -1072,11 +1058,7 @@
 
 .light .startup-splash {
   color: hsl(220 18% 14%);
-  background:
-    radial-gradient(circle at 50% 42%, hsl(211 100% 88% / 0.74) 0%, transparent 34%),
-    radial-gradient(circle at 22% 18%, hsl(42 86% 82% / 0.58) 0%, transparent 32%),
-    radial-gradient(circle at 78% 72%, hsl(169 58% 78% / 0.42) 0%, transparent 36%),
-    linear-gradient(135deg, hsl(42 30% 98%) 0%, hsl(210 40% 96%) 48%, hsl(40 28% 97%) 100%);
+  background: hsl(210 34% 97%);
 }
 
 .light .startup-splash-center {
@@ -1084,21 +1066,7 @@
 }
 
 .light .startup-logo-aura {
-  background:
-    conic-gradient(
-      from 180deg,
-      hsl(211 100% 62% / 0.36),
-      hsl(178 62% 58% / 0.26),
-      hsl(38 92% 66% / 0.22),
-      hsl(211 100% 62% / 0.36)
-    );
-  opacity: 0.70;
-}
-
-.light .startup-logo {
-  filter:
-    drop-shadow(0 20px 42px hsl(214 42% 46% / 0.18))
-    drop-shadow(0 0 26px hsl(211 100% 62% / 0.24));
+  background: radial-gradient(closest-side, hsl(211 100% 62% / 0.28), transparent);
 }
 
 .light .startup-brand {
@@ -1479,6 +1447,15 @@
 }
 
 /* === Skeleton Shimmer === */
+@media (prefers-reduced-motion: no-preference) {
+  :root:not([data-performance-mode='reduced']) .skeleton-heading {
+    animation: skeleton-heading 1.6s ease-in-out infinite;
+  }
+}
+@keyframes skeleton-heading {
+  50% { opacity: 0.55; }
+}
+
 @keyframes shimmer {
   0% { background-position: -200% 0; }
   100% { background-position: 200% 0; }
@@ -2215,6 +2192,18 @@ html[data-native-browser-hole='true'] [data-ccem-native-browser-viewport]::befor
 }
 
 /* --- macOS Sequoia Sidebar Nav --- */
+/* Give the pressed control immediate feedback while its page stays still. */
+@media (prefers-reduced-motion: no-preference) {
+  :root:not([data-performance-mode='reduced']) :is(.sidebar-nav-item, [data-settings-section], [data-env-view]) > svg {
+    transition: transform 120ms var(--ease-decelerate);
+  }
+
+  :root:not([data-performance-mode='reduced']) :is(.sidebar-nav-item, [data-settings-section], [data-env-view]):active > svg {
+    transform: scale(0.88);
+    transition-duration: 60ms;
+  }
+}
+
 .sidebar-nav-item {
   cursor: default;
   user-select: none;
@@ -2267,10 +2256,10 @@ html[data-native-browser-hole='true'] [data-ccem-native-browser-viewport]::befor
 
 /* === Heatmap Fade-In === */
 .heatmap-enter {
-  animation: heatmapFadeIn var(--duration-slow) var(--ease-decelerate);
+  animation: heatmapFadeIn var(--duration-fast) var(--ease-decelerate);
 }
 @keyframes heatmapFadeIn {
-  from { opacity: 0; }
+  from { opacity: 0.9; }
   to { opacity: 1; }
 }
 

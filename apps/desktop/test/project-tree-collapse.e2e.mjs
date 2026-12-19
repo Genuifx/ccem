@@ -41,7 +41,8 @@ try {
         await fs.writeFile(path.join(artifactDir, `${caseName}-${stage}.json`), JSON.stringify({ state, errors }, null, 2));
         await page.screenshot({ path: path.join(artifactDir, `${caseName}-${stage}.png`) });
       };
-      const project = page.getByRole('button', { name: 'Project 0', exact: true });
+      // Collapsed headers include their eight-session count in the accessible name.
+      const project = page.getByRole('button', { name: /^Project 0(?:\s+8)?$/ });
       const row = page.locator('[data-workspace-session-key="claude:collapse-0"]');
       const assertProjectPainted = async () => {
         await project.waitFor({ state: 'visible' });
@@ -77,7 +78,9 @@ try {
         assert.equal(await page.getByTestId('selection').textContent(), 'claude:collapse-0');
         await page.getByRole('button', { name: '按项目分组', exact: true }).click();
         await assertProjectPainted();
-        const lastProject = page.getByRole('button', { name: 'Project 4', exact: true });
+        // Make the last group overflow even with the compact six-row preview.
+        await page.setViewportSize({ width: 1000, height: 520 });
+        const lastProject = page.getByRole('button', { name: /^Project 4(?:\s+8)?$/ });
         if (await lastProject.getAttribute('aria-expanded') === 'false') await lastProject.click();
         await page.locator('[data-workspace-session-key="claude:collapse-32"]').click();
         assert.equal(await page.getByTestId('selection').textContent(), 'claude:collapse-32');

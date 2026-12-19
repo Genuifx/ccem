@@ -177,12 +177,12 @@ test('AgyRuntimeCard displays status, triggers Google login, and saves/resets cu
         name: 'agy-card-stubs',
         setup(builder) {
           builder.onResolve(
-            { filter: /^(@tauri-apps\/api\/core|sonner|@lobehub\/icons|@\/locales|@\/lib\/nativeSurfaceOcclusion|@\/lib\/nativeBrowserOverlay)$/ },
+            { filter: /^(@tauri-apps\/api\/core|sonner|@\/lib\/providerIcons|@\/locales|@\/lib\/nativeSurfaceOcclusion|@\/lib\/nativeBrowserOverlay)$/ },
             ({ path: p }) => ({ path: p, namespace: 'fixture' }),
           );
           builder.onLoad({ filter: /.*/, namespace: 'fixture' }, ({ path: p }) => ({
-            contents: p === '@lobehub/icons'
-              ? 'function Icon(){return null;} Icon.Color = Icon; export const Antigravity = Icon;'
+            contents: p === '@/lib/providerIcons'
+              ? 'function Icon(){return null;} export const Antigravity = Icon;'
               : p === '@/lib/nativeSurfaceOcclusion'
                 ? 'export const useNativeSurfaceOcclusion = open => open;'
                 : p === '@/lib/nativeBrowserOverlay'

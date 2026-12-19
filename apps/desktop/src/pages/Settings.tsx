@@ -15,7 +15,6 @@ import { useLocale } from '../locales';
 import { SettingsSkeleton } from '@/components/ui/skeleton-states';
 import { useTauriCommands } from '@/hooks/useTauriCommands';
 import { setPerformancePreference as applyPerformancePreference, type PerformancePreference } from '@/lib/performance';
-import { scheduleAfterFirstPaint } from '@/lib/idle';
 import { useAppUpdate } from '@/components/app-update/appUpdateContext';
 import {
   exportDoctorReportAsJson,
@@ -157,8 +156,17 @@ export function Settings() {
   const tmuxSupported = platformCapabilities?.tmuxSupported !== false;
   const tmuxInstallCommand = platformCapabilities?.tmuxInstallCommand ?? null;
 
-  // Load CLI install status in parallel so the About card updates once.
+  // The initial Appearance pane needs neither CLI subprocesses nor skill scans.
+  // Start each group on intent and keep its result for the rest of this visit.
+  const [loadAbout, setLoadAbout] = useState(false);
+  const [loadAgentSkill, setLoadAgentSkill] = useState(false);
+  const prepareSection = (section: SectionId) => {
+    if (section === 'about') setLoadAbout(true);
+    if (section === 'agentSkill') setLoadAgentSkill(true);
+  };
+
   useEffect(() => {
+    if (!loadAbout) return;
     let cancelled = false;
 
     const loadInstallStatus = async () => {
@@ -189,23 +197,19 @@ export function Settings() {
       });
     };
 
-    const cancelDeferredLoad = scheduleAfterFirstPaint(() => {
-      void loadInstallStatus();
-    }, { delayMs: 180, timeoutMs: 1200 });
-
-    return () => {
-      cancelled = true;
-      cancelDeferredLoad();
-    };
-  }, []);
+    void loadInstallStatus();
+    return () => { cancelled = true; };
+  }, [loadAbout]);
 
   // Surface runtime WebKit version for desktop debugging.
   useEffect(() => {
+    if (!loadAbout) return;
     const match = navigator.userAgent.match(/AppleWebKit\/([\d.]+)/i);
     setWebkitVersion(match?.[1] ?? null);
-  }, []);
+  }, [loadAbout]);
 
   useEffect(() => {
+    if (!loadAbout) return;
     let cancelled = false;
 
     const loadAppVersion = async () => {
@@ -226,9 +230,10 @@ export function Settings() {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [loadAbout]);
 
   useEffect(() => {
+    if (!loadAgentSkill) return;
     let cancelled = false;
 
     const loadAgentSkillStatus = async () => {
@@ -254,7 +259,7 @@ export function Settings() {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [loadAgentSkill]);
 
   // Load settings on mount
   useEffect(() => {
@@ -1039,7 +1044,11 @@ export function Settings() {
           return (
             <button
               key={item.id}
-              onClick={() => setActiveSection(item.id)}
+              aria-current={isActive ? 'page' : undefined}
+              data-settings-section={item.id}
+              onMouseEnter={() => prepareSection(item.id)}
+              onFocus={() => prepareSection(item.id)}
+              onClick={() => { prepareSection(item.id); setActiveSection(item.id); }}
               className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-sm transition-colors duration-100 ${
                 isActive
                   ? 'bg-primary/10 text-primary font-medium'
@@ -1141,9 +1150,8 @@ function DiagnosticsPanel({ active }: { active: boolean }) {
   // events accumulate without manually clicking Refresh.
   useEffect(() => {
     if (!active) return;
-    setSummary(getPerfSummary());
     const id = window.setInterval(() => {
-      setSummary(getPerfSummary());
+      if (!document.hidden) setSummary(getPerfSummary());
     }, 3000);
     return () => {
       window.clearInterval(id);

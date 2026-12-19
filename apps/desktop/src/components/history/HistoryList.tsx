@@ -1,6 +1,6 @@
-import { useDeferredValue, useState, useMemo, useRef, useEffect, type KeyboardEvent } from 'react';
+import { memo, useDeferredValue, useState, useMemo, useRef, useEffect, type KeyboardEvent } from 'react';
 import { Search, MessageSquare } from '@/lib/lucide-react';
-import { Antigravity, Claude, Codex, DeepSeek, OpenCode } from '@lobehub/icons';
+import { Antigravity, Claude, Codex, DeepSeek, OpenCode } from '@/lib/providerIcons';
 import { cn } from '@/lib/utils';
 import { useLocale } from '@/locales';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
@@ -25,9 +25,9 @@ function getSessionKey(session: HistorySessionItem): string {
 function SourceIcon({ source }: { source: HistorySource }) {
   switch (source) {
     case 'codex':
-      return <Codex.Color size="0.75rem" />;
+      return <Codex size="0.75rem" />;
     case 'agy':
-      return <Antigravity.Color size="0.75rem" />;
+      return <Antigravity size="0.75rem" />;
     case 'opencode':
       return <OpenCode size="0.75rem" className="h-3 w-3" />;
     case 'dsh':
@@ -182,6 +182,7 @@ export function HistoryList({
     const normalizedSearch = shouldFilterSearchLocally
       ? normalizedDeferredSearch.toLowerCase()
       : '';
+    if (!normalizedSearch && projectFilter === 'all') return searchBaseSessions;
     return searchBaseSessions.filter(s => {
       const matchesSearch = !normalizedSearch ||
         getHistorySessionDisplay(s, '').toLowerCase().includes(normalizedSearch) ||
@@ -302,44 +303,19 @@ export function HistoryList({
                 <div className="px-4 pt-5 pb-1.5 text-[10px] uppercase tracking-[0.24em] text-muted-foreground/35 font-medium">
                   {t(group.labelKey)}
                 </div>
-                {group.sessions.map(session => (
-                  <button
-                    key={getSessionKey(session)}
-                    data-testid="history-session-item"
-                    data-session-id={getSessionKey(session)}
-                    data-source={session.source}
-                    onClick={() => onSelect(session)}
-                    className={cn(
-                      'w-full text-left px-4 py-2.5 transition-all duration-[var(--duration-fast)] group history-item-virtualized active:scale-[0.998]',
-                      selectedKey === getSessionKey(session)
-                        ? 'bg-primary/8 border-l-2 border-l-primary'
-                        : focusedKey === getSessionKey(session)
-                          ? 'ring-1 ring-primary/30 ring-inset border-l-2 border-l-transparent'
-                          : 'hover:bg-white/[0.03] border-l-2 border-l-transparent'
-                    )}
-                  >
-                    <p className={cn(
-                      'text-[13px] leading-snug truncate',
-                      selectedKey === getSessionKey(session) ? 'text-foreground font-medium' : 'text-foreground/80'
-                    )} title={getHistorySessionDisplay(session, t('history.untitledSession'))}>
-                      {getHistorySessionDisplay(session, t('history.untitledSession'))}
-                    </p>
-                    <div className="mt-0.5 flex items-center gap-1.5 truncate text-[11px] text-muted-foreground/50">
-                      {sourceFilter === 'all' && (
-                        <span
-                          className="shrink-0"
-                          title={sourceLabel(session.source)}
-                          aria-label={sourceLabel(session.source)}
-                        >
-                          <SourceIcon source={session.source} />
-                        </span>
-                      )}
-                      <span className="truncate">{session.projectName}</span>
-                      <span className="shrink-0 text-muted-foreground/25">·</span>
-                      <span className="shrink-0">{formatRelativeTime(session.timestamp, t)}</span>
-                    </div>
-                  </button>
-                ))}
+                {group.sessions.map((session) => {
+                  const key = getSessionKey(session);
+                  return (
+                    <HistoryRow
+                      key={key}
+                      session={session}
+                      selected={selectedKey === key}
+                      focused={focusedKey === key}
+                      showSource={sourceFilter === 'all'}
+                      onSelect={onSelect}
+                    />
+                  );
+                })}
               </div>
             ))}
           </div>
@@ -353,3 +329,55 @@ export function HistoryList({
     </div>
   );
 }
+
+
+// A focus or selection change only needs to repaint the affected buttons.
+const HistoryRow = memo(function HistoryRow({
+  session, selected, focused, showSource, onSelect,
+}: {
+  session: HistorySessionItem;
+  selected: boolean;
+  focused: boolean;
+  showSource: boolean;
+  onSelect: HistoryListProps['onSelect'];
+}) {
+  const { t } = useLocale();
+  const title = getHistorySessionDisplay(session, t('history.untitledSession'));
+  return (
+    <button
+      data-testid="history-session-item"
+      data-session-id={getSessionKey(session)}
+      data-source={session.source}
+      onClick={() => onSelect(session)}
+      className={cn(
+        'w-full text-left px-4 py-2.5 transition-colors duration-[var(--duration-fast)] group history-item-virtualized active:scale-[0.998]',
+        selected
+          ? 'bg-primary/8 border-l-2 border-l-primary'
+          : focused
+            ? 'ring-1 ring-primary/30 ring-inset border-l-2 border-l-transparent'
+            : 'hover:bg-white/[0.03] border-l-2 border-l-transparent'
+      )}
+    >
+      <p className={cn(
+        'text-[13px] leading-snug truncate',
+        selected ? 'text-foreground font-medium' : 'text-foreground/80'
+      )} title={title}>
+        {title}
+      </p>
+      <div className="mt-0.5 flex items-center gap-1.5 truncate text-[11px] text-muted-foreground/50">
+        {showSource && (
+          <span
+            className="shrink-0"
+            title={sourceLabel(session.source)}
+            aria-label={sourceLabel(session.source)}
+          >
+            <SourceIcon source={session.source} />
+          </span>
+        )}
+        <span className="truncate">{session.projectName}</span>
+        <span className="shrink-0 text-muted-foreground/25">·</span>
+        <span className="shrink-0">{formatRelativeTime(session.timestamp, t)}</span>
+      </div>
+    </button>
+  );
+});

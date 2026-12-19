@@ -84,9 +84,9 @@ test.before(async () => {
       }`, loader: 'tsx', resolveDir: desktop },
     outfile, bundle: true, platform: 'node', format: 'cjs', jsx: 'automatic', logLevel: 'silent',
     plugins: [{ name: 'runtime-boundaries', setup(builder) {
-      builder.onResolve({ filter: /^(@tauri-apps\/api\/core|@lobehub\/icons|@\/locales|@\/lib\/nativeSurfaceOcclusion|@\/lib\/nativeBrowserOverlay|sonner|@\/store|@\/features\/conversations\/historyData)$/ }, ({ path }) => ({ path, namespace: 'fixture' }));
+      builder.onResolve({ filter: /^(@tauri-apps\/api\/core|@\/lib\/providerIcons|@\/locales|@\/lib\/nativeSurfaceOcclusion|@\/lib\/nativeBrowserOverlay|sonner|@\/store|@\/features\/conversations\/historyData)$/ }, ({ path }) => ({ path, namespace: 'fixture' }));
       builder.onLoad({ filter: /.*/, namespace: 'fixture' }, ({ path }) => ({ loader: 'js', contents:
-        path === '@lobehub/icons' ? 'function Icon(){return null;} Icon.Color = Icon; export const Antigravity = Icon;'
+        path === '@/lib/providerIcons' ? 'function Icon(){return null;} export const Antigravity = Icon;'
           : path === 'sonner' ? 'export const toast={success:text=>globalThis.__runtimeToasts.push(text),error:text=>globalThis.__runtimeToasts.push(text)};'
           : path === '@/store' ? 'export const useAppStore={getState:()=>({setInstalledSkills(){}})};'
             : path === '@/features/conversations/historyData' ? 'export const invalidateHistoryCache=()=>{};'

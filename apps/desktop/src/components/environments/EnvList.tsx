@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { memo, useCallback, useMemo, useState } from 'react';
 import { Copy, Edit2, Globe, Search, Trash2 } from '@/lib/lucide-react';
 import { useAppStore, type Environment } from '@/store';
 import { useTauriCommands } from '@/hooks/useTauriCommands';
@@ -8,7 +8,6 @@ import { ModelIcon } from '@/components/history/ModelIcon';
 import { resolveEnvironmentIconHint } from '@/components/workspace/sessionTreeIcons';
 import { Switch } from '@/components/ui/switch';
 import {
-  isEnvironmentEnabled,
   toggleEnabledEnvironment,
 } from '@/lib/enabledEnvironments';
 import { toast } from 'sonner';
@@ -59,21 +58,7 @@ export function EnvList({
   const [filter, setFilter] = useState('');
   const [pendingToggle, setPendingToggle] = useState<string | null>(null);
 
-  if (environments.length === 0) {
-    return (
-      <div className="flex flex-col items-center justify-center py-12 text-center">
-        <div className="w-12 h-12 rounded-xl border border-border-subtle bg-surface-raised flex items-center justify-center mb-3">
-          <Globe className="w-6 h-6 text-muted-foreground/40" />
-        </div>
-        <h3 className="text-[15px] font-semibold text-foreground mb-1 tracking-[-0.22px]">
-          {t('environments.noEnvTitle')}
-        </h3>
-        <p className="text-sm text-muted-foreground">{t('environments.noEnvHint')}</p>
-      </div>
-    );
-  }
-
-  const handleToggleEnabled = async (name: string) => {
+  const handleToggleEnabled = useCallback(async (name: string) => {
     if (pendingToggle) return;
     setPendingToggle(name);
     try {
@@ -88,20 +73,40 @@ export function EnvList({
     } finally {
       setPendingToggle(null);
     }
-  };
+  }, [environments, enabledEnvironments, pendingToggle, saveEnabledEnvironments]);
 
-  // Filter environments by name or domain, optionally by enablement.
-  const filtered = environments.filter((env) => {
-    if (showEnabledOnly && !isEnvironmentEnabled(env.name, enabledEnvironments)) {
-      return false;
-    }
-    if (!filter) return true;
-    const q = filter.toLowerCase();
+  const indexed = useMemo(() => {
+    const enabled = enabledEnvironments == null ? null : new Set(enabledEnvironments);
+    return environments.map((env) => {
+      const domain = extractDomain(env.baseUrl);
+      return {
+        env,
+        domain,
+        isEnabled: !enabled || enabled.has(env.name),
+        search: (env.name + '\n' + domain).toLowerCase(),
+      };
+    });
+  }, [environments, enabledEnvironments]);
+
+  if (environments.length === 0) {
     return (
-      env.name.toLowerCase().includes(q) ||
-      extractDomain(env.baseUrl).toLowerCase().includes(q)
+      <div className="flex flex-col items-center justify-center py-12 text-center">
+        <div className="w-12 h-12 rounded-xl border border-border-subtle bg-surface-raised flex items-center justify-center mb-3">
+          <Globe className="w-6 h-6 text-muted-foreground/40" />
+        </div>
+        <h3 className="text-[15px] font-semibold text-foreground mb-1 tracking-[-0.22px]">
+          {t('environments.noEnvTitle')}
+        </h3>
+        <p className="text-sm text-muted-foreground">{t('environments.noEnvHint')}</p>
+      </div>
     );
-  });
+  }
+
+  const query = filter.toLowerCase();
+  const filtered = indexed.filter((item) =>
+    (!showEnabledOnly || item.isEnabled) && (!query || item.search.includes(query)),
+  );
+  const Card = viewMode === 'grid' ? EnvGridCard : EnvListCard;
 
   return (
     <div>
@@ -119,43 +124,27 @@ export function EnvList({
         </div>
       )}
 
-      {viewMode === 'grid' ? (
-        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-2.5">
-          {filtered.map((env) => (
-            <EnvGridCard
-              key={env.name}
-              name={env.name}
-              env={env}
-              isActive={env.name === currentEnv}
-              isEnabled={isEnvironmentEnabled(env.name, enabledEnvironments)}
-              isToggling={pendingToggle === env.name}
-              onSelect={() => switchEnvironment(env.name)}
-              onEdit={() => onEdit?.(env.name)}
-              onCopy={() => onCopy?.(env.name)}
-              onDelete={() => onDelete?.(env.name)}
-              onToggleEnabled={() => void handleToggleEnabled(env.name)}
-            />
-          ))}
-        </div>
-      ) : (
-        <div className="space-y-1.5">
-          {filtered.map((env) => (
-            <EnvListCard
-              key={env.name}
-              name={env.name}
-              env={env}
-              isActive={env.name === currentEnv}
-              isEnabled={isEnvironmentEnabled(env.name, enabledEnvironments)}
-              isToggling={pendingToggle === env.name}
-              onSelect={() => switchEnvironment(env.name)}
-              onEdit={() => onEdit?.(env.name)}
-              onCopy={() => onCopy?.(env.name)}
-              onDelete={() => onDelete?.(env.name)}
-              onToggleEnabled={() => void handleToggleEnabled(env.name)}
-            />
-          ))}
-        </div>
-      )}
+      <div className={viewMode === 'grid'
+        ? 'grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-2.5'
+        : 'space-y-1.5'}
+      >
+        {filtered.map(({ env, domain, isEnabled }) => (
+          <Card
+            key={env.name}
+            name={env.name}
+            env={env}
+            domain={domain}
+            isActive={env.name === currentEnv}
+            isEnabled={isEnabled}
+            isToggling={pendingToggle === env.name}
+            onSelect={switchEnvironment}
+            onEdit={onEdit}
+            onCopy={onCopy}
+            onDelete={onDelete}
+            onToggleEnabled={handleToggleEnabled}
+          />
+        ))}
+      </div>
 
       {filter && filtered.length === 0 && (
         <p className="text-sm text-muted-foreground text-center py-6">
@@ -166,24 +155,23 @@ export function EnvList({
   );
 }
 
-interface EnvCardProps {
+interface EnvCardProps extends Pick<EnvListProps, 'onCopy' | 'onEdit' | 'onDelete'> {
+  domain: string;
   name: string;
   env: Environment;
   isActive: boolean;
   isEnabled: boolean;
   isToggling: boolean;
-  onSelect: () => void;
-  onEdit: () => void;
-  onCopy: () => void;
-  onDelete: () => void;
-  onToggleEnabled: () => void;
+  onSelect: (name: string) => void;
+  onToggleEnabled: (name: string) => void;
 }
 
 /**
  * Compact grid card — dense, scannable.
  * Management actions stay top-right; enable switch appears bottom-right on hover.
  */
-function EnvGridCard({
+const EnvGridCard = memo(function EnvGridCard({
+  domain,
   name,
   env,
   isActive,
@@ -208,7 +196,7 @@ function EnvGridCard({
           : 'border-border-subtle bg-surface-raised/60 hover:border-border hover:bg-surface-raised',
         !isEnabled && 'opacity-65',
       )}
-      onClick={onSelect}
+      onClick={() => onSelect(name)}
     >
       {/* Header: icon + name */}
       <div className="flex items-center gap-2 mb-2 pr-1">
@@ -238,7 +226,7 @@ function EnvGridCard({
 
       {/* Compact info */}
       <div className="space-y-0.5 text-[11px] text-muted-foreground pr-12">
-        <p className="truncate">{extractDomain(env.baseUrl)}</p>
+        <p className="truncate">{domain}</p>
         <p className="truncate">
           <span className="text-muted-foreground/60">runtime:</span> {runtimeModel}
         </p>
@@ -250,14 +238,14 @@ function EnvGridCard({
           type="button"
           className="w-6 h-6 rounded-md flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-background transition-colors"
           title={t('environments.copyEnv')}
-          onClick={(e) => { e.stopPropagation(); onCopy(); }}
+          onClick={(e) => { e.stopPropagation(); onCopy?.(name); }}
         >
           <Copy className="w-3 h-3" />
         </button>
         <button
           type="button"
           className="w-6 h-6 rounded-md flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-background transition-colors"
-          onClick={(e) => { e.stopPropagation(); onEdit(); }}
+          onClick={(e) => { e.stopPropagation(); onEdit?.(name); }}
         >
           <Edit2 className="w-3 h-3" />
         </button>
@@ -265,7 +253,7 @@ function EnvGridCard({
           <button
             type="button"
             className="w-6 h-6 rounded-md flex items-center justify-center text-muted-foreground hover:text-destructive hover:bg-destructive/10 transition-colors"
-            onClick={(e) => { e.stopPropagation(); onDelete(); }}
+            onClick={(e) => { e.stopPropagation(); onDelete?.(name); }}
           >
             <Trash2 className="w-3 h-3" />
           </button>
@@ -280,19 +268,20 @@ function EnvGridCard({
         <Switch
           checked={isEnabled}
           disabled={isToggling}
-          onCheckedChange={() => onToggleEnabled()}
+          onCheckedChange={() => onToggleEnabled(name)}
           aria-label={isEnabled ? t('environments.disableEnv') : t('environments.enableEnv')}
           className="scale-90 origin-right"
         />
       </div>
     </div>
   );
-}
+});
 
 /**
  * Compact list row — single line with key info.
  */
-function EnvListCard({
+const EnvListCard = memo(function EnvListCard({
+  domain,
   name,
   env,
   isActive,
@@ -317,7 +306,7 @@ function EnvListCard({
           : 'border-border-subtle bg-surface-raised/60 hover:border-border hover:bg-surface-raised',
         !isEnabled && 'opacity-65',
       )}
-      onClick={onSelect}
+      onClick={() => onSelect(name)}
     >
       {/* Icon */}
       <div className={cn(
@@ -335,7 +324,7 @@ function EnvListCard({
           <h3 className="text-[13px] font-semibold text-foreground truncate">{name}</h3>
         </div>
         <span className="text-[11px] text-muted-foreground truncate hidden sm:inline">
-          {extractDomain(env.baseUrl)}
+          {domain}
         </span>
         <span className="text-[11px] text-muted-foreground truncate hidden lg:inline">
           runtime: {runtimeModel}
@@ -366,7 +355,7 @@ function EnvListCard({
           <button
             type="button"
             className="h-6 px-2 rounded-md text-[11px] font-medium text-primary hover:bg-primary/10 transition-colors"
-            onClick={(e) => { e.stopPropagation(); onSelect(); }}
+            onClick={(e) => { e.stopPropagation(); onSelect(name); }}
           >
             {t('environments.switchTo')}
           </button>
@@ -375,14 +364,14 @@ function EnvListCard({
           type="button"
           className="w-6 h-6 rounded-md flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-background transition-colors"
           title={t('environments.copyEnv')}
-          onClick={(e) => { e.stopPropagation(); onCopy(); }}
+          onClick={(e) => { e.stopPropagation(); onCopy?.(name); }}
         >
           <Copy className="w-3 h-3" />
         </button>
         <button
           type="button"
           className="w-6 h-6 rounded-md flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-background transition-colors"
-          onClick={(e) => { e.stopPropagation(); onEdit(); }}
+          onClick={(e) => { e.stopPropagation(); onEdit?.(name); }}
         >
           <Edit2 className="w-3 h-3" />
         </button>
@@ -390,7 +379,7 @@ function EnvListCard({
           <button
             type="button"
             className="w-6 h-6 rounded-md flex items-center justify-center text-muted-foreground hover:text-destructive hover:bg-destructive/10 transition-colors"
-            onClick={(e) => { e.stopPropagation(); onDelete(); }}
+            onClick={(e) => { e.stopPropagation(); onDelete?.(name); }}
           >
             <Trash2 className="w-3 h-3" />
           </button>
@@ -402,7 +391,7 @@ function EnvListCard({
           <Switch
             checked={isEnabled}
             disabled={isToggling}
-            onCheckedChange={() => onToggleEnabled()}
+            onCheckedChange={() => onToggleEnabled(name)}
             aria-label={isEnabled ? t('environments.disableEnv') : t('environments.enableEnv')}
             className="scale-90"
           />
@@ -410,4 +399,4 @@ function EnvListCard({
       </div>
     </div>
   );
-}
+});

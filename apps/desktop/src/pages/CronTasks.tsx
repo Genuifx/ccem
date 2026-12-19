@@ -960,29 +960,39 @@ export function CronTasks({
   const showTmuxNotice = platformCapabilities?.tmuxSupported === true && !platformCapabilities.tmuxInstalled;
   const tmuxInstallCommand = platformCapabilities?.tmuxInstallCommand ?? null;
 
+  const drawerRequest = useRef(0);
   const openRunDrawer = useCallback(async (taskId: string, runId: string) => {
+    const request = ++drawerRequest.current;
     setDrawerLoading(true);
     setDrawerRun(null);
     setDrawerTask(cronTasks.find((task) => task.id === taskId) ?? null);
     try {
       const detail = await getCronRunDetail(taskId, runId);
-      setDrawerRun(detail);
+      if (request === drawerRequest.current) setDrawerRun(detail);
     } catch (err) {
+      if (request !== drawerRequest.current) return;
       console.error('Failed to load run detail:', err);
       setDrawerRun(null);
     } finally {
-      setDrawerLoading(false);
+      if (request === drawerRequest.current) setDrawerLoading(false);
     }
   }, [cronTasks, getCronRunDetail]);
 
   useEffect(() => {
     if (!drawerRun || (drawerRun.status !== 'running' && !['waiting', 'pending', 'sending', 'unavailable'].includes(drawerRun.hermesNotification?.status ?? ''))) return;
     let active = true;
+    const request = drawerRequest.current;
+    let pending = false;
     const timer = window.setInterval(() => {
-      getCronRunDetail(drawerRun.taskId, drawerRun.id).then((run) => { if (active) setDrawerRun(run); }).catch(() => {});
+      if (document.hidden || pending) return;
+      pending = true;
+      getCronRunDetail(drawerRun.taskId, drawerRun.id)
+        .then((run) => { if (active && request === drawerRequest.current) setDrawerRun(run); })
+        .catch(() => {})
+        .finally(() => { pending = false; });
     }, 2500);
     return () => { active = false; window.clearInterval(timer); };
-  }, [drawerRun?.id, drawerRun?.status, drawerRun?.hermesNotification?.status, getCronRunDetail]);
+  }, [drawerRun?.taskId, drawerRun?.id, drawerRun?.status, drawerRun?.hermesNotification?.status, getCronRunDetail]);
 
   const openRunSession = useCallback((task: CronTask | null | undefined, run: CronTaskRun) => {
     const link = buildCronRunSessionLink({
@@ -1132,74 +1142,29 @@ export function CronTasks({
     }
 
     const targets = [
-      ...getMotionTargets(root, '[data-cron-motion-timeline]', 1),
-      ...getMotionTargets(root, '[data-cron-motion-section]', 4),
-      ...getMotionTargets(root, '[data-cron-motion-card]', 12),
-      ...getMotionTargets(root, '[data-cron-motion-run]', 8),
+      ...getMotionTargets(root, '[data-cron-motion-card]', 6),
+      ...getMotionTargets(root, '[data-cron-motion-run]', 4),
     ];
-
-    if (targets.length === 0) {
-      return;
-    }
-
-    const targetIdentity = (el: HTMLElement) => {
-      if (el.hasAttribute('data-cron-motion-timeline')) return 'timeline';
-      if (el.hasAttribute('data-cron-motion-section')) {
-        return `section:${el.querySelector('h3')?.textContent?.trim() || targets.indexOf(el)}`;
-      }
-      if (el.hasAttribute('data-cron-motion-card')) {
-        return `card:${el.getAttribute('data-cron-task-id') || targets.indexOf(el)}`;
-      }
-      if (el.hasAttribute('data-cron-motion-run')) {
-        return `run:${el.getAttribute('data-cron-run-id') || targets.indexOf(el)}`;
-      }
-      return `node:${targets.indexOf(el)}`;
-    };
-
-    const seen = seenCronMotionTargetsRef.current;
-    const freshTargets = targets.filter((el) => !seen.has(targetIdentity(el)));
-
-    // First paint after mount: mark existing nodes as seen without animating.
-    // Subsequent structural inserts animate only the new nodes (local update).
+    const next = new Set<string>();
+    const freshTargets = targets.filter((el) => {
+      const key = el.dataset.cronTaskId ? `task:${el.dataset.cronTaskId}` : `run:${el.dataset.cronRunId}`;
+      next.add(key);
+      return !seenCronMotionTargetsRef.current.has(key);
+    }).slice(0, 3);
+    seenCronMotionTargetsRef.current = next;
     if (!hasHydratedCronMotionRef.current) {
       hasHydratedCronMotionRef.current = true;
-      for (const el of targets) {
-        seen.add(targetIdentity(el));
-      }
-      clearMotionProps(targets);
       return;
     }
-
-    // Drop identities that left the DOM so re-added tasks can animate once.
-    const liveIds = new Set(targets.map(targetIdentity));
-    for (const id of [...seen]) {
-      if (!liveIds.has(id)) {
-        seen.delete(id);
-      }
-    }
-
-    if (freshTargets.length === 0) {
-      clearMotionProps(targets);
-      return;
-    }
-
-    for (const el of freshTargets) {
-      seen.add(targetIdentity(el));
-    }
-
-    if (shouldReduceMotion()) {
-      clearMotionProps(freshTargets);
-      return;
-    }
+    if (!freshTargets.length || document.hidden || shouldReduceMotion()) return;
 
     gsap.killTweensOf(freshTargets);
     gsap.fromTo(
       freshTargets,
-      { autoAlpha: 0, y: 8, scale: 0.99 },
+      { opacity: 0.86, y: 3 },
       {
-        autoAlpha: 1,
+        opacity: 1,
         y: 0,
-        scale: 1,
         duration: ccemMotion.duration.quick,
         ease: ccemMotion.ease.standard,
         stagger: 0.02,
@@ -1207,7 +1172,7 @@ export function CronTasks({
         onComplete: () => clearMotionProps(freshTargets),
       },
     );
-  }, { scope: cronMotionRef, dependencies: [cronMotionStructureKey, isLoadingCron] });
+  }, { scope: cronMotionRef, dependencies: [cronMotionStructureKey, isLoadingCron], revertOnUpdate: true });
 
   useGSAP(() => {
     const root = cronMotionRef.current;
@@ -1222,7 +1187,7 @@ export function CronTasks({
       return;
     }
 
-    if (shouldReduceMotion()) {
+    if (document.hidden || shouldReduceMotion()) {
       clearMotionProps(detail);
       return;
     }
@@ -1230,7 +1195,7 @@ export function CronTasks({
     gsap.killTweensOf(detail);
     gsap.fromTo(
       detail,
-      { autoAlpha: 0, y: -4 },
+      { autoAlpha: 0.9, y: -3 },
       {
         autoAlpha: 1,
         y: 0,
@@ -1240,7 +1205,7 @@ export function CronTasks({
         onComplete: () => clearMotionProps(detail),
       },
     );
-  }, { scope: cronMotionRef, dependencies: [expandedTaskId] });
+  }, { scope: cronMotionRef, dependencies: [expandedTaskId], revertOnUpdate: true });
 
   const handleAdd = () => { setEditingTask(undefined); setDialogOpen(true); };
   const handleEdit = (task: CronTask) => { setEditingTask(task); setDialogOpen(true); };
@@ -1580,7 +1545,7 @@ export function CronTasks({
           run={drawerRun}
           task={drawerTask}
           loading={drawerLoading}
-          onClose={() => { setDrawerRun(null); setDrawerTask(null); setDrawerLoading(false); }}
+          onClose={() => { drawerRequest.current++; setDrawerRun(null); setDrawerTask(null); setDrawerLoading(false); }}
           onOpenSession={(run) => openRunSession(drawerTask, run)}
           t={t}
         />

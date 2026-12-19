@@ -337,8 +337,8 @@ test('ProjectTree keeps session order stable and gates FLIP measurement', async 
   );
   assert.match(
     projectTree,
-    /useLayoutEffect\(\(\) => \{[\s\S]*getBoundingClientRect\(\)[\s\S]*\}, \[treeMotionKey\]\)/,
-    'ProjectTree should not run layout measurement after every render',
+    /useLayoutEffect\(\(\) => \{[\s\S]*getBoundingClientRect\(\)[\s\S]*\}, \[treeMotionKey, isLoading\]\)/,
+    'ProjectTree should only measure when the row structure or loading state changes',
   );
 });
 

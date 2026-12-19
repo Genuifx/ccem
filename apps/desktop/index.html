@@ -51,11 +51,8 @@
         min-height: 100%;
         place-items: center;
         overflow: hidden;
-        isolation: isolate;
         color: hsl(0 0% 90%);
-        background:
-          radial-gradient(circle at 50% 42%, hsl(211 58% 12% / 0.82) 0%, transparent 34%),
-          linear-gradient(135deg, hsl(30 5% 5%) 0%, hsl(204 24% 7%) 48%, hsl(30 5% 6%) 100%);
+        background: hsl(210 12% 7%);
       }
       .ccem-boot-center {
         position: relative;
@@ -63,25 +60,13 @@
         flex-direction: column;
         align-items: center;
         gap: 15px;
-        animation: ccem-boot-breathe 2.6s ease-in-out 1s infinite;
       }
       .ccem-boot-aura {
         position: absolute;
-        width: 146px;
-        height: 146px;
-        top: -28px;
-        border-radius: 50%;
-        background:
-          conic-gradient(
-            from 180deg,
-            hsl(211 85% 52% / 0.34),
-            hsl(186 52% 38% / 0.20),
-            hsl(38 72% 42% / 0.11),
-            hsl(211 85% 52% / 0.34)
-          );
-        filter: blur(30px);
-        opacity: 0.58;
-        animation: ccem-boot-aura-breathe 2.6s ease-in-out 1s infinite;
+        width: 240px;
+        height: 240px;
+        top: -77px;
+        background: radial-gradient(closest-side, hsl(211 85% 52% / 0.26), transparent);
       }
       .ccem-boot-logo {
         position: relative;
@@ -90,9 +75,6 @@
         height: 86px;
         border-radius: 21px;
         object-fit: cover;
-        filter:
-          drop-shadow(0 22px 46px hsl(0 0% 0% / 0.32))
-          drop-shadow(0 0 24px hsl(211 85% 52% / 0.18));
       }
       .ccem-boot-brand {
         position: relative;
@@ -105,46 +87,13 @@
       }
       .light .ccem-boot {
         color: hsl(220 18% 14%);
-        background:
-          radial-gradient(circle at 50% 42%, hsl(211 100% 88% / 0.74) 0%, transparent 34%),
-          radial-gradient(circle at 22% 18%, hsl(42 86% 82% / 0.58) 0%, transparent 32%),
-          radial-gradient(circle at 78% 72%, hsl(169 58% 78% / 0.42) 0%, transparent 36%),
-          linear-gradient(135deg, hsl(42 30% 98%) 0%, hsl(210 40% 96%) 48%, hsl(40 28% 97%) 100%);
+        background: hsl(210 34% 97%);
       }
       .light .ccem-boot-aura {
-        background:
-          conic-gradient(
-            from 180deg,
-            hsl(211 100% 62% / 0.36),
-            hsl(178 62% 58% / 0.26),
-            hsl(38 92% 66% / 0.22),
-            hsl(211 100% 62% / 0.36)
-          );
-        opacity: 0.70;
-      }
-      .light .ccem-boot-logo {
-        filter:
-          drop-shadow(0 20px 42px hsl(214 42% 46% / 0.18))
-          drop-shadow(0 0 26px hsl(211 100% 62% / 0.24));
+        background: radial-gradient(closest-side, hsl(211 100% 62% / 0.28), transparent);
       }
       .light .ccem-boot-brand {
         color: hsl(220 18% 14% / 0.78);
-      }
-      @keyframes ccem-boot-breathe {
-        0%,
-        100% { transform: translateY(0) scale(1); }
-        50% { transform: translateY(-2px) scale(1.012); }
-      }
-      @keyframes ccem-boot-aura-breathe {
-        0%,
-        100% { opacity: 0.42; transform: scale(0.96); }
-        50% { opacity: 0.68; transform: scale(1.08); }
-      }
-      @media (prefers-reduced-motion: reduce) {
-        .ccem-boot-center,
-        .ccem-boot-aura {
-          animation: none !important;
-        }
       }
     </style>
   </head>

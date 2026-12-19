@@ -82,7 +82,6 @@ export function Skills() {
 
   const streamEndRef = useRef<HTMLDivElement>(null);
   const skillsMotionRef = useRef<HTMLDivElement>(null);
-  const hasHydratedSkillsMotionRef = useRef(false);
 
   // Load curated skills on mount
   useEffect(() => {
@@ -299,93 +298,33 @@ export function Skills() {
   // Derived state
   const hasSearchContent = isSearching || results.length > 0 || streamMessages.length > 0 || error;
 
-  const filteredCurated = curatedSkills.filter((s) => {
-    if (activeFilter === 'all') return true;
-    if (activeFilter === 'installed') return false;
-    return s.category === activeFilter;
-  });
-
-  const groupedCurated = ['official', 'popular', 'community']
-    .map((cat) => ({
-      category: cat,
-      skills: filteredCurated.filter((s) => s.category === cat),
+  const groupedCurated = useMemo(() => ['official', 'popular', 'community']
+    .filter((category) => activeFilter === 'all' || activeFilter === category)
+    .map((category) => ({
+      category,
+      skills: curatedSkills.filter((skill) => skill.category === category),
     }))
-    .filter((g) => g.skills.length > 0);
+    .filter((group) => group.skills.length > 0), [activeFilter, curatedSkills]);
 
-  const pluginSkills = installedSkills.filter((s) => s.scope === 'plugin');
-  const globalSkills = installedSkills.filter((s) => s.scope === 'global');
-  const projectSkills = installedSkills.filter((s) => s.scope === 'project');
-  const skillsMotionKey = useMemo(() => {
-    if (activeFilter === 'installed') {
-      return `installed:${pluginSkills.length}:${globalSkills.length}:${projectSkills.length}`;
-    }
-
-    if (hasSearchContent) {
-      const resultIds = results
-        .slice(0, 12)
-        .map((skill) => `${skill.package_id}/${skill.skill_name || skill.name}`)
-        .join('|');
-      return `search:${isSearching ? 'busy' : 'done'}:${resultIds}:${error ? 'error' : 'ok'}`;
-    }
-
-    return groupedCurated
-      .map(({ category, skills }) => `${category}:${skills.length}`)
-      .join('|');
-  }, [
-    activeFilter,
-    error,
-    globalSkills.length,
-    groupedCurated,
-    hasSearchContent,
-    isSearching,
-    pluginSkills.length,
-    projectSkills.length,
-    results,
-  ]);
+  const { pluginSkills, globalSkills, projectSkills } = useMemo(() => ({
+    pluginSkills: installedSkills.filter((s) => s.scope === 'plugin'),
+    globalSkills: installedSkills.filter((s) => s.scope === 'global'),
+    projectSkills: installedSkills.filter((s) => s.scope === 'project'),
+  }), [installedSkills]);
 
   useGSAP(() => {
     const root = skillsMotionRef.current;
-    if (!root) {
-      return;
-    }
-
-    const targets = [
-      ...getMotionTargets(root, '[data-skill-motion-warning], [data-skill-motion-stream]', 2),
-      ...getMotionTargets(root, '[data-skill-motion-section]', 4),
-      ...getMotionTargets(root, '[data-skill-motion-card]', 12),
-    ];
-
-    if (!hasHydratedSkillsMotionRef.current) {
-      hasHydratedSkillsMotionRef.current = true;
-      clearMotionProps(targets);
-      return;
-    }
-
-    if (targets.length === 0) {
-      return;
-    }
-
-    if (shouldReduceMotion()) {
-      clearMotionProps(targets);
-      return;
-    }
-
-    gsap.killTweensOf(targets);
-    gsap.fromTo(
-      targets,
-      { autoAlpha: 0, y: 8, scale: 0.985 },
-      {
-        autoAlpha: 1,
-        y: 0,
-        scale: 1,
-        duration: ccemMotion.duration.quick,
-        ease: ccemMotion.ease.standard,
-        stagger: 0.025,
-        overwrite: 'auto',
-        onComplete: () => clearMotionProps(targets),
-      },
-    );
-  }, { scope: skillsMotionRef, dependencies: [skillsMotionKey] });
+    if (!root || document.hidden || shouldReduceMotion()) return;
+    const [selected] = getMotionTargets(root, '[data-skill-filter][aria-pressed="true"]', 1);
+    if (!selected) return;
+    gsap.fromTo(selected, { scale: 0.96 }, {
+      scale: 1,
+      duration: ccemMotion.duration.quick,
+      ease: ccemMotion.ease.standard,
+      overwrite: 'auto',
+      onComplete: () => clearMotionProps(selected),
+    });
+  }, { scope: skillsMotionRef, dependencies: [activeFilter], revertOnUpdate: true });
 
   if (isLoadingSkills) {
     return <SkillsSkeleton />;
@@ -449,13 +388,15 @@ export function Skills() {
           return (
             <button
               key={key}
+              data-skill-filter={key}
+              aria-pressed={isActive}
               onClick={() => {
                 setActiveFilter(key);
                 setExpandedSkill(null);
               }}
               className={`
                 inline-flex items-center gap-1.5 px-4 py-2 rounded-full text-sm font-medium whitespace-nowrap
-                transition-all active:scale-95
+                transition-colors active:scale-95
                 ${isActive
                   ? 'bg-surface-raised border-2 border-primary text-foreground shadow-sm'
                   : 'bg-surface-raised/60 border border-[hsl(var(--glass-border-light)/0.12)] text-muted-foreground hover:text-foreground hover:border-[hsl(var(--glass-border-light)/0.25)]'

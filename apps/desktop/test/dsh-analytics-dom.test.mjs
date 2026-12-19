@@ -186,8 +186,10 @@ const externalStubPlugin = {
         export default Icon;
       `,
     }));
-    // Stub lazy-loaded components
+    // Keep the layout effect out of the static page fixtures. The resize
+    // test imports the actual calendar directly through the bundle entry.
     builder.onResolve({ filter: /AnalyticsInsights|SharePosterDialog|HeatmapCalendar|skeleton-states|EmptyState|useCountUp/ }, (args) => {
+      if (args.importer === '<stdin>') return null;
       return { path: `lazy-${args.path.replace(/[^a-z]/gi, '')}`, namespace: 'analytics-stubs' };
     });
     builder.onLoad({ filter: /.*/, namespace: 'analytics-stubs' }, (args) => {
@@ -233,6 +235,7 @@ function installDom(dom) {
     document: g.document,
     navigator: g.navigator,
     HTMLElement: g.HTMLElement,
+    ResizeObserver: g.ResizeObserver,
     Node: g.Node,
     localStorage: g.localStorage,
     requestAnimationFrame: g.requestAnimationFrame,
@@ -273,7 +276,13 @@ async function buildHarness() {
   const outfile = path.join(tempDir, 'analytics-bundle.mjs');
 
   await build({
-    entryPoints: [path.join(desktopDir, 'src/pages/Analytics.tsx')],
+    stdin: {
+      contents: `
+        export { Analytics } from '@/pages/Analytics';
+        export { HeatmapCalendar } from '@/components/analytics/HeatmapCalendar';
+      `,
+      resolveDir: desktopDir,
+    },
     bundle: true,
     format: 'esm',
     outfile,
@@ -317,6 +326,50 @@ async function createTestEnv() {
 }
 
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+test('heatmap reuses visible labels across resizes and refreshes updated days', async () => {
+  const { dom, mod, React, ReactDOM, act } = await createTestEnv();
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+  let resize;
+  let disconnected = false;
+  globalThis.ResizeObserver = class {
+    constructor(callback) { resize = (width) => callback([{ contentRect: { width } }]); }
+    observe() {}
+    disconnect() { disconnected = true; }
+  };
+  let reads = 0;
+  const activities = Array.from({ length: 365 }, (_, i) => ({
+    date: new Date(2025, 0, 1 + i, 12).toISOString(),
+    tokens: 42,
+    get cost() { reads++; return 1.25; },
+    level: 1,
+  }));
+  const host = dom.window.document.getElementById('root');
+  const root = ReactDOM.createRoot(host);
+  const render = (data) => act(() => root.render(React.createElement(mod.HeatmapCalendar, { activities: data })));
+  const cells = () => [...host.querySelectorAll('[role="button"][title]')];
+  try {
+    await render(activities);
+    const initial = cells().length;
+    assert.ok(initial > 50 && initial < 365);
+    assert.equal(reads, initial);
+    await act(() => resize(220));
+    assert.ok(cells().length < initial);
+    assert.equal(reads, initial);
+    await act(() => resize(1200));
+    assert.equal(cells().length, 365);
+    assert.equal(reads, 365);
+    assert.ok(cells().every((cell) => cell.title === cell.getAttribute('aria-label')));
+    const latest = { ...activities.at(-1), cost: 2.75 };
+    await render([...activities.slice(0, -1), latest]);
+    assert.match(cells().at(-1).title, /\$2\.75/);
+    assert.equal(cells().at(-1).getAttribute('aria-label'), cells().at(-1).title);
+  } finally {
+    await act(() => root.unmount());
+    dom.window.close();
+  }
+  assert.equal(disconnected, true);
+});
 
 test('Analytics hydrates cached summary before a slow fresh refresh resolves', async () => {
   const summary = makeUsageStats({ cost: 12.5 });
