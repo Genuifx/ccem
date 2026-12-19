@@ -1,5 +1,11 @@
 # ccem
 
+## 2.127.0
+
+### Minor Changes
+
+- feat(desktop): share workspace memory across native agents with instant session/page navigation and faster long-session replay
+
 ## 2.126.0
 
 ### Minor Changes
