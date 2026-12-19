@@ -11,6 +11,7 @@ import { Textarea } from '@/components/ui/textarea';
 
 type Scope = 'project' | 'global';
 type Document = { path: string; text: string };
+type Cleanup = { duplicates: number; expired: number };
 type Documents = Record<Scope, Document>;
 
 export function useSharedMemory(dir: string, composing: boolean) {
@@ -59,6 +60,7 @@ function MemoryDialog({ dir, seed, composing, skipped, setSkipped, close }: {
   const [copied, setCopied] = useState(false);
   const [error, setError] = useState('');
   const [discard, setDiscard] = useState(false);
+  const [cleanup, setCleanup] = useState<{ report: Cleanup; before: string } | null>(null);
   const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
@@ -67,6 +69,7 @@ function MemoryDialog({ dir, seed, composing, skipped, setSkipped, close }: {
     invoke<Documents>('read_shared_memory', { workingDir: dir }).then(files => {
       if (ignore) return;
       setDocs(files);
+      setCleanup(null);
       setDraft(null);
       setDiscard(false);
     }).catch(() => { if (!ignore) setError('memory.failed'); });
@@ -79,6 +82,22 @@ function MemoryDialog({ dir, seed, composing, skipped, setSkipped, close }: {
     + (original ? '\n' : '') + seed.trim() + '\n' : original;
   const text = draft ?? initial;
   const edited = text !== initial;
+  const tidy = async () => {
+    if (!docs || !file || busy || edited || seed) return;
+    setBusy(true);
+    setError('');
+    try {
+      const result = await invoke<{ file: Document; report: Cleanup }>('tidy_shared_memory',
+        { workingDir: dir, scope, original });
+      setDocs({ ...docs, [scope]: result.file });
+      setDraft(null);
+      setCleanup({ report: result.report, before: original });
+    } catch (e) {
+      setError(String(e).includes('STALE_MEMORY') ? 'memory.stale' : 'memory.tidyFailed');
+    } finally {
+      setBusy(false);
+    }
+  };
   const save = async () => {
     if (!file || busy) return;
     setBusy(true);
@@ -108,6 +127,7 @@ function MemoryDialog({ dir, seed, composing, skipped, setSkipped, close }: {
             setScope(value as Scope);
             if (docs) setError('');
             setCopied(false);
+            setCleanup(null);
             setDraft(null);
           }}>
             <TabsList>
@@ -130,9 +150,23 @@ function MemoryDialog({ dir, seed, composing, skipped, setSkipped, close }: {
               }}>{copied ? <Check className="h-4 w-4" /> : <Copy className="h-4 w-4" />}</Button>
           </div>
           <Textarea key={scope} aria-label="MEMORY.md" spellCheck={false} disabled={busy}
-            className="h-[45vh] min-h-32 resize-y p-3 font-mono text-sm leading-6"
+            className="h-[40vh] min-h-32 resize-y p-3 font-mono text-sm leading-6"
             placeholder={t(scope === 'project' ? 'memory.projectExample' : 'memory.globalExample')}
-            value={text} onChange={e => { setDraft(e.target.value); setDiscard(false); }} />
+            value={text} onChange={e => { setDraft(e.target.value); setDiscard(false); setCleanup(null); }} />
+          {!seed && <div className="flex flex-wrap items-center gap-2">
+            <span role="status" className="mr-auto text-xs text-muted-foreground">
+              {cleanup ? (cleanup.before === original ? t('memory.clean') : t('memory.cleaned', cleanup.report))
+                : t('memory.cadence')}
+            </span>
+            {cleanup && cleanup.before !== original ?
+              <Button variant="outline" size="sm" disabled={busy} onClick={() => {
+                setDraft(cleanup.before);
+                setCleanup(null);
+              }}>{t('memory.restoreDraft')}</Button> :
+              <Button variant="outline" size="sm" title={t('memory.expiry')}
+                disabled={busy || edited || !original.trim() || error === 'memory.stale'}
+                onClick={() => void tidy()}>{t('memory.tidy')}</Button>}
+          </div>}
         </>}
         {error ? <p role="alert" className="text-sm text-destructive">{t(error)}</p> : !file && t('common.loading')}
         <div className="flex flex-wrap items-center justify-end gap-2">

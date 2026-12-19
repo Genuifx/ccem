@@ -6477,6 +6477,7 @@ pub fn run_desktop_app() -> i32 {
             list_native_sessions,
             shared_memory::read_shared_memory,
             shared_memory::save_shared_memory,
+            shared_memory::maintenance::tidy_shared_memory,
             session_references::list_workspace_session_references,
             session_references::read_workspace_session_reference,
             session_references::send_workspace_session_handoff,
@@ -6853,6 +6854,7 @@ pub fn run_desktop_app() -> i32 {
                 }
 
                 if automatic_background_services_enabled {
+                    shared_memory::maintenance::start();
                     start_session_monitor(startup_app.clone(), session_manager_for_setup.clone());
 
                     let cron_app = startup_app.clone();

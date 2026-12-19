@@ -96,6 +96,7 @@ commands.allow = [
   "list_native_sessions",
   "read_shared_memory",
   "save_shared_memory",
+  "tidy_shared_memory",
   "list_workspace_session_references",
   "read_workspace_session_reference",
   "send_workspace_session_handoff",
