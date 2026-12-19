@@ -1,6 +1,5 @@
 import { forwardRef } from 'react';
 import { createPortal } from 'react-dom';
-import { domToPng } from 'modern-screenshot';
 import { invoke } from '@tauri-apps/api/core';
 import { MarkdownRenderer } from '@/components/history/MarkdownRenderer';
 
@@ -55,9 +54,7 @@ async function dataUrlToBlob(dataUrl: string) {
  * Native path first (copy_image_to_clipboard), Web ClipboardItem as fallback.
  */
 export async function copyTranscriptNodeToClipboard(node: HTMLElement): Promise<void> {
-  if (document.fonts?.ready) {
-    await document.fonts.ready;
-  }
+  const [{ domToPng }] = await Promise.all([import('modern-screenshot'), document.fonts?.ready]);
   const dataUrl = await domToPng(node, { scale: 2 });
   const base64Png = dataUrl.split(',')[1] ?? '';
   try {

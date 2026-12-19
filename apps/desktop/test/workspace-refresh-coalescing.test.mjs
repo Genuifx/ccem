@@ -76,6 +76,29 @@ async function harness({ loadedVersion = null } = {}) {
     replacePrecomputedProjectNodes: noop,
     workspaceModeRef: { current: 'history' },
     updateIsLoadingMessages: (loading) => { state.loading = loading; },
+    historySelectionRequestSeqRef: { current: 0 },
+    splitRuntimeIdsRef: { current: [] },
+    liveViews: [],
+    window: { localStorage: {} },
+    updateHistoryRouteDraftState: noop,
+    updateHistoryRouteResolutionStatus: (status) => { state.route = status; },
+    historyRouteDraftKey: () => 'draft',
+    readHistoryRouteDraft: () => null,
+    createComposerRouteDraft: () => ({}),
+    resolveHistoryBrowserAgentSessionId: () => null,
+    resolveHistoryRouteRestore: () => ({ kind: 'off' }),
+    findLiveEntryForSession: () => null,
+    findNativeHistorySessionForSession: async () => null,
+    upsertLiveSessionEntry: noop,
+    canRestoreWorkspaceLiveSession: (session) => session.is_active,
+    markPetNotificationReadForSession: async () => {},
+    primeInitialTranscriptReplay: (_runtimeId, load) => load(),
+    setSelectedKey: noop,
+    setSelectedHistoryNativeRuntimeId: noop,
+    setComposeDir: noop,
+    setSelectedWorkingDir: noop,
+    setActiveLiveRuntimeId: (id) => { state.runtime = id; },
+    setWorkspaceMode: (mode) => { state.mode = mode; },
     INITIAL_EVENT_REPLAY_LIMIT: 1200,
     getNativeSessionEvents: async () => ({ events: [], truncated: false }),
     buildMessagesFromEvents: (_head, _prompts, events) => events,
@@ -108,9 +131,10 @@ async function harness({ loadedVersion = null } = {}) {
     extractFunction(sidebarTree, 'shouldReloadSelectedHistorySession'),
     'const toSessionKey = historySessionKey;',
     extractVariable(workspaceTree, 'loadConversation'),
+    extractVariable(workspaceTree, 'handleSelect'),
     extractVariable(workspaceTree, 'refreshWorkspaceData'),
     extractVariable(workspaceTree, 'scheduleWorkspaceRefresh'),
-    'globalThis.api = { loadConversation, refreshWorkspaceData, scheduleWorkspaceRefresh };',
+    'globalThis.api = { handleSelect, loadConversation, refreshWorkspaceData, scheduleWorkspaceRefresh };',
   ].join('\n'), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
   vm.runInNewContext(code, context);
   const flushTimers = async () => {
@@ -121,6 +145,47 @@ async function harness({ loadedVersion = null } = {}) {
   };
   return { api: context.api, context, state, flushTimers };
 }
+
+test('cold rows start a preview on click even if marking read never finishes', async () => {
+  const { context, api, state } = await harness();
+  const entry = { session: { runtime_id: 'live', is_active: true } };
+  const requests = [];
+  context.findLiveEntryForSession = () => entry;
+  context.markPetNotificationReadForSession = () => new Promise(() => {});
+  context.getNativeSessionEvents = async (...args) => { requests.push(args); };
+  const row = context.sessionsRef.current[0];
+  const selecting = api.handleSelect(row);
+  assert.equal(state.runtime, 'live');
+  assert.equal(state.mode, 'live');
+  assert.equal(requests.length, 1);
+  assert.equal(requests[0][0], 'live');
+  assert.equal(requests[0][3].preview, true);
+  await selecting;
+  context.liveViews.push(entry);
+  await api.handleSelect(row);
+  assert.equal(requests.length, 1, 'a mounted view already has its own poll');
+});
+
+test('history routing shares the native scan and ignores stale restores', async () => {
+  const { context, api, state } = await harness();
+  const row = context.sessionsRef.current[0];
+  let scans = 0;
+  let resolveFirst;
+  context.findNativeHistorySessionForSession = async () => {
+    if (++scans === 1) return new Promise(resolve => { resolveFirst = resolve; });
+    return null;
+  };
+  const stale = api.handleSelect(row);
+  await api.handleSelect({ ...row, id: 'next' });
+  resolveFirst({ runtime_id: 'late', is_active: true });
+  await stale;
+  assert.equal(scans, 2);
+  assert.equal(state.mode, 'history');
+  assert.equal(state.runtime, undefined);
+  assert.equal(state.detailCalls, 1);
+  await api.handleSelect(row, { forceHistory: true, nativeHistorySession: null });
+  assert.equal(scans, 2, 'a link that already resolved to history must not rescan');
+});
 
 test('unchanged snapshot after a successful load skips the transcript reload', async () => {
   const h = await harness({ loadedVersion: { key: 'claude:fixture', timestamp: 2 } });
@@ -207,6 +272,36 @@ test('native history tail is readable before a slow replay when the provider ret
   await loading;
   assert.equal(h.state.integrity, 'idle');
   assert.deepEqual(h.state.messages, ['earlier prompt', 'recent reply']);
+});
+
+test('a slow provider cannot block the first native reply or be overwritten by replay', async () => {
+  for (const messages of [[], ['provider']]) {
+    const h = await harness();
+    let finishProvider;
+    let finishNative;
+    let previews = 0;
+    h.context.fetchConversationDetail = () => new Promise(resolve => { finishProvider = resolve; });
+    h.context.loadNativeHistoryConversation = () => new Promise(resolve => { finishNative = resolve; });
+    h.context.getNativeSessionEvents = async () => {
+      previews++;
+      return { events: ['tail'], truncated: false };
+    };
+    const loading = h.api.loadConversation(h.context.snapshotSessions[0], {
+      nativeHistorySession: { runtime_id: 'archived' },
+    });
+    assert.equal(previews, 0, 'fast provider reads need no extra IPC');
+    await h.flushTimers();
+    assert.deepEqual(h.state.messages, ['tail']);
+    assert.equal(h.state.loading, false);
+    finishProvider({ messages, segments: [] });
+    await h.flushTimers();
+    assert.deepEqual(h.state.messages, messages.length ? messages : ['tail']);
+    assert.equal(previews, 1);
+    finishNative({ integrity: 'complete', messages: ['full'], events: [] });
+    await loading;
+    assert.deepEqual(h.state.messages, messages.length ? messages : ['full']);
+    assert.equal(h.state.integrity, 'idle');
+  }
 });
 
 test('a late native preview never overwrites the authoritative transcript or a new selection', async () => {

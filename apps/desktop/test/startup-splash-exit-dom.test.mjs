@@ -69,7 +69,7 @@ const harnessPlugin = {
         contents: `
           import { useLayoutEffect } from 'react';
           export const ccemMotion = {
-            duration: { base: 0.28, handoff: 0.48 },
+            duration: { quick: 0.18 },
             ease: { soft: 'none', standard: 'none' },
           };
           export const gsap = {
@@ -141,9 +141,6 @@ async function importHarness() {
           };
         }
 
-        export async function wait(ms) {
-          await act(async () => { await new Promise((resolve) => setTimeout(resolve, ms)); });
-        }
       `,
       resolveDir: desktopDir,
       sourcefile: 'startup-splash-harness.tsx',
@@ -201,7 +198,7 @@ function installDom() {
   };
 }
 
-test('startup splash exits even when the GSAP ticker is suspended', async (t) => {
+test('fast startup removes the splash without a timer or a second animated window', async (t) => {
   const { container, restore } = installDom();
   const harness = await (importedHarnessPromise ??= importHarness());
   const mounted = harness.mount(container);
@@ -211,8 +208,24 @@ test('startup splash exits even when the GSAP ticker is suspended', async (t) =>
   });
 
   mounted.exit();
-  await harness.wait(850);
+  assert.equal(mounted.exitCalls(), 1);
+});
 
+test('slow startup exits even when the GSAP ticker is suspended', async (t) => {
+  const { container, restore } = installDom();
+  const harness = await (importedHarnessPromise ??= importHarness());
+  const clock = virtualClock();
+  const mounted = harness.mount(container);
+  t.after(() => {
+    mounted.unmount();
+    clock.restore();
+    restore();
+  });
+  await clock.advance(3000, harness.act);
+  assert.ok(container.querySelector('[data-startup-phase]'));
+  mounted.exit();
+  assert.equal(mounted.exitCalls(), 0);
+  await clock.advance(850, harness.act);
   assert.equal(mounted.exitCalls(), 1);
 });
 

@@ -81,6 +81,32 @@ function isCompleteReplay(batch) {
     && batch.events[batch.events.length - 1]?.seq === batch.newest_available_seq;
 }
 
+test('a cold selection shares its pending tail only with the matching initial poll', async () => {
+  const mod = await importBackfillModule();
+  const calls = [];
+  let finish;
+  const load = () => {
+    calls.push('click');
+    return new Promise(resolve => { finish = resolve; });
+  };
+  mod.primeInitialTranscriptReplay('a', load);
+  mod.primeInitialTranscriptReplay('a', load);
+  assert.deepEqual(calls, ['click'], 'start the IPC inline, before mounting the view');
+  const poll = (runtimeId) => mod.runTranscriptBackfillWithRetry({
+    physicalRequestKey: `${runtimeId}:initial`,
+    physicalRequestScope: runtimeId,
+    load: async () => { calls.push(runtimeId); return { events: [runtimeId] }; },
+    isComplete: () => true,
+    retryDelaysMs: [],
+  });
+  const first = poll('a');
+  assert.deepEqual((await poll('b')).value.events, ['b']);
+  finish({ events: ['selected'] });
+  assert.deepEqual((await first).value.events, ['selected']);
+  assert.deepEqual((await poll('a')).value.events, ['a'], 'completed data must not survive a reopen');
+  assert.deepEqual(calls, ['click', 'b', 'a']);
+});
+
 test('paged transcript backfill treats has_more as normal progress and freezes the snapshot', async () => {
   const mod = await importBackfillModule();
   const run = mod.runTranscriptPagedBackfill ?? missingRunner;

@@ -91,11 +91,7 @@ function AppLayoutBody({
 
       {/* Main content area — semi-transparent so ambient orbs bleed through glass panels */}
       <SidebarInset ref={backdropRef} className="app-content-shell flex-1 flex flex-col min-w-0 relative z-10 overflow-hidden">
-        {/* Ambient background — lives inside content area only */}
-        <div ref={ambientRef} className="ambient-bg" aria-hidden="true">
-          <div className="ambient-orb-3" />
-          <div className="ambient-orb-4" />
-        </div>
+        <div ref={ambientRef} className="ambient-bg" aria-hidden="true" />
 
         {/* Titlebar spacer + page title — also serves as drag region for non-workspace pages */}
         {!isWorkspace && (

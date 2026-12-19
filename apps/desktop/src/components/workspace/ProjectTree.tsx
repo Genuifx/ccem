@@ -2023,7 +2023,7 @@ export const ProjectTree = memo(function ProjectTree({
     <div
       ref={treeMotionRef}
       style={width ? { width } : undefined}
-      className="relative flex w-[clamp(220px,30vw,280px)] shrink-0 flex-col bg-sidebar backdrop-blur-xl"
+      className="relative flex w-[clamp(220px,30vw,280px)] shrink-0 flex-col bg-sidebar"
     >
       <div
         data-ccem-workspace-sidebar-resize-handle="true"

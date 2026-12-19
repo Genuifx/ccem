@@ -197,7 +197,7 @@ function acquirePhysicalBackfillRead<T>(
   }
 
   const nextRead: PhysicalBackfillRead = {
-    promise: Promise.resolve().then(load),
+    promise: load(),
     expiresAt: performance.now() + timeoutMs,
   };
   pending.add(nextRead);
@@ -214,6 +214,14 @@ function acquirePhysicalBackfillRead<T>(
   };
   void nextRead.promise.then(release, release);
   return nextRead;
+}
+
+// Start the selected view's tail IPC before React mounts the composer. A poll
+// joins the same pending read and owns retry/cancellation as usual. Never keep
+// completed transcripts here or launch a second read when capacity is full.
+export function primeInitialTranscriptReplay(runtimeId: string, load: () => Promise<ReplayBatch>) {
+  if ((pendingPhysicalBackfillReads.get(runtimeId)?.size ?? 0) >= MAX_PENDING_READS_PER_RUNTIME) return;
+  acquirePhysicalBackfillRead(`${runtimeId}:initial`, runtimeId, DEFAULT_TIMEOUT_MS, async () => load());
 }
 
 export async function runTranscriptBackfillWithRetry<T>({

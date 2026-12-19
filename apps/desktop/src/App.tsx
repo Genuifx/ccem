@@ -277,29 +277,27 @@ function AppContent() {
       return;
     }
 
-    // A background WebView can suspend the animation clock. Its content must
-    // still render at full opacity when navigating to setup or authorization.
-    if (shouldReduceMotion() || document.hidden) {
+    // The splash owns the startup transition. Draw the first page directly
+    // underneath it, without a second full-window fade or suspended ticker.
+    if (!hasAnimatedAppPageRef.current || shouldReduceMotion() || document.hidden) {
       clearMotionProps(page);
       hasAnimatedAppPageRef.current = true;
       return;
     }
 
-    const firstRun = !hasAnimatedAppPageRef.current;
-    hasAnimatedAppPageRef.current = true;
     gsap.killTweensOf(page);
     gsap.fromTo(
       page,
       {
-        autoAlpha: firstRun ? 0 : 0.72,
-        y: firstRun ? 14 : 8,
-        scale: firstRun ? 0.992 : 0.998,
+        autoAlpha: 0.72,
+        y: 8,
+        scale: 0.998,
       },
       {
         autoAlpha: 1,
         y: 0,
         scale: 1,
-        duration: firstRun ? ccemMotion.duration.handoff : ccemMotion.duration.base,
+        duration: ccemMotion.duration.base,
         ease: ccemMotion.ease.standard,
         clearProps: 'opacity,visibility,transform',
       },

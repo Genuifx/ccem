@@ -236,10 +236,13 @@ test('background page navigation is fully visible without advancing the animatio
 test('background navigation clears an interrupted foreground page entrance', async (t) => {
   const mounted = await mountEffect(motionCases[1]);
   t.after(() => mounted.unmount());
+  assert.equal(mounted.pendingEntrances().length, 0, 'the first page needs no entrance animation');
+  assertVisible(mounted.container.firstChild);
+  mounted.render({ count: 1, revision: 2 });
   mounted.advance(0.3);
   assert.notEqual(mounted.container.firstChild.style.opacity, '');
   Object.defineProperty(document, 'hidden', { configurable: true, value: true });
-  mounted.render({ count: 1, revision: 2 });
+  mounted.render({ count: 1, revision: 3 });
   assert.equal(mounted.pendingEntrances().length, 0);
   assert.equal(mounted.container.firstChild.style.opacity, '');
   assertVisible(mounted.container.firstChild);

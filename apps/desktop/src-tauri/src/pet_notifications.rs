@@ -51,8 +51,9 @@ fn mark_pet_notification_read_state(
     notification_id: String,
 ) -> Result<PetNotificationReadState, String> {
     let mut state = get_pet_notification_read_state()?;
-    mark_read_id(&mut state, notification_id);
-    write_read_state(&state)?;
+    if mark_read_id(&mut state, notification_id) {
+        write_read_state(&state)?;
+    }
     Ok(state)
 }
 

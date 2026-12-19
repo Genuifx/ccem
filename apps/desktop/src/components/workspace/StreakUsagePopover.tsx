@@ -1,11 +1,14 @@
-import { useMemo } from 'react';
+import { lazy, Suspense, useMemo } from 'react';
 import { Flame, ArrowRight } from '@/lib/lucide-react';
 import type { ChartDataPoint, UsageStats } from '@/types/analytics';
 import { sumTokens } from '@/components/analytics/poster-types';
 import { useLocale } from '@/locales';
 import { formatTokens } from '@/lib/utils';
 import { cn } from '@/lib/utils';
-import { StreakChart } from './StreakChart';
+
+const StreakChart = lazy(() =>
+  import('./StreakChart').then((module) => ({ default: module.StreakChart })),
+);
 
 interface StreakUsagePopoverContentProps {
   usageStats: UsageStats;
@@ -61,7 +64,9 @@ export function StreakUsagePopoverContent({
       </div>
 
       <div className="mt-3">
-        <StreakChart data={chartData} height={160} />
+        <Suspense fallback={<div className="h-[160px]" />}>
+          <StreakChart data={chartData} height={160} />
+        </Suspense>
       </div>
 
       <button

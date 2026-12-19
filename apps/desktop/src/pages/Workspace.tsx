@@ -279,6 +279,7 @@ import {
 import {
   INITIAL_EVENT_REPLAY_LIMIT,
   NATIVE_TRANSCRIPT_REPLAY_PAGE_LIMIT,
+  primeInitialTranscriptReplay,
   runTranscriptPagedBackfill,
 } from '@/components/workspace/workspaceTranscriptBackfill';
 import type { WorkspaceTranscriptBackfillState } from '@/components/workspace/WorkspaceTranscriptBackfillStatus';
@@ -1350,47 +1351,55 @@ export function Workspace({
         // routed native session is paged in parallel for review/usage data.
         // This keeps time-to-first-content independent of raw event count.
         if (nativeHistoryPromise) {
+          // Give the provider a head start. If parsing a large file stalls,
+          // let the bounded native tail paint while both full reads continue.
+          let providerHasTranscript = false;
+          let previewStarted = false;
+          let previewShown = false;
+          const previewIsCurrent = () => !providerHasTranscript
+            && !requestController.signal.aborted
+            && conversationLoadAbortRef.current === requestController
+            && requestSeq === conversationRequestSeqRef.current;
+          const loadPreview = () => {
+            if (previewStarted || !previewIsCurrent() || !options.nativeHistorySession) return;
+            previewStarted = true;
+            void getNativeSessionEvents(
+              options.nativeHistorySession.runtime_id, null, INITIAL_EVENT_REPLAY_LIMIT, { preview: true },
+            ).then((preview) => {
+              if (!previewIsCurrent()) return;
+              const tail = buildMessagesFromEvents([], [], preview.events);
+              if (!hasNativeHistoryTranscriptMessages(tail)) return;
+              previewShown = true;
+              setMessages(tail);
+              setSegments([]);
+              setHistoryTranscriptBackfillState('loading');
+              updateIsLoadingMessages(false);
+            }).catch(() => { /* The authoritative requests are still in flight. */ });
+          };
+          const canPreview = showLoading && resetBeforeLoad;
+          const previewTimer = canPreview ? setTimeout(loadPreview, 80) : undefined;
           let providerHistory: Awaited<ReturnType<typeof fetchConversationDetail>> | null = null;
           let providerHistoryError: unknown = null;
           try {
             providerHistory = await fetchConversationDetail(session);
           } catch (error) {
             providerHistoryError = error;
+          } finally {
+            clearTimeout(previewTimer);
           }
-          if (requestSeq !== conversationRequestSeqRef.current) {
-            return;
-          }
+          if (requestSeq !== conversationRequestSeqRef.current) return;
 
-          const providerHasTranscript = providerHistory
-            ? hasNativeHistoryTranscriptMessages(providerHistory.messages)
-            : false;
-          if (providerHistory) {
+          providerHasTranscript = !!providerHistory
+            && hasNativeHistoryTranscriptMessages(providerHistory.messages);
+          if (providerHistory && (providerHasTranscript || !previewShown)) {
             setMessages(providerHistory.messages);
             setSegments(providerHistory.segments);
             if (providerHasTranscript && showLoading) {
+              setHistoryTranscriptBackfillState('idle');
               updateIsLoadingMessages(false);
             }
           }
-
-          // Provider-less archives can still show the most recent reply while
-          // paging. A late preview must never replace a completed read or the
-          // next selection. The full replay owns retries and error reporting.
-          if (!providerHasTranscript && showLoading && resetBeforeLoad && options.nativeHistorySession) {
-            void getNativeSessionEvents(
-              options.nativeHistorySession.runtime_id, null, INITIAL_EVENT_REPLAY_LIMIT, { preview: true },
-            ).then((preview) => {
-              if (requestController.signal.aborted
-                || conversationLoadAbortRef.current !== requestController
-                || requestSeq !== conversationRequestSeqRef.current
-                || !preview.truncated) return;
-              const tail = buildMessagesFromEvents([], [], preview.events);
-              if (!hasNativeHistoryTranscriptMessages(tail)) return;
-              setMessages(tail);
-              setSegments([]);
-              setHistoryTranscriptBackfillState('loading');
-              updateIsLoadingMessages(false);
-            }).catch(() => { /* The authoritative request is still in flight. */ });
-          }
+          if (!providerHasTranscript && canPreview) loadPreview();
 
           const nativeHistoryResult = await nativeHistoryPromise;
           if (requestSeq !== conversationRequestSeqRef.current) {
@@ -1415,15 +1424,13 @@ export function Workspace({
             setHistoryTranscriptBackfillState(
               nativeHistory?.integrity === 'partial' ? 'partial' : 'idle',
             );
-            if (!nativeHistory) setMessages(providerHistory?.messages ?? []);
-          }
-          if (
-            nativeHistory
-            && hasNativeHistoryTranscriptMessages(nativeHistory.messages)
-          ) {
-            setMessages(nativeHistory.messages);
-            setSegments(nativeHistory.segments);
-            return;
+            if (nativeHistory && hasNativeHistoryTranscriptMessages(nativeHistory.messages)) {
+              setMessages(nativeHistory.messages);
+              setSegments(nativeHistory.segments);
+              return;
+            }
+            setMessages(providerHistory?.messages ?? []);
+            setSegments(providerHistory?.segments ?? []);
           }
           if (providerHistory) {
             return;
@@ -2284,40 +2291,10 @@ export function Workspace({
     )[0] ?? null;
   }, [decorationsBySessionKey, listNativeSessions]);
 
-  const ensureLiveEntryForSession = useCallback(async (
-    session: HistorySessionItem,
-  ): Promise<WorkspaceLiveSessionEntry | null> => {
-    // The active-entry effect hydrates provider seeds in the background.
-    // Let the view request its native tail as soon as the entry is known.
-    const existing = findLiveEntryForSession(session);
-    if (existing) return existing;
-
-    // Pick one deterministic authoritative record first, then decide whether
-    // it is recoverable. Never hunt for an older routed/recoverable sibling.
-    const matchingSession = await findNativeHistorySessionForSession(session);
-    if (!matchingSession || !canRestoreWorkspaceLiveSession(matchingSession)) {
-      return null;
-    }
-
-    upsertLiveSessionEntry(matchingSession);
-    return {
-      session: matchingSession,
-      initialPrompt: null,
-      initialImages: null,
-      initialAnnotations: null,
-      seedMessages: [],
-    };
-  }, [
-    findNativeHistorySessionForSession,
-    findLiveEntryForSession,
-    upsertLiveSessionEntry,
-  ]);
-
   const markPetNotificationReadForSession = useCallback(async (
     session: HistorySessionItem,
-    liveEntry?: WorkspaceLiveSessionEntry | null,
+    liveSession?: NativeSessionSummary | null,
   ) => {
-    const liveSession = liveEntry?.session;
     let runtimeId = liveSession?.runtime_id;
     let provider: NativeProvider | undefined = liveSession?.provider;
     let status = liveSession?.status;
@@ -2722,42 +2699,46 @@ export function Workspace({
       const explicitChoice = readHistoryRouteDraft(window.localStorage, draftKey);
       updateHistoryRouteDraftState(explicitChoice ?? createComposerRouteDraft());
 
-      const liveEntry = options?.forceHistory
-        ? null
-        : await ensureLiveEntryForSession(session).catch((error) => {
-          console.error('Failed to resolve native session for history selection:', error);
-          return null;
-        });
-      if (!selectionIsCurrent()) return;
-      await markPetNotificationReadForSession(session, liveEntry).catch((error) => {
-        console.error('Failed to mark selected history session read:', error);
-      });
-      if (!selectionIsCurrent()) return;
-      if (liveEntry && (
-        canRestoreWorkspaceLiveSession(liveEntry.session)
+      // The native lookup scans all records. Reuse its authoritative result
+      // (including an explicit null) for both restoration and history routing.
+      const known = options?.forceHistory ? null : findLiveEntryForSession(session)?.session;
+      let liveSession = known && (
+        canRestoreWorkspaceLiveSession(known)
         // An ended split member stays in its pane (it resumes on send).
-        || splitRuntimeIdsRef.current.includes(liveEntry.session.runtime_id)
-      )) {
-        updateHistoryRouteResolutionStatus('ready');
-        updateIsLoadingMessages(false);
-        setActiveLiveRuntimeId(liveEntry.session.runtime_id);
-        setComposeDir(liveEntry.session.project_dir);
-        setSelectedWorkingDir(liveEntry.session.project_dir);
-        setWorkspaceMode('live');
-        return;
-      }
-
-      const shouldLookupNativeHistory = options?.nativeHistorySession === undefined;
+        || splitRuntimeIdsRef.current.includes(known.runtime_id)
+      ) ? known : null;
       let nativeHistoryLookupFailed = false;
-      const nativeHistorySession = shouldLookupNativeHistory
+      const nativeHistorySession = !liveSession && options?.nativeHistorySession === undefined
         ? await findNativeHistorySessionForSession(session).catch((error) => {
           nativeHistoryLookupFailed = true;
           console.error('Failed to resolve routed history state:', error);
           return null;
         })
-        : options.nativeHistorySession ?? null;
+        : options?.nativeHistorySession ?? null;
       if (!selectionIsCurrent()) return;
+      if (!options?.forceHistory && !known && nativeHistorySession
+        && canRestoreWorkspaceLiveSession(nativeHistorySession)) {
+        liveSession = nativeHistorySession;
+        upsertLiveSessionEntry(liveSession);
+      }
+      if (liveSession) {
+        const runtimeId = liveSession.runtime_id;
+        if (!liveViews.some((view) => view.session.runtime_id === runtimeId)) {
+          primeInitialTranscriptReplay(runtimeId, () =>
+            getNativeSessionEvents(runtimeId, null, INITIAL_EVENT_REPLAY_LIMIT, { preview: true }),
+          );
+        }
+        updateHistoryRouteResolutionStatus('ready');
+        updateIsLoadingMessages(false);
+        setActiveLiveRuntimeId(runtimeId);
+        setComposeDir(liveSession.project_dir);
+        setSelectedWorkingDir(liveSession.project_dir);
+        setWorkspaceMode('live');
+        void markPetNotificationReadForSession(session, liveSession);
+        return;
+      }
 
+      void markPetNotificationReadForSession(session, known);
       const historyBrowserAgentSessionId = resolveHistoryBrowserAgentSessionId(
         session,
         nativeHistorySession,
@@ -2806,8 +2787,10 @@ export function Workspace({
       });
     },
     [
-      ensureLiveEntryForSession,
+      findLiveEntryForSession,
       findNativeHistorySessionForSession,
+      liveViews,
+      getNativeSessionEvents,
       loadConversation,
       markPetNotificationReadForSession,
       setSelectedWorkingDir,
@@ -4940,7 +4923,7 @@ export function Workspace({
   return (
     <WorkspaceSidePanelContext.Provider value={userSidePanel}>
     <WorkspaceFileLinkContext.Provider value={fileLinkTarget}>
-    <div className="page-transition-enter flex h-full flex-col">
+    <div className="flex h-full flex-col">
       <div
         ref={browserLayoutRef}
         data-ccem-workspace-browser-layout={sidePanelOpen ? 'shell-browser-split' : 'workspace'}

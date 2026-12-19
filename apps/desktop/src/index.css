@@ -1,5 +1,3 @@
-@import url('https://fonts.googleapis.com/css2?family=Silkscreen:wght@400;700&display=swap');
-
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
@@ -498,59 +496,20 @@
 /* === from backdrop-blur and surface-color change only.   === */
 /* ========================================================= */
 
-/* Ambient layer — single-hue tint behind glass panels for backdrop-filter to work with */
+/* The content shell already spans the window. Paint the soft tints in
+   place so WebKit doesn't retain a second viewport and three blur surfaces. */
 .ambient-bg {
-  position: fixed;
+  position: absolute;
   inset: 0;
   z-index: 0;
-  overflow: hidden;
   pointer-events: none;
-}
-.ambient-bg::before,
-.ambient-bg::after {
-  content: "";
-  position: absolute;
-  border-radius: 50%;
-  filter: blur(120px);
-}
-/* Top-left — warm neutral glow */
-.ambient-bg::before {
-  width: 700px;
-  height: 700px;
-  top: -12%;
-  left: -10%;
-  background: radial-gradient(circle, hsl(30 30% 92% / 0.5) 0%, transparent 70%);
-}
-/* Bottom-right — cool neutral for contrast */
-.ambient-bg::after {
-  width: 600px;
-  height: 600px;
-  bottom: -10%;
-  right: -8%;
-  background: radial-gradient(circle, hsl(220 15% 90% / 0.4) 0%, transparent 70%);
-}
-/* Center orb — soft warm white */
-.ambient-orb-3 {
-  position: absolute;
-  width: 650px;
-  height: 650px;
-  top: 25%;
-  left: 20%;
-  border-radius: 50%;
-  background: radial-gradient(circle, hsl(35 25% 95% / 0.6) 0%, transparent 70%);
-  filter: blur(100px);
-  pointer-events: none;
-}
-/* Fourth orb — removed, Apple uses minimal color */
-.ambient-orb-4 {
-  display: none;
 }
 
-/* Dark mode: kill ambient orbs — bright blobs on dark = mud */
-:root:not(.light) .ambient-bg::before,
-:root:not(.light) .ambient-bg::after,
-:root:not(.light) .ambient-orb-3 {
-  opacity: 0;
+.light .ambient-bg {
+  background:
+    radial-gradient(circle 470px at calc(350px - 10%) calc(350px - 12%), hsl(30 30% 92% / 0.28), transparent),
+    radial-gradient(circle 430px at calc(108% - 300px) calc(110% - 300px), hsl(220 15% 90% / 0.2), transparent),
+    radial-gradient(circle 440px at calc(20% + 325px) calc(25% + 325px), hsl(35 25% 95% / 0.36), transparent);
 }
 
 /* ========================================================= */
@@ -826,7 +785,7 @@
   to { opacity: 1; transform: translateY(0); }
 }
 .page-transition-enter {
-  animation: page-enter var(--duration-base) var(--ease-decelerate) both;
+  animation: page-enter var(--duration-base) var(--ease-decelerate) backwards;
 }
 
 /* BrowserPanel reserves an AppKit/Win32 child-view rectangle from its DOMRect. The workspace's
@@ -860,59 +819,6 @@
   inset: 0;
   z-index: 240;
   pointer-events: none;
-}
-
-.startup-splash::before {
-  content: "";
-  position: absolute;
-  inset: 0;
-  z-index: -3;
-  background:
-    conic-gradient(
-      from 215deg at 50% 48%,
-      hsl(211 85% 44% / 0.12),
-      hsl(186 48% 34% / 0.08),
-      hsl(38 72% 44% / 0.045),
-      hsl(211 85% 44% / 0.12)
-    );
-  opacity: 0.56;
-}
-
-.startup-splash::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  z-index: -2;
-  background:
-    linear-gradient(115deg, hsl(0 0% 100% / 0.035), transparent 30% 70%, hsl(0 0% 100% / 0.025)),
-    repeating-linear-gradient(92deg, hsl(0 0% 100% / 0.014) 0 1px, transparent 1px 18px);
-  mask-image: linear-gradient(180deg, transparent, black 18%, black 82%, transparent);
-  opacity: 0.42;
-}
-
-.startup-splash-grain {
-  position: absolute;
-  inset: 0;
-  z-index: -1;
-  background-image:
-    linear-gradient(90deg, hsl(0 0% 100% / 0.012) 1px, transparent 1px),
-    linear-gradient(180deg, hsl(0 0% 100% / 0.009) 1px, transparent 1px);
-  background-size: 72px 72px;
-  opacity: 0.24;
-}
-
-.startup-splash-sheen {
-  position: absolute;
-  inset: -30% -15%;
-  z-index: -1;
-  background:
-    linear-gradient(
-      112deg,
-      transparent 26%,
-      hsl(0 0% 100% / 0.034) 42%,
-      transparent 58%
-    );
-  transform: translateX(-24%) rotate(-8deg);
 }
 
 .startup-splash-center {
@@ -984,7 +890,6 @@
   filter:
     drop-shadow(0 22px 46px hsl(0 0% 0% / 0.32))
     drop-shadow(0 0 24px hsl(211 85% 52% / 0.18));
-  transform: translateZ(0);
 }
 
 .startup-brand {
@@ -1004,42 +909,6 @@
     radial-gradient(circle at 22% 18%, hsl(42 86% 82% / 0.58) 0%, transparent 32%),
     radial-gradient(circle at 78% 72%, hsl(169 58% 78% / 0.42) 0%, transparent 36%),
     linear-gradient(135deg, hsl(42 30% 98%) 0%, hsl(210 40% 96%) 48%, hsl(40 28% 97%) 100%);
-}
-
-.light .startup-splash::before {
-  background:
-    conic-gradient(
-      from 215deg at 50% 48%,
-      hsl(211 100% 66% / 0.25),
-      hsl(184 62% 58% / 0.16),
-      hsl(38 88% 68% / 0.18),
-      hsl(211 100% 66% / 0.25)
-    );
-  opacity: 0.88;
-}
-
-.light .startup-splash::after {
-  background:
-    linear-gradient(115deg, hsl(0 0% 100% / 0.38), transparent 32% 68%, hsl(0 0% 100% / 0.26)),
-    repeating-linear-gradient(92deg, hsl(215 24% 18% / 0.028) 0 1px, transparent 1px 18px);
-  opacity: 0.72;
-}
-
-.light .startup-splash-grain {
-  background-image:
-    linear-gradient(90deg, hsl(220 18% 20% / 0.028) 1px, transparent 1px),
-    linear-gradient(180deg, hsl(220 18% 20% / 0.022) 1px, transparent 1px);
-  opacity: 0.32;
-}
-
-.light .startup-splash-sheen {
-  background:
-    linear-gradient(
-      112deg,
-      transparent 26%,
-      hsl(0 0% 100% / 0.42) 42%,
-      transparent 58%
-    );
 }
 
 .light .startup-splash-center {
@@ -1908,6 +1777,12 @@ html[data-native-browser-hole='true'] [data-ccem-native-browser-viewport]::befor
     0 1px 3px hsl(var(--glass-shadow-base) / 0.1),
     0 4px 12px hsl(var(--glass-shadow-base) / 0.06);
   transition: all var(--duration-fast) var(--ease-default);
+}
+
+.workspace-status-strip .status-chip-glass {
+  /* No scrolling content passes behind the fixed header. */
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
 }
 
 .status-chip-glass:hover {
@@ -3054,12 +2929,6 @@ html[data-native-browser-hole='true'] [data-ccem-native-browser-viewport]::befor
   --content-bg-opacity: 0.8;
 }
 
-:root[data-performance-mode='reduced'] .ambient-bg::before,
-:root[data-performance-mode='reduced'] .ambient-bg::after,
-:root[data-performance-mode='reduced'] .ambient-orb-3 {
-  filter: blur(100px);
-}
-
 :root[data-performance-mode='reduced'] .glass-noise::before {
   animation: none !important;
 }
@@ -3124,8 +2993,6 @@ html[data-native-browser-hole='true'] [data-ccem-native-browser-viewport]::befor
 :root[data-performance-mode='reduced'] .milestone-achieved,
 :root[data-performance-mode='reduced'] .heatmap-enter,
 :root[data-performance-mode='reduced'] .msg-enter,
-:root[data-performance-mode='reduced'] .startup-splash::before,
-:root[data-performance-mode='reduced'] .startup-splash-sheen,
 :root[data-performance-mode='reduced'] .startup-splash-center,
 :root[data-performance-mode='reduced'] .startup-logo-aura {
   animation: none !important;

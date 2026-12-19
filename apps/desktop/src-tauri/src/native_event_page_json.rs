@@ -19,14 +19,14 @@ const THINKING: &str = r#"{"type":"system_message","message":"#;
 fn text_delta(json: &str) -> Option<(&'static str, &str)> {
     let prefix = if json.starts_with(ASSISTANT) { ASSISTANT } else { THINKING };
     let value = json.strip_prefix(prefix)?.strip_suffix('}')?;
-    // Validate the whole literal before joining its escaped inner bytes.
-    // Extra fields, invalid escapes and future schemas go through typed serde.
-    if value.contains('\\') {
+    let inner = value.strip_prefix('"')?.strip_suffix('"')?;
+    // The row is already UTF-8. A plain JSON string may contain anything
+    // except quotes, backslashes and control bytes. Let serde validate the
+    // whole literal for escapes, extra fields and other exceptional input.
+    if inner.bytes().any(|b| matches!(b, b'"' | b'\\' | 0..=31)) {
         serde_json::from_str::<String>(value).ok()?;
-    } else {
-        serde_json::from_str::<&str>(value).ok()?;
     }
-    Some((prefix, value.strip_prefix('"')?.strip_suffix('"')?))
+    Some((prefix, inner))
 }
 
 // Only the historical display projection may join adjacent, nonempty deltas.
@@ -90,7 +90,14 @@ impl NativeEventLog {
             ).map_err(|e| e.to_string())?;
             let mut rows = stmt.query(params![runtime_id, after, after + count, budget])
                 .map_err(|e| e.to_string())?;
-            let mut json = String::with_capacity((count as usize * 180).min(budget));
+            // A folded page often holds only a few KiB of token text. Don't
+            // reserve the envelope for 2,000 independent records on each IPC.
+            let bytes_per_row = if fold_text_through_seq.is_some_and(|seq| seq >= after + count) {
+                8
+            } else {
+                180
+            };
+            let mut json = String::with_capacity((count as usize * bytes_per_row).min(budget));
             json.push_str(r#"{"events":["#);
             // Match scan_event_page_rows: charge each record one delimiter,
             // including the first. A normal byte boundary can end the page
@@ -191,6 +198,20 @@ mod tests {
     use super::*;
     use crate::event_bus::{NativeEventReplayPage, SessionEventPayload, SessionEventRecord};
     use chrono::Utc;
+
+    #[test]
+    fn text_runs_only_join_valid_string_literals() {
+        for text in ["", "回答", "plain 🔎", "word\n\t\\\"\0", "\u{001f}"] {
+            let literal = serde_json::to_string(text).unwrap();
+            let raw = format!("{ASSISTANT}{literal}}}");
+            let (prefix, inner) = text_delta(&raw).unwrap();
+            assert_eq!(prefix, ASSISTANT);
+            assert_eq!(inner, &literal[1..literal.len() - 1]);
+        }
+        for invalid in [r#""a","extra":"b""#, r#""\q""#, r#""\uD800""#, "\"raw\nline\"", "\"\u{001f}\""] {
+            assert!(text_delta(&format!("{ASSISTANT}{invalid}}}")).is_none());
+        }
+    }
 
     fn record(runtime: &str, seq: u64, payload: SessionEventPayload) -> SessionEventRecord {
         SessionEventRecord {
