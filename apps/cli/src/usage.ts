@@ -223,6 +223,33 @@ async function getFileMetaAsync(filePath: string): Promise<FileMeta | null> {
   }
 }
 
+function tokenCount(value: unknown): number {
+  const count = typeof value === 'string' && /^\d+$/.test(value) ? Number(value) : value;
+  return typeof count === 'number' && Number.isSafeInteger(count) && count >= 0 ? count : 0;
+}
+
+// Existing caches may include malformed counters even for logs no longer on disk.
+function repairCachedUsage(cache: UsageCache): UsageCache {
+  for (const file of Object.values(cache.files)) {
+    for (const { usage, model } of file.stats.entries) {
+      const input = tokenCount(usage.inputTokens);
+      const output = tokenCount(usage.outputTokens);
+      const read = tokenCount(usage.cacheReadTokens);
+      const creation = tokenCount(usage.cacheCreationTokens);
+      if (input === usage.inputTokens && output === usage.outputTokens &&
+          read === usage.cacheReadTokens && creation === usage.cacheCreationTokens &&
+          Number.isFinite(usage.cost)) continue;
+
+      usage.inputTokens = input;
+      usage.outputTokens = output;
+      usage.cacheReadTokens = read;
+      usage.cacheCreationTokens = creation;
+      usage.cost = calculateCost(usage, getModelPrice(model, pricesCache ?? DEFAULT_PRICES));
+    }
+  }
+  return cache;
+}
+
 // 加载缓存 (Sync - for initial render)
 function loadCacheSync(): UsageCache | null {
   try {
@@ -234,7 +261,7 @@ function loadCacheSync(): UsageCache | null {
     // v3 totals remain valid; live files are reparsed to recover response identities.
     if (data.version !== 3 && data.version !== CACHE_VERSION) return null;
 
-    return data;
+    return repairCachedUsage(data);
   } catch {
     return null;
   }
@@ -249,7 +276,7 @@ async function loadCacheAsync(): Promise<UsageCache | null> {
 
     if (data.version !== 3 && data.version !== CACHE_VERSION) return null;
 
-    return data;
+    return repairCachedUsage(data);
   } catch {
     return null;
   }
@@ -393,10 +420,10 @@ async function parseJSONLFileAsync(filePath: string, prices: Record<string, Mode
         const rawUsage = entry.message.usage;
 
         const usage: TokenUsage = {
-          inputTokens: rawUsage.input_tokens || 0,
-          outputTokens: rawUsage.output_tokens || 0,
-          cacheReadTokens: rawUsage.cache_read_input_tokens || 0,
-          cacheCreationTokens: rawUsage.cache_creation_input_tokens || 0,
+          inputTokens: tokenCount(rawUsage.input_tokens),
+          outputTokens: tokenCount(rawUsage.output_tokens),
+          cacheReadTokens: tokenCount(rawUsage.cache_read_input_tokens),
+          cacheCreationTokens: tokenCount(rawUsage.cache_creation_input_tokens),
         };
 
         const price = getModelPrice(model, prices);

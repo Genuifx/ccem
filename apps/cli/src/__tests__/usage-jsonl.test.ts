@@ -72,6 +72,24 @@ describe('JSONL usage accounting', () => {
     return result;
   }
 
+  it('adds decimal strings numerically and isolates invalid counters in fresh and legacy data', async () => {
+    const mixed = { input_tokens: '100', output_tokens: 'oops', cache_read_input_tokens: -2, cache_creation_input_tokens: '4' };
+    await writeSession([
+      { ...message('a'), message: { ...message('a').message, usage: mixed } },
+      message('b'),
+    ]);
+    const stats = await readStats();
+    expect(stats.total).toMatchObject({ ...tokens, inputTokens: 200, cacheCreationTokens: 4 });
+    expect(stats.total.cost).toBeCloseTo(0.001005, 9);
+    const cache = JSON.parse(await readFile(cachePath, 'utf8'));
+    cache.files[join(project, 'session.jsonl')].stats.entries[0].usage = {
+      inputTokens: '100', outputTokens: 'oops', cacheReadTokens: -2, cacheCreationTokens: '4', cost: null,
+    };
+    await writeFile(cachePath, JSON.stringify(cache));
+    expect(usage.getUsageStatsFromCache()?.total).toEqual(stats.total);
+    expect((await readStats()).total).toEqual(stats.total);
+  });
+
   it('splits fresh and cached usage at local midnight across a year boundary', async () => {
     const midnight = new Date(2026, 0, 1);
     await writeSession([
