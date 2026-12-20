@@ -314,6 +314,49 @@ export function createGenerationDedupedTrigger(params: {
   return { triggerOnceForCurrentGeneration, reset };
 }
 
+/**
+ * Schedules single-slot `requestAnimationFrame` callbacks guarded by component
+ * mount state so late Promise `.then()` resolutions after unmount can never
+ * register an orphan animation frame or emit stale IPC.
+ */
+export function createMountedRafScheduler(params: {
+  isMounted: () => boolean;
+  canRun: () => boolean;
+  run: (force: boolean) => void;
+  requestFrame?: (callback: () => void) => number;
+  cancelFrame?: (id: number) => void;
+}) {
+  let rafId: number | null = null;
+  const requestFrame = params.requestFrame ?? ((callback: () => void) => window.requestAnimationFrame(callback));
+  const cancelFrame = params.cancelFrame ?? ((id: number) => window.cancelAnimationFrame(id));
+
+  const schedule = (force = true): boolean => {
+    if (!params.isMounted() || !params.canRun()) {
+      return false;
+    }
+    if (rafId !== null) {
+      cancelFrame(rafId);
+    }
+    rafId = requestFrame(() => {
+      rafId = null;
+      if (!params.isMounted() || !params.canRun()) {
+        return;
+      }
+      params.run(force);
+    });
+    return true;
+  };
+
+  const cancel = () => {
+    if (rafId !== null) {
+      cancelFrame(rafId);
+      rafId = null;
+    }
+  };
+
+  return { schedule, cancel };
+}
+
 export async function hydrateNativeSessionDisplayWithGuard(params: {
   session: NativeSessionSummary;
   displayCache: Map<string, PetDisplayCacheEntry>;

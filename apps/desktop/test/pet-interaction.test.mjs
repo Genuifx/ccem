@@ -591,3 +591,52 @@ test('batched false->true after cancelled pending shrink clears cached size and 
   ]);
   assert.deepEqual(nativeWindowSize, { width: 276, height: 276 });
 });
+
+test('createMountedRafScheduler blocks orphan rAF and IPC from late resize promises after unmount', async () => {
+  const { createMountedRafScheduler } = await importPetInteraction();
+
+  let mounted = true;
+  let enabled = true;
+  let nextRafId = 1;
+  const scheduledFrames = new Map();
+  let hitSyncCalls = 0;
+
+  const scheduler = createMountedRafScheduler({
+    isMounted: () => mounted,
+    canRun: () => enabled,
+    run: () => {
+      hitSyncCalls += 1;
+    },
+    requestFrame: (cb) => {
+      const id = nextRafId++;
+      scheduledFrames.set(id, cb);
+      return id;
+    },
+    cancelFrame: (id) => {
+      scheduledFrames.delete(id);
+    },
+  });
+
+  // In-flight resize_pet_window promise resolves AFTER component unmount.
+  const resizeGate = deferred();
+  const resizePromise = resizeGate.promise.then(() => {
+    if (!mounted) {
+      return;
+    }
+    scheduler.schedule(true);
+  });
+
+  // Unmount while resize is still in-flight (also test cancelling an already-queued rAF).
+  assert.equal(scheduler.schedule(true), true);
+  assert.equal(scheduledFrames.size, 1);
+  mounted = false;
+  scheduler.cancel();
+  assert.equal(scheduledFrames.size, 0);
+
+  // Late resize_pet_window resolves and even a direct scheduler.schedule(true) after unmount MUST be no-op.
+  resizeGate.resolve();
+  await resizePromise;
+  assert.equal(scheduler.schedule(true), false);
+  assert.equal(scheduledFrames.size, 0);
+  assert.equal(hitSyncCalls, 0);
+});

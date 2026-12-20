@@ -215,6 +215,8 @@ test('desktop pet keeps idle cat visible when enabled, hides bubbles when empty,
   assert.match(overlaySource, /collectVisibleInteractiveRect/);
   assert.match(overlaySource, /applyPetEnabledTransition/);
   assert.match(overlaySource, /createGenerationDedupedTrigger/);
+  assert.match(overlaySource, /createMountedRafScheduler/);
+  assert.match(overlaySource, /mountedRef/);
   assert.match(overlaySource, /onReenableSyncSize/);
   assert.match(overlaySource, /schedulePetWindowSizeSync/);
   assert.match(overlaySource, /listenersReadyRef/);
@@ -228,13 +230,15 @@ test('desktop pet keeps idle cat visible when enabled, hides bubbles when empty,
   assert.match(bubbleSource, /data-pet-interactive="bubble"/);
   assert.match(bubbleSource, /data-pet-interactive="bubble-dismiss"/);
 
-  // P1-1, P1-2, P1-3, P2-1, P2-2, P2-4 & Hardening #2: epoch-scoped recovery, cancellable main-thread dispatch, atomic show, native hit-test monitor, desktop-pet window events, async GCD refresh, intact NSWindowDelegate, atomic PetDragCoordinator, same-epoch resize_seq fencing, Windows physical positioning
+  // P1-1, P1-2, P1-3, P2-1, P2-2, P2-4 & Hardening #2: epoch-scoped recovery, cancellable main-thread dispatch, atomic show, native hit-test monitor, desktop-pet window events, async GCD refresh, intact NSWindowDelegate, atomic PetDragCoordinator, same-epoch resize_seq & session_id fencing, Windows physical positioning
   assert.match(combinedPetRust, /index\.html\?window=desktop-pet/);
   assert.match(combinedPetRust, /PET_VISIBILITY_EPOCH/);
   assert.match(combinedPetRust, /PET_RESIZE_SEQ/);
   assert.match(combinedPetRust, /should_apply_pet_resize/);
   assert.match(combinedPetRust, /is_pet_resize_current/);
   assert.match(combinedPetRust, /prior_user_moved/);
+  assert.match(combinedPetRust, /active_session_info/);
+  assert.match(combinedPetRust, /expected_session_id/);
   assert.match(combinedPetRust, /is_pet_epoch_active/);
   assert.match(combinedPetRust, /in_flight_epoch/);
   assert.match(combinedPetRust, /cancel_in_flight/);

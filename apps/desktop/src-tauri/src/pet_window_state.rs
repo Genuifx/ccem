@@ -107,6 +107,7 @@ pub(super) struct PendingPetResize {
 
 #[derive(Debug, Clone, Copy)]
 pub(super) struct PetDragSession {
+    pub session_id: u64,
     pub start_frame: Option<PetHitRect>,
     pub started_at: Instant,
     pub epoch: u64,
@@ -114,6 +115,7 @@ pub(super) struct PetDragSession {
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) struct DragCompletionOutcome {
+    pub completed: bool,
     pub user_moved: bool,
     pub flush_resize: Option<PendingPetResize>,
 }
@@ -124,6 +126,7 @@ pub(super) struct DragCompletionOutcome {
 /// leak across visibility epochs.
 #[derive(Debug, Default)]
 pub(super) struct PetDragCoordinator {
+    next_session_id: u64,
     active: Option<PetDragSession>,
     pending_resize: Option<PendingPetResize>,
 }
@@ -133,8 +136,9 @@ impl PetDragCoordinator {
         self.active.is_some()
     }
 
-    pub(super) fn active_elapsed(&self) -> Option<Duration> {
-        self.active.map(|session| session.started_at.elapsed())
+    pub(super) fn active_session_info(&self) -> Option<(u64, Duration)> {
+        self.active
+            .map(|session| (session.session_id, session.started_at.elapsed()))
     }
 
     /// Starts a drag session. If an earlier drag session has not yet been
@@ -157,7 +161,9 @@ impl PetDragCoordinator {
                 .filter(|prev| prev.epoch == epoch)
                 .and_then(|prev| prev.start_frame)
         });
+        self.next_session_id = self.next_session_id.saturating_add(1);
         self.active = Some(PetDragSession {
+            session_id: self.next_session_id,
             start_frame: effective_start_frame,
             started_at: now,
             epoch,
@@ -211,12 +217,37 @@ impl PetDragCoordinator {
 
     /// Atomically exits drag protection, determines pure user displacement,
     /// and returns any same-epoch pending resize to flush.
+    ///
+    /// When `expected_session_id` is `Some(id)`, the completion is fenced to
+    /// that exact drag session: if a newer drag has already started (or the
+    /// session was already completed/cancelled), this is a complete no-op that
+    /// leaves the active drag and its pending resize untouched.
     pub(super) fn complete_drag(
         &mut self,
+        expected_session_id: Option<u64>,
         after_frame: Option<PetHitRect>,
         current_epoch: u64,
         enabled: bool,
     ) -> DragCompletionOutcome {
+        if let Some(expected_id) = expected_session_id {
+            if self
+                .active
+                .is_none_or(|session| session.session_id != expected_id)
+            {
+                return DragCompletionOutcome {
+                    completed: false,
+                    user_moved: false,
+                    flush_resize: None,
+                };
+            }
+        } else if self.active.is_none() && self.pending_resize.is_none() {
+            return DragCompletionOutcome {
+                completed: false,
+                user_moved: false,
+                flush_resize: None,
+            };
+        }
+
         let session = self.active.take();
         let pending = self.pending_resize.take();
         let session_matches_epoch = enabled && session.is_some_and(|s| s.epoch == current_epoch);
@@ -232,6 +263,7 @@ impl PetDragCoordinator {
             None
         };
         DragCompletionOutcome {
+            completed: true,
             user_moved,
             flush_resize,
         }

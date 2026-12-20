@@ -163,25 +163,40 @@ fn apply_pet_ignore_cursor_events(
 /// protection is still active (so any concurrent resize queues into
 /// `pending_resize`), then exits drag protection and takes any same-epoch
 /// `pending_resize` under a single lock acquisition.
-fn finish_pet_drag(app: &AppHandle) {
+///
+/// When `expected_session_id` is `Some(id)`, an in-flight monitor release
+/// callback for an earlier drag becomes a strict no-op if a newer drag session
+/// has already started before the lock was acquired.
+fn finish_pet_drag(app: &AppHandle, expected_session_id: Option<u64>) -> bool {
     let after_frame = app
         .get_webview_window(PET_WINDOW_LABEL)
         .and_then(|window| read_pet_window_logical_frame_sync(&window));
+
+    let outcome = drag_coordinator_slot()
+        .lock()
+        .map(|mut coordinator| {
+            coordinator.complete_drag(
+                expected_session_id,
+                after_frame,
+                current_pet_epoch(),
+                is_pet_enabled(),
+            )
+        })
+        .unwrap_or(DragCompletionOutcome {
+            completed: false,
+            user_moved: false,
+            flush_resize: None,
+        });
+
+    if !outcome.completed {
+        return false;
+    }
+
     if let Some(frame) = after_frame {
         set_cached_pet_window_logical_frame(frame);
     } else {
         PET_HIT_GEOMETRY_VERSION.fetch_add(1, Ordering::SeqCst);
     }
-
-    let outcome = drag_coordinator_slot()
-        .lock()
-        .map(|mut coordinator| {
-            coordinator.complete_drag(after_frame, current_pet_epoch(), is_pet_enabled())
-        })
-        .unwrap_or(DragCompletionOutcome {
-            user_moved: false,
-            flush_resize: None,
-        });
 
     if outcome.user_moved {
         mark_pet_user_moved_and_notify(app);
@@ -208,6 +223,7 @@ fn finish_pet_drag(app: &AppHandle) {
             }
         }
     }
+    true
 }
 
 #[tauri::command]
@@ -269,7 +285,7 @@ pub fn set_pet_window_dragging(app: AppHandle, dragging: bool) -> Result<(), Str
         }
         ensure_pet_hit_test_monitor(&app);
     } else {
-        finish_pet_drag(&app);
+        let _ = finish_pet_drag(&app, None);
     }
     Ok(())
 }
@@ -1413,15 +1429,20 @@ fn ensure_pet_hit_test_monitor(app: &AppHandle) {
                 let mut dragging = is_pet_dragging();
                 #[cfg(target_os = "macos")]
                 if dragging {
-                    let elapsed = drag_coordinator_slot()
+                    let active_drag = drag_coordinator_slot()
                         .lock()
                         .ok()
-                        .and_then(|coordinator| coordinator.active_elapsed())
-                        .unwrap_or(Duration::ZERO);
-                    if should_finish_macos_drag(macos_is_left_mouse_button_down(), elapsed) {
-                        finish_pet_drag(&app_handle);
+                        .and_then(|coordinator| coordinator.active_session_info());
+                    if let Some((session_id, elapsed)) = active_drag {
+                        if should_finish_macos_drag(macos_is_left_mouse_button_down(), elapsed) {
+                            let completed = finish_pet_drag(&app_handle, Some(session_id));
+                            dragging = is_pet_dragging();
+                            if completed {
+                                last_cursor = None;
+                            }
+                        }
+                    } else {
                         dragging = false;
-                        last_cursor = None;
                     }
                 }
 
