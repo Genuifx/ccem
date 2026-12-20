@@ -173,19 +173,52 @@ test('desktop pet keeps the three-bubble stack close to the cat without clipping
   assert.doesNotMatch(petWindowSource, /set_activation_policy|ActivationPolicy::Accessory/);
 });
 
-test('desktop pet hides the cat and ignores clicks when there are no bubbles', async () => {
-  const [overlaySource, petWindowSource] = await Promise.all([
+test('desktop pet keeps idle cat visible when enabled, hides bubbles when empty, and guards disabled state', async () => {
+  const [overlaySource, petWindowSource, mainSource, recoverySource, nativeRuntimeSource] = await Promise.all([
     fs.readFile(path.join(desktopDir, 'src', 'pages', 'PetOverlay.tsx'), 'utf8'),
     fs.readFile(path.join(desktopDir, 'src-tauri', 'src', 'pet_window.rs'), 'utf8'),
+    fs.readFile(path.join(desktopDir, 'src', 'main.tsx'), 'utf8'),
+    fs.readFile(path.join(desktopDir, 'src-tauri', 'src', 'webcontent_recovery.rs'), 'utf8'),
+    fs.readFile(path.join(desktopDir, 'src-tauri', 'src', 'native_runtime.rs'), 'utf8'),
   ]);
 
   assert.match(overlaySource, /const hasNotifications = notifications\.length > 0/);
+  assert.match(overlaySource, /pet-window-enabled-changed/);
   assert.match(overlaySource, /set_pet_window_content_visible/);
+  assert.match(overlaySource, /\{petEnabled \? \(/);
   assert.match(overlaySource, /\{hasNotifications \? \(/);
+  assert.match(overlaySource, /className=\{hasNotifications \? '-ml-\[72px\]' : 'ml-0'\}/);
+  assert.match(overlaySource, /preview:\s*true/);
+  assert.match(overlaySource, /pruneDisplayCache/);
+  assert.match(overlaySource, /candidateNativeSessions/);
+
+  assert.match(petWindowSource, /index\.html\?window=desktop-pet/);
   assert.match(petWindowSource, /set_pet_window_content_visible/);
-  assert.match(petWindowSource, /set_ignore_cursor_events\(!visible\)/);
+  assert.match(petWindowSource, /let effective_visible = visible && is_pet_enabled\(\)/);
+  assert.match(petWindowSource, /set_ignore_cursor_events\(!effective_visible\)/);
   assert.match(petWindowSource, /hide pet window content/);
   assert.match(petWindowSource, /setAcceptsMouseMovedEvents\(true\)/);
+  assert.match(petWindowSource, /sync_pet_window_macos_frame/);
+  assert.match(petWindowSource, /setOpaque\(false\)/);
+  assert.match(petWindowSource, /resolve_target_monitor/);
+  assert.match(petWindowSource, /monitor_bottom_right_position/);
+  assert.match(petWindowSource, /handle_webcontent_terminated/);
+
+  assert.match(mainSource, /if \(rootName === 'main'\)\s*\{\s*initPerfLog\(\);/);
+  assert.match(recoverySource, /crate::pet_window::handle_webcontent_terminated/);
+  assert.match(nativeRuntimeSource, /"native-session-updated"/);
+});
+
+test('desktop pet cat uses step-scheduled redraws instead of unconditional 60fps canvas redraws', async () => {
+  const catSource = await fs.readFile(
+    path.join(desktopDir, 'src', 'components', 'pet-overlay', 'PetOverlayCat.tsx'),
+    'utf8',
+  );
+
+  assert.match(catSource, /window\.setTimeout/);
+  assert.match(catSource, /window\.clearTimeout/);
+  assert.match(catSource, /lastDrawnFrame/);
+  assert.match(catSource, /document\.hidden/);
 });
 
 test('desktop pet cat starts native window dragging', async () => {

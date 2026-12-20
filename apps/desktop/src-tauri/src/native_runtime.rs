@@ -2276,6 +2276,7 @@ pub struct NativeRuntimeManager {
     event_log: NativeEventLog,
     prompt_image_store: PromptImageStore,
     router_manager: OnceLock<Arc<RouterManager>>,
+    app_handle: OnceLock<AppHandle>,
     reconnect_lock: Mutex<()>,
     /// Serializes the canonical record mutation, live-handle mirror, and
     /// persistence snapshot as one projection transaction. Without this, a
@@ -2448,6 +2449,7 @@ impl NativeRuntimeManager {
             event_log: NativeEventLog::default(),
             prompt_image_store: PromptImageStore::default(),
             router_manager: OnceLock::new(),
+            app_handle: OnceLock::new(),
             reconnect_lock: Mutex::new(()),
             record_update_lock: Mutex::new(()),
             settings_update_lock: Mutex::new(()),
@@ -2461,6 +2463,24 @@ impl NativeRuntimeManager {
         self.router_manager
             .set(manager)
             .map_err(|_| "Native router manager was already configured".to_string())
+    }
+
+    pub fn set_app_handle(&self, app: AppHandle) {
+        let _ = self.app_handle.set(app);
+    }
+
+    fn emit_native_session_updated(&self, runtime_id: &str, status: &str, is_active: bool) {
+        let Some(app) = self.app_handle.get() else {
+            return;
+        };
+        let _ = app.emit(
+            "native-session-updated",
+            serde_json::json!({
+                "runtimeId": runtime_id,
+                "status": status,
+                "isActive": is_active,
+            }),
+        );
     }
 
     pub(crate) fn clone_router_record_for_history_resume(
@@ -10695,6 +10715,8 @@ impl NativeRuntimeManager {
             records.remove(&runtime_id);
             return Err(error);
         }
+        drop(records);
+        self.emit_native_session_updated(&record.runtime_id, &record.status, record.is_active);
         Ok(record)
     }
 
@@ -11224,7 +11246,7 @@ impl NativeRuntimeManager {
             .record_update_lock
             .lock()
             .map_err(|_| "Failed to lock native record projection".to_string())?;
-        let updated_record = {
+        let (previous_status, previous_is_active, updated_record) = {
             let mut records = self
                 .records
                 .lock()
@@ -11232,9 +11254,16 @@ impl NativeRuntimeManager {
             let record = records
                 .get_mut(runtime_id)
                 .ok_or_else(|| format!("Native runtime {} not found", runtime_id))?;
+            let previous_status = record.status.clone();
+            let previous_is_active = record.is_active;
             update(record);
-            record.clone()
+            (previous_status, previous_is_active, record.clone())
         };
+
+        let status_changed = previous_status != updated_record.status
+            || previous_is_active != updated_record.is_active;
+        let next_status = updated_record.status.clone();
+        let next_is_active = updated_record.is_active;
 
         let handle = self
             .handles
@@ -11252,7 +11281,13 @@ impl NativeRuntimeManager {
             .records
             .lock()
             .map_err(|_| "Failed to lock native runtime records".to_string())?;
-        persist_native_runtime_state_to(&self.state_path, records.values().cloned().collect())
+        let persist_result =
+            persist_native_runtime_state_to(&self.state_path, records.values().cloned().collect());
+        drop(records);
+        if persist_result.is_ok() && status_changed {
+            self.emit_native_session_updated(runtime_id, &next_status, next_is_active);
+        }
+        persist_result
     }
 
     fn set_last_error(&self, runtime_id: &str, message: String) -> Result<(), String> {
@@ -12484,6 +12519,7 @@ mod tests {
                 "ccem-native-runtime-test-{storage_namespace}-attachments"
             ))),
             router_manager: OnceLock::new(),
+            app_handle: OnceLock::new(),
             reconnect_lock: Mutex::new(()),
             record_update_lock: Mutex::new(()),
             settings_update_lock: Mutex::new(()),
@@ -12530,6 +12566,7 @@ mod tests {
                 "ccem-native-runtime-reconcile-test-{storage_namespace}-attachments"
             ))),
             router_manager: OnceLock::new(),
+            app_handle: OnceLock::new(),
             reconnect_lock: Mutex::new(()),
             record_update_lock: Mutex::new(()),
             settings_update_lock: Mutex::new(()),
@@ -15630,6 +15667,7 @@ mod tests {
                 "ccem-native-runtime-terminal-env-test-{runtime_id}-attachments"
             ))),
             router_manager: OnceLock::new(),
+            app_handle: OnceLock::new(),
             reconnect_lock: Mutex::new(()),
             record_update_lock: Mutex::new(()),
             settings_update_lock: Mutex::new(()),

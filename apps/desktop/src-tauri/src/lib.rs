@@ -6717,6 +6717,8 @@ pub fn run_desktop_app() -> i32 {
                 }
             });
             webcontent_recovery::initialize(app.handle());
+            app.state::<Arc<NativeRuntimeManager>>()
+                .set_app_handle(app.handle().clone());
             // Load desktop settings once for startup logic
             let startup_settings = config::read_settings().unwrap_or_default();
 

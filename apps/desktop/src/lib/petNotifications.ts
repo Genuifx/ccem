@@ -122,6 +122,7 @@ function sessionTitle(session: PetNotificationSourceSession): string {
     return nonEmptyText(session.display_title)
       ?? nonEmptyText(session.displayTitle)
       ?? nonEmptyText(session.title)
+      ?? nonEmptyText(session.initial_user_prompt)
       ?? basename(sessionProjectDir(session));
   }
   return nonEmptyText(session.title)

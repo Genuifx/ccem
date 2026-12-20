@@ -16,7 +16,7 @@ import type {
 import type { PetNotificationItem, PetOpenSessionRequest } from '@/types/pet';
 
 const REFRESH_INTERVAL_MS = 10000;
-const PET_EVENT_PREVIEW_LIMIT = 120;
+const PET_EVENT_PREVIEW_LIMIT = 60;
 const PET_OVERLAY_WINDOW_PADDING = 10;
 
 interface PetDisplayCacheEntry {
@@ -47,6 +47,17 @@ function revertOptimisticNotificationRead(
   return next;
 }
 
+function pruneDisplayCache(
+  displayCache: Map<string, PetDisplayCacheEntry>,
+  activeKeys: ReadonlySet<string>,
+) {
+  for (const key of displayCache.keys()) {
+    if (!activeKeys.has(key)) {
+      displayCache.delete(key);
+    }
+  }
+}
+
 async function hydrateNativeSessionDisplay(
   session: NativeSessionSummary,
   displayCache: Map<string, PetDisplayCacheEntry>,
@@ -67,6 +78,7 @@ async function hydrateNativeSessionDisplay(
       runtimeId: session.runtime_id,
       sinceSeq: null,
       limit: PET_EVENT_PREVIEW_LIMIT,
+      preview: true,
     });
     const display = buildPetDisplayFromEvents(batch.events);
     displayCache.set(cacheKey, {
@@ -86,6 +98,7 @@ async function hydrateNativeSessionDisplay(
 }
 
 export function PetOverlay() {
+  const [petEnabled, setPetEnabled] = useState(true);
   const [sessions, setSessions] = useState<PetNotificationSourceSession[]>([]);
   const [readIds, setReadIds] = useState<Set<string>>(() => new Set());
   const refreshTimerRef = useRef<number | null>(null);
@@ -95,8 +108,12 @@ export function PetOverlay() {
   const displayCacheRef = useRef<Map<string, PetDisplayCacheEntry>>(new Map());
   const refreshInFlightRef = useRef(false);
   const refreshQueuedRef = useRef(false);
+  const petEnabledRef = useRef(true);
 
   const refresh = useCallback(async () => {
+    if (!petEnabledRef.current) {
+      return;
+    }
     if (refreshInFlightRef.current) {
       refreshQueuedRef.current = true;
       return;
@@ -106,27 +123,76 @@ export function PetOverlay() {
     try {
       do {
         refreshQueuedRef.current = false;
+        if (!petEnabledRef.current) {
+          break;
+        }
         try {
           const [nativeSessions, interactiveSessions, readState] = await Promise.all([
             invoke<NativeSessionSummary[]>('list_native_sessions'),
             invoke<PetNotificationSourceSession[]>('list_interactive_sessions'),
             invoke<PetNotificationReadState>('get_pet_notification_read_state'),
           ]);
-          const hydratedNativeSessions = await Promise.all(
-            nativeSessions.map((session) => hydrateNativeSessionDisplay(session, displayCacheRef.current)),
+          const nextReadIds = readIdsFromState(readState);
+          const candidateNotifications = buildPetNotifications(
+            [...nativeSessions, ...interactiveSessions],
+            nextReadIds,
           );
-          setSessions([...hydratedNativeSessions, ...interactiveSessions]);
-          setReadIds(readIdsFromState(readState));
+          const nativeByRuntimeId = new Map(
+            nativeSessions.map((session) => [session.runtime_id, session]),
+          );
+          const candidateNativeSessions = candidateNotifications
+            .map((item) => nativeByRuntimeId.get(item.runtimeId))
+            .filter((session): session is NativeSessionSummary => Boolean(session));
+          const activeCacheKeys = new Set(
+            candidateNativeSessions.map((session) => `native:${session.runtime_id}`),
+          );
+          pruneDisplayCache(displayCacheRef.current, activeCacheKeys);
+
+          const hydratedNativeSessions = await Promise.all(
+            candidateNativeSessions.map((session) =>
+              hydrateNativeSessionDisplay(session, displayCacheRef.current),
+            ),
+          );
+          const hydratedByRuntimeId = new Map(
+            hydratedNativeSessions.map((session) => [
+              'runtime_id' in session ? session.runtime_id : session.id,
+              session,
+            ]),
+          );
+          const candidateInteractiveIds = new Set(
+            candidateNotifications
+              .filter((item) => !nativeByRuntimeId.has(item.runtimeId))
+              .map((item) => item.runtimeId),
+          );
+          const candidateInteractiveSessions = interactiveSessions.filter((session) => {
+            const id = 'runtime_id' in session ? session.runtime_id : session.id;
+            return candidateInteractiveIds.has(id);
+          });
+          setSessions([
+            ...Array.from(hydratedByRuntimeId.values()),
+            ...candidateInteractiveSessions,
+          ]);
+          setReadIds(nextReadIds);
         } catch (error) {
           console.debug('Desktop pet refresh skipped:', error);
         }
-      } while (refreshQueuedRef.current);
+      } while (refreshQueuedRef.current && petEnabledRef.current);
     } finally {
       refreshInFlightRef.current = false;
     }
   }, []);
 
   useEffect(() => {
+    petEnabledRef.current = petEnabled;
+    if (!petEnabled) {
+      lastPetWindowSizeRef.current = null;
+      if (refreshTimerRef.current !== null) {
+        window.clearInterval(refreshTimerRef.current);
+        refreshTimerRef.current = null;
+      }
+      return;
+    }
+
     void refresh();
     refreshTimerRef.current = window.setInterval(() => {
       void refresh();
@@ -135,15 +201,27 @@ export function PetOverlay() {
     return () => {
       if (refreshTimerRef.current !== null) {
         window.clearInterval(refreshTimerRef.current);
+        refreshTimerRef.current = null;
       }
     };
-  }, [refresh]);
+  }, [petEnabled, refresh]);
 
   useEffect(() => {
     const unlisteners: Array<() => void> = [];
     let cancelled = false;
 
     const setup = async () => {
+      const enabledUnlisten = await listen<boolean>('pet-window-enabled-changed', (event) => {
+        const nextEnabled = Boolean(event.payload);
+        petEnabledRef.current = nextEnabled;
+        setPetEnabled(nextEnabled);
+      });
+      if (cancelled) {
+        enabledUnlisten();
+        return;
+      }
+      unlisteners.push(enabledUnlisten);
+
       const eventNames = [
         'native-session-updated',
         'session-updated',
@@ -180,16 +258,16 @@ export function PetOverlay() {
   const hasNotifications = notifications.length > 0;
 
   useEffect(() => {
-    if (!hasNotifications) {
+    if (!petEnabled) {
       lastPetWindowSizeRef.current = null;
     }
-    void invoke('set_pet_window_content_visible', { visible: hasNotifications }).catch((error) => {
+    void invoke('set_pet_window_content_visible', { visible: petEnabled }).catch((error) => {
       console.debug('Desktop pet visibility skipped:', error);
     });
-  }, [hasNotifications]);
+  }, [petEnabled]);
 
   const syncPetWindowSize = useCallback(() => {
-    if (!hasNotifications) {
+    if (!petEnabled) {
       return;
     }
 
@@ -215,9 +293,12 @@ export function PetOverlay() {
     }).catch((error) => {
       console.debug('Desktop pet resize skipped:', error);
     });
-  }, [hasNotifications]);
+  }, [petEnabled]);
 
   useEffect(() => {
+    if (!petEnabled) {
+      return;
+    }
     const content = petOverlayContentRef.current;
     if (!content) {
       return;
@@ -229,7 +310,7 @@ export function PetOverlay() {
     });
     observer.observe(content);
     return () => observer.disconnect();
-  }, [hasNotifications, notifications.length, syncPetWindowSize]);
+  }, [hasNotifications, notifications.length, petEnabled, syncPetWindowSize]);
 
   const markPetWindowMoved = useCallback(() => {
     petWindowMovedRef.current = true;
@@ -274,23 +355,27 @@ export function PetOverlay() {
 
   return (
     <main className="pointer-events-none h-screen w-screen bg-transparent">
-      {hasNotifications ? (
+      {petEnabled ? (
         <div
           ref={petOverlayContentRef}
           data-pet-overlay-content
           className="absolute bottom-2 right-2 flex items-end gap-0"
         >
-          <div className="relative z-10 flex h-[136px] flex-col gap-1 pb-5">
-            {notifications.map((item) => (
-              <PetBubble
-                key={item.id}
-                item={item}
-                onDismiss={dismissNotification}
-                onOpen={openNotification}
-              />
-            ))}
-          </div>
+          {hasNotifications ? (
+            <div className="relative z-10 flex h-[136px] flex-col gap-1 pb-5">
+              {notifications.map((item) => (
+                <PetBubble
+                  key={item.id}
+                  item={item}
+                  onDismiss={dismissNotification}
+                  onOpen={openNotification}
+                />
+              ))}
+            </div>
+          ) : null}
           <PetOverlayCat
+            active={petEnabled}
+            className={hasNotifications ? '-ml-[72px]' : 'ml-0'}
             notification={notifications[0] ?? null}
             onDragStart={markPetWindowMoved}
           />

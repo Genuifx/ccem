@@ -16,6 +16,7 @@ interface CatFrame {
 }
 
 interface PetOverlayCatProps {
+  active?: boolean;
   className?: string;
   onDragStart: () => void;
   notification?: PetNotificationItem | null;
@@ -310,7 +311,12 @@ function drawCatFrame(canvas: HTMLCanvasElement, frame: CatFrame) {
   context.restore();
 }
 
-export function PetOverlayCat({ className, notification, onDragStart }: PetOverlayCatProps) {
+export function PetOverlayCat({
+  active = true,
+  className,
+  notification,
+  onDragStart,
+}: PetOverlayCatProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const hitAreaRef = useRef<HTMLDivElement | null>(null);
   const [isFurRaised, setIsFurRaised] = useState(false);
@@ -319,40 +325,50 @@ export function PetOverlayCat({ className, notification, onDragStart }: PetOverl
   useEffect(() => {
     let cancelled = false;
     let animationFrame = 0;
+    let stepTimer: number | null = null;
     let stepIndex = 0;
-    let lastTick = 0;
+    let lastDrawnFrame: number | null = null;
+    let lastDrawnPixelRatio: number | null = null;
 
-    const animate = (frames: CatFrame[], now: number) => {
-      if (cancelled) return;
+    const paintFrame = (frames: CatFrame[], frameIndex: number) => {
       const canvas = canvasRef.current;
+      if (!canvas) return;
+      const pixelRatio = catCanvasPixelRatio();
+      if (lastDrawnFrame === frameIndex && lastDrawnPixelRatio === pixelRatio) {
+        return;
+      }
+      drawCatFrame(canvas, frames[frameIndex] || frames[FRAME_MAP.idle]);
+      lastDrawnFrame = frameIndex;
+      lastDrawnPixelRatio = pixelRatio;
+    };
+
+    const scheduleNextStep = (frames: CatFrame[]) => {
+      if (cancelled || !active) return;
       const sequence = SEQUENCES[catState];
-      const item = sequence[stepIndex];
-
-      if (!lastTick) {
-        lastTick = now;
-      }
-      if (now - lastTick >= item.ms) {
+      const current = sequence[stepIndex];
+      stepTimer = window.setTimeout(() => {
+        if (cancelled || !active) return;
         stepIndex = (stepIndex + 1) % sequence.length;
-        lastTick = now;
-      }
-
-      if (canvas) {
-        drawCatFrame(canvas, frames[sequence[stepIndex].frame] || frames[FRAME_MAP.idle]);
-      }
-      animationFrame = window.requestAnimationFrame((nextNow) => animate(frames, nextNow));
+        const nextFrame = sequence[stepIndex].frame;
+        if (!document.hidden) {
+          animationFrame = window.requestAnimationFrame(() => {
+            if (cancelled) return;
+            paintFrame(frames, nextFrame);
+          });
+        }
+        scheduleNextStep(frames);
+      }, current.ms);
     };
 
     void getCatFrames()
       .then((frames) => {
         if (cancelled) return;
-        if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
-          const canvas = canvasRef.current;
-          if (canvas) {
-            drawCatFrame(canvas, frames[SEQUENCES[catState][0].frame] || frames[FRAME_MAP.idle]);
-          }
+        const sequence = SEQUENCES[catState];
+        paintFrame(frames, sequence[0].frame);
+        if (!active || window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
           return;
         }
-        animationFrame = window.requestAnimationFrame((now) => animate(frames, now));
+        scheduleNextStep(frames);
       })
       .catch((error) => {
         console.debug('Desktop pet sprite animation skipped:', error);
@@ -360,13 +376,20 @@ export function PetOverlayCat({ className, notification, onDragStart }: PetOverl
 
     return () => {
       cancelled = true;
+      if (stepTimer !== null) {
+        window.clearTimeout(stepTimer);
+      }
       if (animationFrame) {
         window.cancelAnimationFrame(animationFrame);
       }
     };
-  }, [catState]);
+  }, [active, catState]);
 
   useEffect(() => {
+    if (!active) {
+      setIsFurRaised(false);
+      return;
+    }
     const appWindow = getCurrentWindow();
     let cancelled = false;
     let disabled = false;
@@ -398,7 +421,7 @@ export function PetOverlayCat({ className, notification, onDragStart }: PetOverl
     };
 
     const pollGlobalHover = async () => {
-      if (cancelled || disabled || polling) {
+      if (cancelled || disabled || polling || document.hidden) {
         return;
       }
 
@@ -447,7 +470,7 @@ export function PetOverlayCat({ className, notification, onDragStart }: PetOverl
       cancelled = true;
       window.clearInterval(interval);
     };
-  }, []);
+  }, [active]);
 
   const handlePointerDown = (event: PointerEvent<HTMLDivElement>) => {
     if (event.button !== 0) {
