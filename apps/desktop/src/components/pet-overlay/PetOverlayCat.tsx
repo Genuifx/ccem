@@ -3,7 +3,6 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
 import catHoverPuffed from '@/assets/pet/golden-cat-hover-puffed.png';
 import catHoverRise from '@/assets/pet/golden-cat-hover-rise.png';
 import catStateSprite from '@/assets/pet/golden-cat-imagegen-states.png';
-import { didWindowMove } from '@/lib/petInteraction';
 import { cn } from '@/lib/utils';
 import type { PetNotificationItem } from '@/types/pet';
 
@@ -21,7 +20,6 @@ interface PetOverlayCatProps {
   className?: string;
   isHoveringCat?: boolean;
   onDragStart: () => void;
-  onDragMoved: () => void;
   onDragEnd?: () => void;
   notification?: PetNotificationItem | null;
 }
@@ -319,7 +317,6 @@ export function PetOverlayCat({
   isHoveringCat = false,
   notification,
   onDragStart,
-  onDragMoved,
   onDragEnd,
 }: PetOverlayCatProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -402,21 +399,21 @@ export function PetOverlayCat({
     }
 
     onDragStart();
-    void (async () => {
-      const appWindow = getCurrentWindow();
-      const beforePos = await appWindow.outerPosition().catch(() => null);
-      try {
-        await appWindow.startDragging();
-        const afterPos = await appWindow.outerPosition().catch(() => null);
-        if (didWindowMove(beforePos, afterPos)) {
-          onDragMoved();
+    const isMacOS = typeof navigator !== 'undefined' && /Mac/i.test(navigator.platform || navigator.userAgent);
+    void getCurrentWindow()
+      .startDragging()
+      .then(() => {
+        // On macOS, `performWindowDragWithEvent:` returns immediately while the
+        // user is still holding the mouse button; Rust's native hit-test monitor
+        // tracks real button release + window displacement instead of ending early.
+        if (!isMacOS) {
+          onDragEnd?.();
         }
-      } catch (error) {
+      })
+      .catch((error) => {
         console.debug('Desktop pet drag skipped:', error);
-      } finally {
         onDragEnd?.();
-      }
-    })();
+      });
   };
 
   return (

@@ -6,7 +6,10 @@ use std::{
     },
     time::{Duration, Instant},
 };
-use tauri::{AppHandle, Emitter, Manager, Webview, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
+use tauri::{
+    AppHandle, Emitter, Manager, Webview, WebviewUrl, WebviewWindow, WebviewWindowBuilder,
+    WindowEvent,
+};
 
 pub const PET_WINDOW_LABEL: &str = "desktop-pet";
 
@@ -15,6 +18,8 @@ const PET_WINDOW_INITIAL_HEIGHT: f64 = 72.0;
 const PET_WINDOW_MAX_WIDTH: f64 = 520.0;
 const PET_WINDOW_MAX_HEIGHT: f64 = 360.0;
 const PET_WINDOW_MARGIN: f64 = 28.0;
+const PET_DRAG_MOVE_THRESHOLD_PT: f64 = 2.0;
+const PET_PROGRAMMATIC_MOVE_SUPPRESSION: Duration = Duration::from_millis(600);
 
 const PET_RECOVERY_WINDOW: Duration = Duration::from_secs(600);
 const PET_RECOVERY_DELAYS: [Duration; 3] = [
@@ -27,8 +32,8 @@ static PET_ENABLED: AtomicBool = AtomicBool::new(false);
 static PET_VISIBILITY_EPOCH: AtomicU64 = AtomicU64::new(0);
 static PET_USER_MOVED: AtomicBool = AtomicBool::new(false);
 static PET_DRAGGING: AtomicBool = AtomicBool::new(false);
+static PET_DOCUMENT_HIDDEN: AtomicBool = AtomicBool::new(false);
 static PET_IGNORE_CURSOR_EVENTS: AtomicBool = AtomicBool::new(true);
-static PET_HIT_TEST_MONITOR_RUNNING: AtomicBool = AtomicBool::new(false);
 static PET_HIT_GEOMETRY_VERSION: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -106,6 +111,54 @@ pub struct PetHitRegions {
 struct PetHitTestOutcome {
     hovering_cat: bool,
     hovering_interactive: bool,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct PetDragSession {
+    start_frame: Option<PetHitRect>,
+    started_at: Instant,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct ProgrammaticMoveWindow {
+    expires_at: Instant,
+}
+
+fn did_frame_move(
+    before: Option<PetHitRect>,
+    after: Option<PetHitRect>,
+    threshold_pt: f64,
+) -> bool {
+    let (Some(before), Some(after)) = (before, after) else {
+        return false;
+    };
+    (after.left - before.left).hypot(after.top - before.top) >= threshold_pt
+}
+
+fn classify_pet_window_moved(
+    previous: Option<PetHitRect>,
+    current: Option<PetHitRect>,
+    programmatic: Option<ProgrammaticMoveWindow>,
+    now: Instant,
+) -> bool {
+    if programmatic.is_some_and(|window| now <= window.expires_at) {
+        return false;
+    }
+    did_frame_move(previous, current, PET_DRAG_MOVE_THRESHOLD_PT)
+}
+
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn should_finish_macos_drag(left_button_down: bool, elapsed: Duration) -> bool {
+    !left_button_down || elapsed >= Duration::from_secs(60)
+}
+
+fn try_exit_hit_test_monitor(running: &mut bool, enabled: bool) -> bool {
+    if enabled {
+        false
+    } else {
+        *running = false;
+        true
+    }
 }
 
 fn hit_test_pet_overlay_regions(
@@ -243,6 +296,41 @@ fn pet_window_logical_frame_slot() -> &'static Mutex<Option<PetHitRect>> {
     FRAME.get_or_init(|| Mutex::new(None))
 }
 
+fn pet_drag_session_slot() -> &'static Mutex<Option<PetDragSession>> {
+    static DRAG: OnceLock<Mutex<Option<PetDragSession>>> = OnceLock::new();
+    DRAG.get_or_init(|| Mutex::new(None))
+}
+
+fn programmatic_move_slot() -> &'static Mutex<Option<ProgrammaticMoveWindow>> {
+    static MOVE_GUARD: OnceLock<Mutex<Option<ProgrammaticMoveWindow>>> = OnceLock::new();
+    MOVE_GUARD.get_or_init(|| Mutex::new(None))
+}
+
+fn hit_test_monitor_state() -> &'static Mutex<bool> {
+    static RUNNING: OnceLock<Mutex<bool>> = OnceLock::new();
+    RUNNING.get_or_init(|| Mutex::new(false))
+}
+
+fn mark_programmatic_move_in_progress() {
+    if let Ok(mut slot) = programmatic_move_slot().lock() {
+        *slot = Some(ProgrammaticMoveWindow {
+            expires_at: Instant::now() + PET_PROGRAMMATIC_MOVE_SUPPRESSION,
+        });
+    }
+}
+
+fn set_cached_pet_window_logical_frame(rect: PetHitRect) {
+    if let Ok(mut slot) = pet_window_logical_frame_slot().lock() {
+        *slot = Some(rect);
+    }
+    PET_HIT_GEOMETRY_VERSION.fetch_add(1, Ordering::SeqCst);
+}
+
+fn mark_pet_user_moved_and_notify(app: &AppHandle) {
+    PET_USER_MOVED.store(true, Ordering::SeqCst);
+    let _ = app.emit_to(PET_WINDOW_LABEL, "pet-window-user-moved", true);
+}
+
 fn is_pet_enabled() -> bool {
     PET_ENABLED.load(Ordering::SeqCst)
 }
@@ -280,6 +368,29 @@ fn apply_pet_ignore_cursor_events(
         .map_err(|e| format!("pet window cursor passthrough: {e}"))
 }
 
+fn finish_pet_drag(app: &AppHandle) {
+    let session = pet_drag_session_slot()
+        .lock()
+        .ok()
+        .and_then(|mut guard| guard.take());
+    PET_DRAGGING.store(false, Ordering::SeqCst);
+
+    let after_frame = app
+        .get_webview_window(PET_WINDOW_LABEL)
+        .and_then(|window| read_pet_window_logical_frame_sync(&window));
+    if let Some(frame) = after_frame {
+        set_cached_pet_window_logical_frame(frame);
+    } else {
+        PET_HIT_GEOMETRY_VERSION.fetch_add(1, Ordering::SeqCst);
+    }
+
+    if let Some(session) = session {
+        if did_frame_move(session.start_frame, after_frame, PET_DRAG_MOVE_THRESHOLD_PT) {
+            mark_pet_user_moved_and_notify(app);
+        }
+    }
+}
+
 #[tauri::command]
 pub fn get_pet_window_enabled() -> bool {
     is_pet_enabled()
@@ -291,26 +402,51 @@ pub fn set_pet_window_user_moved(moved: bool) {
 }
 
 #[tauri::command]
+pub fn set_pet_window_document_hidden(app: AppHandle, hidden: bool) -> Result<(), String> {
+    PET_DOCUMENT_HIDDEN.store(hidden, Ordering::SeqCst);
+    PET_HIT_GEOMETRY_VERSION.fetch_add(1, Ordering::SeqCst);
+    if hidden && !PET_DRAGGING.load(Ordering::SeqCst) {
+        if let Some(window) = app.get_webview_window(PET_WINDOW_LABEL) {
+            apply_pet_ignore_cursor_events(&window, true, false)?;
+        }
+    }
+    Ok(())
+}
+
+#[tauri::command]
 pub fn set_pet_window_hit_regions(app: AppHandle, regions: PetHitRegions) {
     if let Ok(mut slot) = pet_hit_regions_slot().lock() {
         *slot = regions;
     }
     if let Some(window) = app.get_webview_window(PET_WINDOW_LABEL) {
-        refresh_pet_window_logical_frame(&window);
+        schedule_pet_window_logical_frame_refresh(&window);
     }
     PET_HIT_GEOMETRY_VERSION.fetch_add(1, Ordering::SeqCst);
 }
 
 #[tauri::command]
 pub fn set_pet_window_dragging(app: AppHandle, dragging: bool) -> Result<(), String> {
-    PET_DRAGGING.store(dragging, Ordering::SeqCst);
-    PET_HIT_GEOMETRY_VERSION.fetch_add(1, Ordering::SeqCst);
-    if let Some(window) = app.get_webview_window(PET_WINDOW_LABEL) {
-        if dragging {
-            apply_pet_ignore_cursor_events(&window, false, false)?;
-        } else {
-            refresh_pet_window_logical_frame(&window);
+    if dragging {
+        let start_frame = app
+            .get_webview_window(PET_WINDOW_LABEL)
+            .and_then(|window| read_pet_window_logical_frame_sync(&window));
+        if let Some(frame) = start_frame {
+            set_cached_pet_window_logical_frame(frame);
         }
+        if let Ok(mut slot) = pet_drag_session_slot().lock() {
+            *slot = Some(PetDragSession {
+                start_frame,
+                started_at: Instant::now(),
+            });
+        }
+        PET_DRAGGING.store(true, Ordering::SeqCst);
+        PET_HIT_GEOMETRY_VERSION.fetch_add(1, Ordering::SeqCst);
+        if let Some(window) = app.get_webview_window(PET_WINDOW_LABEL) {
+            apply_pet_ignore_cursor_events(&window, false, false)?;
+        }
+        ensure_pet_hit_test_monitor(&app);
+    } else {
+        finish_pet_drag(&app);
     }
     Ok(())
 }
@@ -451,7 +587,7 @@ pub fn sync_pet_window_visibility(app: &AppHandle, enabled: bool) -> Result<(), 
             }
             apply_pet_ignore_cursor_events(&window, true, true)?;
             show_pet_window_atomically(&window, Some(epoch))?;
-            refresh_pet_window_logical_frame(&window);
+            schedule_pet_window_logical_frame_refresh(&window);
             ensure_pet_hit_test_monitor(app);
         }
         return Ok(());
@@ -497,11 +633,10 @@ pub fn show_pet_window(app: &AppHandle) -> Result<(), String> {
     }
 
     // Default to native click-through so transparent areas never block desktop
-    // clicks; PetOverlay dynamically enables cursor capture only over interactive
-    // hit regions (cat body / bubbles).
+    // clicks; native hit-test monitor enables capture only over interactive regions.
     apply_pet_ignore_cursor_events(&window, true, true)?;
     show_pet_window_atomically(&window, Some(epoch))?;
-    refresh_pet_window_logical_frame(&window);
+    schedule_pet_window_logical_frame_refresh(&window);
     ensure_pet_hit_test_monitor(app);
     Ok(())
 }
@@ -509,6 +644,9 @@ pub fn show_pet_window(app: &AppHandle) -> Result<(), String> {
 pub fn hide_pet_window(app: &AppHandle) -> Result<(), String> {
     PET_ENABLED.store(false, Ordering::SeqCst);
     PET_DRAGGING.store(false, Ordering::SeqCst);
+    if let Ok(mut slot) = pet_drag_session_slot().lock() {
+        *slot = None;
+    }
     PET_VISIBILITY_EPOCH.fetch_add(1, Ordering::SeqCst);
     PET_HIT_GEOMETRY_VERSION.fetch_add(1, Ordering::SeqCst);
     if let Ok(mut policy) = recovery_policy().lock() {
@@ -556,7 +694,45 @@ pub fn handle_main_window_moved(app: &AppHandle) {
     let _ = position_pet_window_on_monitor(&pet_window, &main_monitor, size.width, size.height);
     #[cfg(target_os = "macos")]
     let _ = sync_pet_window_macos_frame(&pet_window, size, Some(epoch));
-    refresh_pet_window_logical_frame(&pet_window);
+    // Always schedule an async main-queue refresh so it runs strictly FIFO
+    // after tao's async setFrameTopLeftPoint commits the new monitor frame.
+    schedule_pet_window_logical_frame_refresh(&pet_window);
+}
+
+/// Routed from `lib.rs` `.on_window_event(...)` for `desktop-pet` so native
+/// moves, resizes, and DPI transitions keep the Quartz/logical hit-test frame
+/// fresh and detect real user drags without misclassifying programmatic moves.
+pub fn handle_pet_window_event(window: &tauri::Window, event: &WindowEvent) {
+    let app = window.app_handle();
+    let Some(pet_window) = app.get_webview_window(PET_WINDOW_LABEL) else {
+        return;
+    };
+
+    match event {
+        WindowEvent::Moved(_) => {
+            let previous = pet_window_logical_frame_slot()
+                .lock()
+                .ok()
+                .and_then(|guard| *guard);
+            let programmatic = programmatic_move_slot()
+                .lock()
+                .ok()
+                .and_then(|guard| *guard);
+            let current = read_pet_window_logical_frame_sync(&pet_window);
+            if let Some(frame) = current {
+                set_cached_pet_window_logical_frame(frame);
+            } else {
+                schedule_pet_window_logical_frame_refresh(&pet_window);
+            }
+            if classify_pet_window_moved(previous, current, programmatic, Instant::now()) {
+                mark_pet_user_moved_and_notify(app);
+            }
+        }
+        WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => {
+            schedule_pet_window_logical_frame_refresh(&pet_window);
+        }
+        _ => {}
+    }
 }
 
 pub fn handle_page_load(webview: &Webview, event: tauri::webview::PageLoadEvent) {
@@ -571,6 +747,7 @@ pub fn handle_page_load(webview: &Webview, event: tauri::webview::PageLoadEvent)
                     #[cfg(target_os = "macos")]
                     let _ = sync_pet_window_macos_frame(&window, size, Some(epoch));
                 }
+                schedule_pet_window_logical_frame_refresh(&window);
             }
         }
     }
@@ -628,7 +805,7 @@ pub fn handle_webcontent_terminated(webview: &Webview) {
                 }
                 apply_pet_ignore_cursor_events(&window, true, true)?;
                 show_pet_window_atomically(&window, Some(epoch))?;
-                refresh_pet_window_logical_frame(&window);
+                schedule_pet_window_logical_frame_refresh(&window);
                 ensure_pet_hit_test_monitor(&app);
                 Ok(is_pet_epoch_active(Some(epoch)))
             })();
@@ -706,10 +883,10 @@ pub fn set_pet_window_content_visible(app: AppHandle, visible: bool) -> Result<(
     let effective_visible = visible && is_pet_enabled();
     if let Some(window) = app.get_webview_window(PET_WINDOW_LABEL) {
         if effective_visible {
-            // Keep click-through by default; hover hit-test enables capture only over interactive regions.
+            // Keep click-through by default; native hit-test monitor enables capture only over interactive regions.
             apply_pet_ignore_cursor_events(&window, true, false)?;
             show_pet_window_atomically(&window, Some(epoch))?;
-            refresh_pet_window_logical_frame(&window);
+            schedule_pet_window_logical_frame_refresh(&window);
             ensure_pet_hit_test_monitor(&app);
         } else {
             apply_pet_ignore_cursor_events(&window, true, true)?;
@@ -792,11 +969,16 @@ fn clamp_existing_pet_window_to_monitor(
     let Ok(current_position) = window.outer_position() else {
         return Ok(());
     };
-    let logical_position = tauri::LogicalPosition {
-        x: current_position.x as f64 / scale,
-        y: current_position.y as f64 / scale,
+    let Some(monitor) = window.current_monitor().ok().flatten() else {
+        return Ok(());
     };
-    if let Some(monitor) = window.current_monitor().ok().flatten() {
+
+    #[cfg(target_os = "macos")]
+    {
+        let logical_position = tauri::LogicalPosition {
+            x: current_position.x as f64 / scale,
+            y: current_position.y as f64 / scale,
+        };
         let clamped = clamp_position_to_monitor(
             logical_position,
             size,
@@ -807,9 +989,36 @@ fn clamp_existing_pet_window_to_monitor(
         if (clamped.x - logical_position.x).abs() > 0.5
             || (clamped.y - logical_position.y).abs() > 0.5
         {
+            mark_programmatic_move_in_progress();
             window
                 .set_position(tauri::Position::Logical(clamped))
                 .map_err(|e| format!("clamp moved pet window: {e}"))?;
+            set_cached_pet_window_logical_frame(PetHitRect {
+                left: clamped.x,
+                right: clamped.x + size.width,
+                top: clamped.y,
+                bottom: clamped.y + size.height,
+            });
+            schedule_pet_window_logical_frame_refresh(window);
+        }
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    {
+        let clamped = clamp_physical_position_to_monitor(
+            current_position,
+            size,
+            *monitor.position(),
+            *monitor.size(),
+            monitor.scale_factor(),
+        );
+        if (clamped.x - current_position.x).abs() > 1 || (clamped.y - current_position.y).abs() > 1
+        {
+            mark_programmatic_move_in_progress();
+            window
+                .set_position(tauri::Position::Physical(clamped))
+                .map_err(|e| format!("clamp moved pet window: {e}"))?;
+            schedule_pet_window_logical_frame_refresh(window);
         }
     }
     Ok(())
@@ -824,7 +1033,9 @@ fn resize_and_position_pet_window(
 ) -> Result<(), String> {
     let epoch = current_pet_epoch();
     let size = pet_window_size(width, height);
-    let next_position = if preserve_position {
+
+    #[cfg(target_os = "macos")]
+    let next_logical_position = if preserve_position {
         let scale = window
             .scale_factor()
             .map_err(|e| format!("pet window scale factor: {e}"))?;
@@ -857,6 +1068,35 @@ fn resize_and_position_pet_window(
         None
     };
 
+    #[cfg(not(target_os = "macos"))]
+    let next_physical_position = if preserve_position {
+        let current_position = window
+            .outer_position()
+            .map_err(|e| format!("pet window position: {e}"))?;
+        let current_size = window
+            .outer_size()
+            .map_err(|e| format!("pet window size: {e}"))?;
+        let scale = window
+            .scale_factor()
+            .map_err(|e| format!("pet window scale factor: {e}"))?;
+        let anchored = tauri::PhysicalPosition::new(
+            current_position.x + current_size.width as i32 - (size.width * scale).round() as i32,
+            current_position.y + current_size.height as i32 - (size.height * scale).round() as i32,
+        );
+        Some(match window.current_monitor().ok().flatten() {
+            Some(monitor) => clamp_physical_position_to_monitor(
+                anchored,
+                size,
+                *monitor.position(),
+                *monitor.size(),
+                monitor.scale_factor(),
+            ),
+            None => anchored,
+        })
+    } else {
+        None
+    };
+
     window
         .set_size(tauri::Size::Logical(size))
         .map_err(|e| format!("resize pet window: {e}"))?;
@@ -864,17 +1104,35 @@ fn resize_and_position_pet_window(
     #[cfg(target_os = "macos")]
     sync_pet_window_macos_frame(window, size, Some(epoch))?;
 
-    if let Some(position) = next_position {
+    #[cfg(target_os = "macos")]
+    if let Some(position) = next_logical_position {
+        mark_programmatic_move_in_progress();
         window
             .set_position(tauri::Position::Logical(position))
             .map_err(|e| format!("position moved pet window: {e}"))?;
-        refresh_pet_window_logical_frame(window);
-        Ok(())
-    } else {
-        position_pet_window_for_size(app, window, size.width, size.height)?;
-        refresh_pet_window_logical_frame(window);
-        Ok(())
+        set_cached_pet_window_logical_frame(PetHitRect {
+            left: position.x,
+            right: position.x + size.width,
+            top: position.y,
+            bottom: position.y + size.height,
+        });
+        schedule_pet_window_logical_frame_refresh(window);
+        return Ok(());
     }
+
+    #[cfg(not(target_os = "macos"))]
+    if let Some(position) = next_physical_position {
+        mark_programmatic_move_in_progress();
+        window
+            .set_position(tauri::Position::Physical(position))
+            .map_err(|e| format!("position moved pet window: {e}"))?;
+        schedule_pet_window_logical_frame_refresh(window);
+        return Ok(());
+    }
+
+    position_pet_window_for_size(app, window, size.width, size.height)?;
+    schedule_pet_window_logical_frame_refresh(window);
+    Ok(())
 }
 
 #[cfg(target_os = "macos")]
@@ -1068,39 +1326,46 @@ fn macos_global_cursor_quartz_location() -> Option<PetCursorLocalPosition> {
     }
 }
 
-fn refresh_pet_window_logical_frame(window: &WebviewWindow) {
+#[cfg(target_os = "macos")]
+fn macos_is_left_mouse_button_down() -> bool {
+    #[link(name = "CoreGraphics", kind = "framework")]
+    extern "C" {
+        // kCGEventSourceStateCombinedSessionState = 0, kCGMouseButtonLeft = 0
+        fn CGEventSourceButtonState(state_id: i32, button: u32) -> bool;
+    }
+    unsafe { CGEventSourceButtonState(0, 0) }
+}
+
+#[cfg(target_os = "macos")]
+fn read_pet_window_quartz_frame_on_main_thread(window: &WebviewWindow) -> Result<PetHitRect, String> {
+    use cef_objc2_app_kit::{NSScreen, NSWindow};
+
+    let ns_window = window
+        .ns_window()
+        .map_err(|e| format!("pet window nswindow for frame cache: {e}"))?;
+    let ns_window: &NSWindow = unsafe { &*ns_window.cast() };
+    let frame = ns_window.frame();
+    let content_rect = ns_window.contentRectForFrameRect(frame);
+    let mtm = cef_objc2::MainThreadMarker::new()
+        .ok_or_else(|| "missing main thread marker".to_string())?;
+    let screens = NSScreen::screens(mtm);
+    let primary_height = screens
+        .firstObject()
+        .map(|screen| screen.frame().size.height)
+        .unwrap_or(content_rect.origin.y + content_rect.size.height);
+    Ok(appkit_content_rect_to_quartz(
+        content_rect.origin.x,
+        content_rect.origin.y,
+        content_rect.size.width,
+        content_rect.size.height,
+        primary_height,
+    ))
+}
+
+fn read_pet_window_logical_frame_sync(window: &WebviewWindow) -> Option<PetHitRect> {
     #[cfg(target_os = "macos")]
     {
-        use cef_objc2_app_kit::{NSScreen, NSWindow};
-
-        let Ok(rect) = run_on_pet_window_main_thread(window, move |window| {
-            let ns_window = window
-                .ns_window()
-                .map_err(|e| format!("pet window nswindow for frame cache: {e}"))?;
-            let ns_window: &NSWindow = unsafe { &*ns_window.cast() };
-            let frame = ns_window.frame();
-            let content_rect = ns_window.contentRectForFrameRect(frame);
-            let mtm = cef_objc2::MainThreadMarker::new()
-                .ok_or_else(|| "missing main thread marker".to_string())?;
-            let screens = NSScreen::screens(mtm);
-            let primary_height = screens
-                .firstObject()
-                .map(|screen| screen.frame().size.height)
-                .unwrap_or(content_rect.origin.y + content_rect.size.height);
-            Ok(appkit_content_rect_to_quartz(
-                content_rect.origin.x,
-                content_rect.origin.y,
-                content_rect.size.width,
-                content_rect.size.height,
-                primary_height,
-            ))
-        }) else {
-            return;
-        };
-        if let Ok(mut slot) = pet_window_logical_frame_slot().lock() {
-            *slot = Some(rect);
-        }
-        PET_HIT_GEOMETRY_VERSION.fetch_add(1, Ordering::SeqCst);
+        run_on_pet_window_main_thread(window, read_pet_window_quartz_frame_on_main_thread).ok()
     }
 
     #[cfg(not(target_os = "macos"))]
@@ -1110,38 +1375,58 @@ fn refresh_pet_window_logical_frame(window: &WebviewWindow) {
             window.inner_size(),
             window.scale_factor(),
         ) else {
-            return;
+            return None;
         };
         if !scale.is_finite() || scale <= 0.0 {
-            return;
+            return None;
         }
         let left = pos.x as f64 / scale;
         let top = pos.y as f64 / scale;
-        let rect = PetHitRect {
+        Some(PetHitRect {
             left,
             right: left + (size.width as f64 / scale),
             top,
             bottom: top + (size.height as f64 / scale),
-        };
-        if let Ok(mut slot) = pet_window_logical_frame_slot().lock() {
-            *slot = Some(rect);
+        })
+    }
+}
+
+/// Queue a FIFO main-thread refresh AFTER any asynchronous `set_position` /
+/// `setFrameTopLeftPoint` call so the cached Quartz frame always reflects the
+/// post-move window bounds even when invoked from the main thread.
+fn schedule_pet_window_logical_frame_refresh(window: &WebviewWindow) {
+    #[cfg(target_os = "macos")]
+    {
+        let window_for_main = window.clone();
+        let _ = window.run_on_main_thread(move || {
+            if let Ok(rect) = read_pet_window_quartz_frame_on_main_thread(&window_for_main) {
+                set_cached_pet_window_logical_frame(rect);
+            }
+        });
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    {
+        if let Some(rect) = read_pet_window_logical_frame_sync(window) {
+            set_cached_pet_window_logical_frame(rect);
         }
-        PET_HIT_GEOMETRY_VERSION.fetch_add(1, Ordering::SeqCst);
     }
 }
 
 /// Lightweight native hit-test monitor running off the main thread while the
-/// pet is enabled. Uses CoreGraphics `CGEventGetLocation` on macOS so idle
-/// cursor polling performs zero WebKit IPCs and zero main-thread wakeups.
+/// pet is enabled. Uses CoreGraphics `CGEventGetLocation` and
+/// `CGEventSourceButtonState` on macOS so idle cursor polling performs zero
+/// WebKit IPCs and zero main-thread wakeups, while accurately tracking macOS
+/// native drags past `performWindowDragWithEvent:`'s immediate return.
 fn ensure_pet_hit_test_monitor(app: &AppHandle) {
-    if !is_pet_enabled() {
-        return;
-    }
-    if PET_HIT_TEST_MONITOR_RUNNING
-        .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
-        .is_err()
     {
-        return;
+        let mut running = hit_test_monitor_state()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if !is_pet_enabled() || *running {
+            return;
+        }
+        *running = true;
     }
 
     let app_handle = app.clone();
@@ -1152,13 +1437,54 @@ fn ensure_pet_hit_test_monitor(app: &AppHandle) {
             let mut last_geom_version: u64 = u64::MAX;
             let mut last_hovering_cat = false;
 
-            while is_pet_enabled() {
-                std::thread::sleep(Duration::from_millis(80));
+            loop {
                 if !is_pet_enabled() {
-                    break;
+                    let should_exit = {
+                        let mut running = hit_test_monitor_state()
+                            .lock()
+                            .unwrap_or_else(|e| e.into_inner());
+                        try_exit_hit_test_monitor(&mut running, is_pet_enabled())
+                    };
+                    if should_exit {
+                        break;
+                    }
                 }
 
-                let dragging = PET_DRAGGING.load(Ordering::SeqCst);
+                std::thread::sleep(Duration::from_millis(80));
+                if !is_pet_enabled() {
+                    continue;
+                }
+
+                let mut dragging = PET_DRAGGING.load(Ordering::SeqCst);
+                #[cfg(target_os = "macos")]
+                if dragging {
+                    let elapsed = pet_drag_session_slot()
+                        .lock()
+                        .ok()
+                        .and_then(|guard| guard.map(|session| session.started_at.elapsed()))
+                        .unwrap_or(Duration::ZERO);
+                    if should_finish_macos_drag(macos_is_left_mouse_button_down(), elapsed) {
+                        finish_pet_drag(&app_handle);
+                        dragging = false;
+                        last_cursor = None;
+                    }
+                }
+
+                if PET_DOCUMENT_HIDDEN.load(Ordering::SeqCst) && !dragging {
+                    if !PET_IGNORE_CURSOR_EVENTS.load(Ordering::SeqCst) {
+                        if let Some(window) = app_handle.get_webview_window(PET_WINDOW_LABEL) {
+                            let _ = apply_pet_ignore_cursor_events(&window, true, false);
+                        }
+                    }
+                    if last_hovering_cat {
+                        last_hovering_cat = false;
+                        let _ =
+                            app_handle.emit_to(PET_WINDOW_LABEL, "pet-cat-hover-changed", false);
+                    }
+                    last_cursor = None;
+                    continue;
+                }
+
                 let geom_version = PET_HIT_GEOMETRY_VERSION.load(Ordering::SeqCst);
 
                 #[cfg(target_os = "macos")]
@@ -1171,14 +1497,13 @@ fn ensure_pet_hit_test_monitor(app: &AppHandle) {
                         let cursor = window.cursor_position().ok()?;
                         let pos = window.inner_position().ok()?;
                         let scale = window.scale_factor().ok()?;
-                        let local = non_macos_cursor_to_window_local(
+                        Some(non_macos_cursor_to_window_local(
                             cursor.x,
                             cursor.y,
                             pos.x as f64,
                             pos.y as f64,
                             scale,
-                        );
-                        Some(local)
+                        ))
                     });
 
                 let quantized = global_cursor
@@ -1221,7 +1546,7 @@ fn ensure_pet_hit_test_monitor(app: &AppHandle) {
                 };
 
                 if !is_pet_enabled() {
-                    break;
+                    continue;
                 }
 
                 let desired_ignore = !outcome.hovering_interactive;
@@ -1244,11 +1569,12 @@ fn ensure_pet_hit_test_monitor(app: &AppHandle) {
             if last_hovering_cat {
                 let _ = app_handle.emit_to(PET_WINDOW_LABEL, "pet-cat-hover-changed", false);
             }
-            PET_HIT_TEST_MONITOR_RUNNING.store(false, Ordering::SeqCst);
         });
 
     if spawn_result.is_err() {
-        PET_HIT_TEST_MONITOR_RUNNING.store(false, Ordering::SeqCst);
+        if let Ok(mut running) = hit_test_monitor_state().lock() {
+            *running = false;
+        }
     }
 }
 
@@ -1350,6 +1676,53 @@ fn monitor_bottom_right_position(
     }
 }
 
+/// On Windows/Linux, `set_position(Logical)` multiplies by the window's OLD
+/// screen scale factor instead of the target monitor's scale factor. Computing
+/// the target monitor's exact physical pixels avoids off-screen jumps across
+/// mixed-DPI monitors.
+#[cfg_attr(target_os = "macos", allow(dead_code))]
+fn monitor_bottom_right_physical_position(
+    monitor_position: tauri::PhysicalPosition<i32>,
+    monitor_size: tauri::PhysicalSize<u32>,
+    scale_factor: f64,
+    window_width: f64,
+    window_height: f64,
+) -> tauri::PhysicalPosition<i32> {
+    let scale = if scale_factor.is_finite() && scale_factor > 0.0 {
+        scale_factor
+    } else {
+        1.0
+    };
+    let window_phys_w = (window_width * scale).round();
+    let window_phys_h = (window_height * scale).round();
+    let margin_phys = (PET_WINDOW_MARGIN * scale).round();
+    let x = monitor_position.x as f64 + monitor_size.width as f64 - window_phys_w - margin_phys;
+    let y = monitor_position.y as f64 + monitor_size.height as f64 - window_phys_h - margin_phys;
+    tauri::PhysicalPosition::new(x.round() as i32, y.round() as i32)
+}
+
+#[cfg_attr(target_os = "macos", allow(dead_code))]
+fn clamp_physical_position_to_monitor(
+    position: tauri::PhysicalPosition<i32>,
+    window_size: tauri::LogicalSize<f64>,
+    monitor_position: tauri::PhysicalPosition<i32>,
+    monitor_size: tauri::PhysicalSize<u32>,
+    scale_factor: f64,
+) -> tauri::PhysicalPosition<i32> {
+    let scale = if scale_factor.is_finite() && scale_factor > 0.0 {
+        scale_factor
+    } else {
+        1.0
+    };
+    let win_w = (window_size.width * scale).round() as i32;
+    let win_h = (window_size.height * scale).round() as i32;
+    let min_x = monitor_position.x;
+    let min_y = monitor_position.y;
+    let max_x = (min_x + monitor_size.width as i32 - win_w).max(min_x);
+    let max_y = (min_y + monitor_size.height as i32 - win_h).max(min_y);
+    tauri::PhysicalPosition::new(position.x.clamp(min_x, max_x), position.y.clamp(min_y, max_y))
+}
+
 fn clamp_position_to_monitor(
     position: tauri::LogicalPosition<f64>,
     window_size: tauri::LogicalSize<f64>,
@@ -1398,17 +1771,46 @@ fn position_pet_window_on_monitor(
     if let Ok(mut slot) = anchored_monitor_slot().lock() {
         *slot = Some(MonitorSignature::from_monitor(monitor));
     }
-    let next_position = monitor_bottom_right_position(
-        *monitor.position(),
-        *monitor.size(),
-        monitor.scale_factor(),
-        window_width,
-        window_height,
-    );
+    mark_programmatic_move_in_progress();
 
-    window
-        .set_position(tauri::Position::Logical(next_position))
-        .map_err(|e| format!("position pet window: {e}"))?;
+    #[cfg(target_os = "macos")]
+    {
+        let next_position = monitor_bottom_right_position(
+            *monitor.position(),
+            *monitor.size(),
+            monitor.scale_factor(),
+            window_width,
+            window_height,
+        );
+        window
+            .set_position(tauri::Position::Logical(next_position))
+            .map_err(|e| format!("position pet window: {e}"))?;
+        // Pre-populate expected Quartz target rect and follow up with a FIFO
+        // main-queue readback after tao's async setFrameTopLeftPoint completes.
+        set_cached_pet_window_logical_frame(PetHitRect {
+            left: next_position.x,
+            right: next_position.x + window_width,
+            top: next_position.y,
+            bottom: next_position.y + window_height,
+        });
+        schedule_pet_window_logical_frame_refresh(window);
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    {
+        let next_position = monitor_bottom_right_physical_position(
+            *monitor.position(),
+            *monitor.size(),
+            monitor.scale_factor(),
+            window_width,
+            window_height,
+        );
+        window
+            .set_position(tauri::Position::Physical(next_position))
+            .map_err(|e| format!("position pet window: {e}"))?;
+        schedule_pet_window_logical_frame_refresh(window);
+    }
+
     Ok(())
 }
 
@@ -1424,325 +1826,6 @@ fn position_pet_window_for_size(
     position_pet_window_on_monitor(window, &monitor, window_width, window_height)
 }
 
-#[cfg(all(test, target_os = "macos"))]
-mod tests {
-    use super::*;
-    use objc2_app_kit::NSWindowCollectionBehavior;
-
-    #[test]
-    fn pet_macos_collection_behavior_replaces_conflicting_defaults() {
-        let behavior = pet_macos_collection_behavior(
-            NSWindowCollectionBehavior::MoveToActiveSpace
-                | NSWindowCollectionBehavior::Managed
-                | NSWindowCollectionBehavior::Transient
-                | NSWindowCollectionBehavior::ParticipatesInCycle
-                | NSWindowCollectionBehavior::FullScreenPrimary
-                | NSWindowCollectionBehavior::FullScreenNone
-                | NSWindowCollectionBehavior::Primary
-                | NSWindowCollectionBehavior::Auxiliary,
-        );
-
-        assert!(behavior.contains(NSWindowCollectionBehavior::CanJoinAllSpaces));
-        assert!(behavior.contains(NSWindowCollectionBehavior::CanJoinAllApplications));
-        assert!(behavior.contains(NSWindowCollectionBehavior::Stationary));
-        assert!(behavior.contains(NSWindowCollectionBehavior::IgnoresCycle));
-        assert!(behavior.contains(NSWindowCollectionBehavior::FullScreenAuxiliary));
-        assert!(!behavior.contains(NSWindowCollectionBehavior::MoveToActiveSpace));
-        assert!(!behavior.contains(NSWindowCollectionBehavior::Managed));
-        assert!(!behavior.contains(NSWindowCollectionBehavior::Transient));
-        assert!(!behavior.contains(NSWindowCollectionBehavior::ParticipatesInCycle));
-        assert!(!behavior.contains(NSWindowCollectionBehavior::FullScreenPrimary));
-        assert!(!behavior.contains(NSWindowCollectionBehavior::FullScreenNone));
-        assert!(!behavior.contains(NSWindowCollectionBehavior::Primary));
-        assert!(!behavior.contains(NSWindowCollectionBehavior::Auxiliary));
-    }
-}
-
 #[cfg(test)]
-mod size_tests {
-    use super::*;
-
-    #[test]
-    fn pet_window_size_clamps_to_visible_content_bounds() {
-        let tiny = pet_window_size(1.2, 2.8);
-        assert_eq!(tiny.width, PET_WINDOW_INITIAL_WIDTH);
-        assert_eq!(tiny.height, PET_WINDOW_INITIAL_HEIGHT);
-
-        let content = pet_window_size(486.2, 351.1);
-        assert_eq!(content.width, 487.0);
-        assert_eq!(content.height, 352.0);
-
-        let huge = pet_window_size(9999.0, f64::INFINITY);
-        assert_eq!(huge.width, PET_WINDOW_MAX_WIDTH);
-        assert_eq!(huge.height, PET_WINDOW_INITIAL_HEIGHT);
-    }
-
-    #[test]
-    fn pet_window_position_preserves_bottom_right_anchor_after_manual_move() {
-        let position =
-            pet_window_position_preserving_anchor(100.0, 200.0, 486.0, 144.0, 520.0, 180.0);
-
-        assert_eq!(position.x, 66.0);
-        assert_eq!(position.y, 164.0);
-    }
-
-    #[test]
-    fn monitor_bottom_right_position_uses_logical_coordinates_across_mixed_dpi() {
-        let primary = monitor_bottom_right_position(
-            tauri::PhysicalPosition::new(0, 0),
-            tauri::PhysicalSize::new(3840, 2160),
-            2.0,
-            388.0,
-            276.0,
-        );
-        assert_eq!(primary.x, 1504.0);
-        assert_eq!(primary.y, 776.0);
-
-        let secondary_1x = monitor_bottom_right_position(
-            tauri::PhysicalPosition::new(-387, 1080),
-            tauri::PhysicalSize::new(2560, 1440),
-            1.0,
-            388.0,
-            276.0,
-        );
-        assert_eq!(secondary_1x.x, -387.0 + 2560.0 - 388.0 - 28.0);
-        assert_eq!(secondary_1x.y, 1080.0 + 1440.0 - 276.0 - 28.0);
-
-        let secondary_2x = monitor_bottom_right_position(
-            tauri::PhysicalPosition::new(3840, 0),
-            tauri::PhysicalSize::new(5120, 2880),
-            2.0,
-            276.0,
-            276.0,
-        );
-        assert_eq!(secondary_2x.x, 1920.0 + 2560.0 - 276.0 - 28.0);
-        assert_eq!(secondary_2x.y, 1440.0 - 276.0 - 28.0);
-    }
-
-    #[test]
-    fn clamp_position_to_monitor_keeps_resized_window_on_secondary_display() {
-        let clamped = clamp_position_to_monitor(
-            tauri::LogicalPosition::new(-500.0, 2400.0),
-            tauri::LogicalSize::new(388.0, 276.0),
-            tauri::PhysicalPosition::new(-387, 1080),
-            tauri::PhysicalSize::new(2560, 1440),
-            1.0,
-        );
-        assert_eq!(clamped.x, -387.0);
-        assert_eq!(clamped.y, 1080.0 + 1440.0 - 276.0);
-    }
-
-    #[test]
-    fn appkit_cursor_to_window_local_is_exact_across_mixed_dpi_displays() {
-        let primary = appkit_cursor_to_window_local(1620.0, 120.0, 1504.0, 28.0, 276.0);
-        assert_eq!(primary.x, 116.0);
-        assert_eq!(primary.y, 184.0);
-
-        let secondary = appkit_cursor_to_window_local(-100.0, -1000.0, -200.0, -1100.0, 276.0);
-        assert_eq!(secondary.x, 100.0);
-        assert_eq!(secondary.y, 176.0);
-    }
-
-    #[test]
-    fn non_macos_cursor_to_window_local_uses_shared_physical_space_and_window_scale() {
-        // Windows mixed-DPI: primary 2x, secondary 1x with window physical origin (4100, 100)
-        // and physical cursor (4220, 280) -> local CSS logical (120, 180).
-        let secondary_1x = non_macos_cursor_to_window_local(4220.0, 280.0, 4100.0, 100.0, 1.0);
-        assert_eq!(secondary_1x.x, 120.0);
-        assert_eq!(secondary_1x.y, 180.0);
-
-        // Primary 2x display: window physical origin (3008, 1552), physical cursor (3248, 1852)
-        // -> local CSS logical (120, 150).
-        let primary_2x = non_macos_cursor_to_window_local(3248.0, 1852.0, 3008.0, 1552.0, 2.0);
-        assert_eq!(primary_2x.x, 120.0);
-        assert_eq!(primary_2x.y, 150.0);
-    }
-
-    #[test]
-    fn pet_recovery_policy_waits_for_page_load_and_retries_on_repeated_crash() {
-        let mut policy = PetRecoveryPolicy::default();
-        let t0 = Instant::now();
-
-        assert_eq!(
-            policy.on_terminated(true, 1, t0),
-            Some(Duration::from_secs(1))
-        );
-        // Duplicate termination on the same epoch does not double-schedule.
-        assert_eq!(policy.on_terminated(true, 1, t0), None);
-        // Dispatching reload keeps needs_reload=true until page load finishes.
-        policy.mark_reload_dispatched(1, true);
-        assert!(policy.needs_reload);
-        assert!(policy.awaiting_page_load);
-
-        // Crashing again before page load finishes advances to 2nd delay (3s).
-        assert_eq!(
-            policy.on_terminated(true, 1, t0 + Duration::from_secs(2)),
-            Some(Duration::from_secs(3))
-        );
-        policy.mark_reload_dispatched(1, true);
-        policy.on_page_loaded();
-        assert!(!policy.needs_reload);
-        assert!(!policy.awaiting_page_load);
-
-        // 3rd crash within window uses 10s delay.
-        assert_eq!(
-            policy.on_terminated(true, 1, t0 + Duration::from_secs(6)),
-            Some(Duration::from_secs(10))
-        );
-        policy.mark_reload_dispatched(1, false);
-        assert!(policy.needs_reload);
-
-        // 4th crash hits cap -> manual reload stays available.
-        assert_eq!(
-            policy.on_terminated(true, 1, t0 + Duration::from_secs(20)),
-            None
-        );
-        assert!(policy.take_manual_reload(1));
-        policy.on_page_loaded();
-        assert!(!policy.take_manual_reload(1));
-
-        // Crash while disabled marks needs_reload for re-enable.
-        assert_eq!(
-            policy.on_terminated(false, 2, t0 + Duration::from_secs(25)),
-            None
-        );
-        assert!(policy.take_manual_reload(3));
-    }
-
-    #[test]
-    fn pet_recovery_policy_fast_disable_reenable_during_backoff_triggers_manual_reload() {
-        let mut policy = PetRecoveryPolicy::default();
-        let t0 = Instant::now();
-
-        // Crash on epoch 1 enters 1s backoff (needs_reload=true, in_flight_epoch=Some(1)).
-        assert_eq!(
-            policy.on_terminated(true, 1, t0),
-            Some(Duration::from_secs(1))
-        );
-        assert_eq!(policy.in_flight_epoch, Some(1));
-
-        // User quickly disables (epoch 2) -> releases in-flight lock while keeping needs_reload.
-        policy.cancel_in_flight();
-        assert!(policy.needs_reload);
-        assert_eq!(policy.in_flight_epoch, None);
-
-        // User immediately re-enables (epoch 3) before old 1s timer wakes up ->
-        // manual reload MUST succeed!
-        assert!(policy.take_manual_reload(3));
-        assert!(policy.awaiting_page_load);
-
-        // Stale epoch-1 recovery thread wakes up and reports failure -> MUST be a no-op!
-        policy.mark_reload_dispatched(1, false);
-        assert!(policy.needs_reload);
-        assert!(policy.awaiting_page_load);
-
-        // New page finishes loading -> recovery clears cleanly.
-        policy.on_page_loaded();
-        assert!(!policy.needs_reload);
-        assert!(!policy.awaiting_page_load);
-    }
-
-    #[test]
-    fn pet_visibility_epoch_invalidates_stale_recovery_guard() {
-        PET_ENABLED.store(true, Ordering::SeqCst);
-        let epoch = PET_VISIBILITY_EPOCH.fetch_add(1, Ordering::SeqCst) + 1;
-        assert!(is_pet_epoch_active(Some(epoch)));
-
-        PET_ENABLED.store(false, Ordering::SeqCst);
-        PET_VISIBILITY_EPOCH.fetch_add(1, Ordering::SeqCst);
-        assert!(!is_pet_epoch_active(Some(epoch)));
-
-        // Re-enabling does NOT resurrect an older recovery thread's epoch.
-        PET_ENABLED.store(true, Ordering::SeqCst);
-        PET_VISIBILITY_EPOCH.fetch_add(1, Ordering::SeqCst);
-        assert!(!is_pet_epoch_active(Some(epoch)));
-
-        PET_ENABLED.store(false, Ordering::SeqCst);
-    }
-
-    #[test]
-    fn appkit_content_rect_to_quartz_and_hit_test_reject_transparent_margins_and_corners() {
-        // Primary 2x (1920x1080): AppKit content (1504, 28, 388, 276) -> Quartz top-left (1504, 776)
-        let primary_quartz = appkit_content_rect_to_quartz(1504.0, 28.0, 388.0, 276.0, 1080.0);
-        assert_eq!(primary_quartz.left, 1504.0);
-        assert_eq!(primary_quartz.top, 776.0);
-        assert_eq!(primary_quartz.right, 1892.0);
-        assert_eq!(primary_quartz.bottom, 1052.0);
-
-        // Secondary 1x below primary (AppKit y=-1412, h=276, primary_h=1080) -> Quartz top=2216
-        let secondary_quartz = appkit_content_rect_to_quartz(1757.0, -1412.0, 388.0, 276.0, 1080.0);
-        assert_eq!(secondary_quartz.left, 1757.0);
-        assert_eq!(secondary_quartz.top, 2216.0);
-
-        let regions = PetHitRegions {
-            cat_rect: Some(PetHitRect {
-                left: 200.0,
-                right: 286.0,
-                top: 142.36,
-                bottom: 250.36,
-            }),
-            bubble_rects: vec![PetHitRect {
-                left: 12.0,
-                right: 196.0,
-                top: 132.0,
-                bottom: 168.0,
-            }],
-            dismiss_rects: vec![PetHitRect {
-                left: 6.0,
-                right: 26.0,
-                top: 126.0,
-                bottom: 146.0,
-            }],
-        };
-
-        // 4px above first bubble (transparent) -> click-through
-        assert_eq!(
-            hit_test_pet_overlay_regions(Some(PetCursorLocalPosition { x: 30.0, y: 128.0 }), &regions, false),
-            PetHitTestOutcome { hovering_cat: false, hovering_interactive: false }
-        );
-        // Corner of cat bounding box outside rounded ellipse -> click-through
-        assert_eq!(
-            hit_test_pet_overlay_regions(Some(PetCursorLocalPosition { x: 201.0, y: 145.0 }), &regions, false),
-            PetHitTestOutcome { hovering_cat: false, hovering_interactive: false }
-        );
-        // Inside cat ellipse -> hovering_cat & interactive
-        assert_eq!(
-            hit_test_pet_overlay_regions(Some(PetCursorLocalPosition { x: 243.0, y: 196.0 }), &regions, false),
-            PetHitTestOutcome { hovering_cat: true, hovering_interactive: true }
-        );
-        // Inside bubble -> interactive only
-        assert_eq!(
-            hit_test_pet_overlay_regions(Some(PetCursorLocalPosition { x: 100.0, y: 150.0 }), &regions, false),
-            PetHitTestOutcome { hovering_cat: false, hovering_interactive: true }
-        );
-        // Inside dismiss button -> interactive only
-        assert_eq!(
-            hit_test_pet_overlay_regions(Some(PetCursorLocalPosition { x: 10.0, y: 130.0 }), &regions, false),
-            PetHitTestOutcome { hovering_cat: false, hovering_interactive: true }
-        );
-    }
-
-    #[test]
-    fn run_cancellable_main_action_skips_execution_after_timeout_cancel() {
-        let cancelled = AtomicBool::new(false);
-        let ran = AtomicBool::new(false);
-
-        // Before cancel, action runs normally.
-        let ok = run_cancellable_main_action(&cancelled, || {
-            ran.store(true, Ordering::SeqCst);
-            Ok(42)
-        });
-        assert_eq!(ok, Some(Ok(42)));
-        assert!(ran.load(Ordering::SeqCst));
-
-        // After timeout sets cancelled=true, queued closure is skipped completely.
-        cancelled.store(true, Ordering::SeqCst);
-        let ran_after_cancel = AtomicBool::new(false);
-        let skipped = run_cancellable_main_action(&cancelled, || {
-            ran_after_cancel.store(true, Ordering::SeqCst);
-            Ok(99)
-        });
-        assert_eq!(skipped, None);
-        assert!(!ran_after_cancel.load(Ordering::SeqCst));
-    }
-}
+#[path = "pet_window_tests.rs"]
+mod pet_window_tests;

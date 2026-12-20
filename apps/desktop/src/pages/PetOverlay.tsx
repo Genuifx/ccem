@@ -4,8 +4,11 @@ import { listen } from '@tauri-apps/api/event';
 import { PetBubble } from '@/components/pet-overlay/PetBubble';
 import { PetOverlayCat } from '@/components/pet-overlay/PetOverlayCat';
 import {
+  collectVisibleInteractiveRect,
+  createSingleFlightRefreshRunner,
   hydrateNativeSessionDisplayWithGuard,
   type PetDisplayCacheEntry,
+  type PetRect,
 } from '@/lib/petInteraction';
 import {
   buildPetNotifications,
@@ -21,22 +24,6 @@ import type { PetNotificationItem, PetOpenSessionRequest } from '@/types/pet';
 const REFRESH_INTERVAL_MS = 10000;
 const PET_EVENT_PREVIEW_LIMIT = 60;
 const PET_OVERLAY_WINDOW_PADDING = 10;
-
-interface SerializedHitRect {
-  left: number;
-  right: number;
-  top: number;
-  bottom: number;
-}
-
-function toSerializedHitRect(rect: DOMRect): SerializedHitRect {
-  return {
-    left: rect.left,
-    right: rect.right,
-    top: rect.top,
-    bottom: rect.bottom,
-  };
-}
 
 function readIdsFromState(state: PetNotificationReadState): Set<string> {
   return new Set(state.readNotificationIds || []);
@@ -83,13 +70,11 @@ export function PetOverlay() {
   const lastHitRegionsSignatureRef = useRef<string | null>(null);
   const petWindowMovedRef = useRef(false);
   const displayCacheRef = useRef<Map<string, PetDisplayCacheEntry>>(new Map());
-  const refreshInFlightRef = useRef(false);
-  const refreshQueuedRef = useRef(false);
   const refreshGenerationRef = useRef(0);
   const petEnabledRef = useRef(false);
 
   const syncHitRegions = useCallback((force = false) => {
-    if (!petEnabledRef.current) {
+    if (!petEnabledRef.current || document.hidden) {
       return;
     }
     const catHitArea = document.querySelector<HTMLElement>('[data-pet-cat-hit-area]');
@@ -98,11 +83,23 @@ export function PetOverlay() {
       '[data-pet-interactive="bubble-dismiss"]',
     );
 
-    const regions = {
-      catRect: catHitArea ? toSerializedHitRect(catHitArea.getBoundingClientRect()) : null,
-      bubbleRects: Array.from(bubbleEls, (el) => toSerializedHitRect(el.getBoundingClientRect())),
-      dismissRects: Array.from(dismissEls, (el) => toSerializedHitRect(el.getBoundingClientRect())),
-    };
+    const catRect = catHitArea ? collectVisibleInteractiveRect(catHitArea) : null;
+    const bubbleRects: PetRect[] = [];
+    for (const el of bubbleEls) {
+      const rect = collectVisibleInteractiveRect(el);
+      if (rect) {
+        bubbleRects.push(rect);
+      }
+    }
+    const dismissRects: PetRect[] = [];
+    for (const el of dismissEls) {
+      const rect = collectVisibleInteractiveRect(el);
+      if (rect) {
+        dismissRects.push(rect);
+      }
+    }
+
+    const regions = { catRect, bubbleRects, dismissRects };
     const signature = JSON.stringify(regions);
     if (!force && lastHitRegionsSignatureRef.current === signature) {
       return;
@@ -113,26 +110,12 @@ export function PetOverlay() {
     });
   }, []);
 
-  const refresh = useCallback(async () => {
-    if (!petEnabledRef.current) {
-      return;
-    }
-    if (refreshInFlightRef.current) {
-      refreshQueuedRef.current = true;
-      return;
-    }
-
-    refreshInFlightRef.current = true;
-    try {
-      do {
-        refreshQueuedRef.current = false;
-        const generation = refreshGenerationRef.current;
-        const shouldContinue = () => (
-          petEnabledRef.current && refreshGenerationRef.current === generation
-        );
-        if (!shouldContinue()) {
-          break;
-        }
+  const refreshRunnerRef = useRef<ReturnType<typeof createSingleFlightRefreshRunner> | null>(null);
+  if (!refreshRunnerRef.current) {
+    refreshRunnerRef.current = createSingleFlightRefreshRunner({
+      isEnabled: () => petEnabledRef.current,
+      getGeneration: () => refreshGenerationRef.current,
+      runIteration: async (shouldContinue) => {
         try {
           const [nativeSessions, interactiveSessions, readState] = await Promise.all([
             invoke<NativeSessionSummary[]>('list_native_sessions', {
@@ -142,7 +125,7 @@ export function PetOverlay() {
             invoke<PetNotificationReadState>('get_pet_notification_read_state'),
           ]);
           if (!shouldContinue()) {
-            break;
+            return;
           }
           const nextReadIds = readIdsFromState(readState);
           const candidateNotifications = buildPetNotifications(
@@ -181,7 +164,7 @@ export function PetOverlay() {
             ),
           );
           if (!shouldContinue()) {
-            break;
+            return;
           }
           const hydratedByRuntimeId = new Map(
             hydratedNativeSessions.map((session) => [
@@ -206,10 +189,12 @@ export function PetOverlay() {
         } catch (error) {
           console.debug('Desktop pet refresh skipped:', error);
         }
-      } while (refreshQueuedRef.current && petEnabledRef.current);
-    } finally {
-      refreshInFlightRef.current = false;
-    }
+      },
+    });
+  }
+
+  const refresh = useCallback(() => {
+    return refreshRunnerRef.current?.trigger() ?? Promise.resolve();
   }, []);
 
   // Register event listeners FIRST before reading authoritative enabled state
@@ -224,9 +209,9 @@ export function PetOverlay() {
         enabledEventReceived = true;
         const nextEnabled = Boolean(event.payload);
         petEnabledRef.current = nextEnabled;
+        refreshGenerationRef.current += 1;
         if (!nextEnabled) {
-          refreshGenerationRef.current += 1;
-          refreshQueuedRef.current = false;
+          refreshRunnerRef.current?.clearQueue();
           lastHitRegionsSignatureRef.current = null;
           setSessions([]);
           setIsHoveringCat(false);
@@ -248,6 +233,16 @@ export function PetOverlay() {
         return;
       }
       unlisteners.push(catHoverUnlisten);
+
+      const userMovedUnlisten = await listen<boolean>('pet-window-user-moved', (event) => {
+        petWindowMovedRef.current = Boolean(event.payload);
+        syncHitRegions(true);
+      });
+      if (cancelled) {
+        userMovedUnlisten();
+        return;
+      }
+      unlisteners.push(userMovedUnlisten);
 
       const eventNames = [
         'native-session-updated',
@@ -273,6 +268,10 @@ export function PetOverlay() {
         console.debug('Desktop pet ready signal skipped:', error);
       });
 
+      void invoke('set_pet_window_document_hidden', { hidden: document.hidden }).catch((error) => {
+        console.debug('Desktop pet hidden sync skipped:', error);
+      });
+
       try {
         const authoritativeEnabled = await invoke<boolean>('get_pet_window_enabled');
         if (!cancelled && !enabledEventReceived) {
@@ -295,14 +294,14 @@ export function PetOverlay() {
       refreshGenerationRef.current += 1;
       unlisteners.forEach((unlisten) => unlisten());
     };
-  }, [refresh]);
+  }, [refresh, syncHitRegions]);
 
   useEffect(() => {
     petEnabledRef.current = petEnabled;
     if (!petEnabled || !listenersReady) {
-      refreshQueuedRef.current = false;
       if (!petEnabled) {
         refreshGenerationRef.current += 1;
+        refreshRunnerRef.current?.clearQueue();
         lastPetWindowSizeRef.current = null;
         lastHitRegionsSignatureRef.current = null;
         setSessions([]);
@@ -330,7 +329,11 @@ export function PetOverlay() {
 
   useEffect(() => {
     const handleVisibilityChange = () => {
-      if (document.hidden) {
+      const hidden = document.hidden;
+      void invoke('set_pet_window_document_hidden', { hidden }).catch((error) => {
+        console.debug('Desktop pet hidden sync skipped:', error);
+      });
+      if (hidden) {
         setIsHoveringCat(false);
       } else if (petEnabledRef.current) {
         syncHitRegions(true);
@@ -419,13 +422,6 @@ export function PetOverlay() {
     });
   }, []);
 
-  const markPetWindowMoved = useCallback(() => {
-    petWindowMovedRef.current = true;
-    void invoke('set_pet_window_user_moved', { moved: true }).catch((error) => {
-      console.debug('Desktop pet user-moved mark skipped:', error);
-    });
-  }, []);
-
   const handlePetDragEnd = useCallback(() => {
     void invoke('set_pet_window_dragging', { dragging: false })
       .then(() => {
@@ -499,7 +495,6 @@ export function PetOverlay() {
             isHoveringCat={isHoveringCat}
             notification={notifications[0] ?? null}
             onDragStart={handlePetDragStart}
-            onDragMoved={markPetWindowMoved}
             onDragEnd={handlePetDragEnd}
           />
         </div>

@@ -21,6 +21,13 @@ export interface PetDisplayCacheEntry {
   latestModelOutput: string | null;
 }
 
+export interface ElementHitStyle {
+  pointerEvents?: string;
+  visibility?: string;
+  display?: string;
+  opacity?: string;
+}
+
 export function isPointInRect(point: PetPoint, rect: PetRect): boolean {
   return (
     point.x >= rect.left
@@ -48,6 +55,99 @@ export function isPointInEllipse(point: PetPoint, rect: PetRect): boolean {
   const dx = (point.x - cx) / rx;
   const dy = (point.y - cy) / ry;
   return dx * dx + dy * dy <= 1;
+}
+
+export function intersectRects(a: PetRect, b: PetRect): PetRect | null {
+  const left = Math.max(a.left, b.left);
+  const right = Math.min(a.right, b.right);
+  const top = Math.max(a.top, b.top);
+  const bottom = Math.min(a.bottom, b.bottom);
+  if (right <= left || bottom <= top) {
+    return null;
+  }
+  return { left, right, top, bottom };
+}
+
+/**
+ * Filters out non-interactive / invisible elements (`pointer-events: none`,
+ * `opacity: 0`, `visibility: hidden`, `display: none`) and clips the element's
+ * rect against all clipping ancestor boxes (e.g. `overflow: hidden`).
+ */
+export function clipInteractiveRect(
+  rect: PetRect,
+  style: ElementHitStyle,
+  clipAncestors: readonly PetRect[],
+): PetRect | null {
+  if (
+    style.pointerEvents === 'none'
+    || style.visibility === 'hidden'
+    || style.display === 'none'
+  ) {
+    return null;
+  }
+  if (style.opacity !== undefined) {
+    const parsedOpacity = Number.parseFloat(style.opacity);
+    if (Number.isFinite(parsedOpacity) && parsedOpacity <= 0.01) {
+      return null;
+    }
+  }
+  if (rect.right <= rect.left || rect.bottom <= rect.top) {
+    return null;
+  }
+
+  let visible: PetRect = {
+    left: rect.left,
+    right: rect.right,
+    top: rect.top,
+    bottom: rect.bottom,
+  };
+  for (const clipBox of clipAncestors) {
+    const clipped = intersectRects(visible, clipBox);
+    if (!clipped) {
+      return null;
+    }
+    visible = clipped;
+  }
+  return visible;
+}
+
+function isClippingOverflow(value: string): boolean {
+  return value === 'hidden' || value === 'clip' || value === 'scroll' || value === 'auto';
+}
+
+export function collectVisibleInteractiveRect(el: HTMLElement): PetRect | null {
+  const computed = window.getComputedStyle(el);
+  const clipAncestors: PetRect[] = [];
+  let ancestor = el.parentElement;
+  while (ancestor) {
+    const ancestorStyle = window.getComputedStyle(ancestor);
+    if (
+      isClippingOverflow(ancestorStyle.overflow)
+      || isClippingOverflow(ancestorStyle.overflowX)
+      || isClippingOverflow(ancestorStyle.overflowY)
+    ) {
+      const box = ancestor.getBoundingClientRect();
+      clipAncestors.push({
+        left: box.left,
+        right: box.right,
+        top: box.top,
+        bottom: box.bottom,
+      });
+    }
+    ancestor = ancestor.parentElement;
+  }
+
+  const raw = el.getBoundingClientRect();
+  return clipInteractiveRect(
+    { left: raw.left, right: raw.right, top: raw.top, bottom: raw.bottom },
+    {
+      pointerEvents: computed.pointerEvents,
+      visibility: computed.visibility,
+      display: computed.display,
+      opacity: computed.opacity,
+    },
+    clipAncestors,
+  );
 }
 
 export function hitTestPetOverlay(params: {
@@ -97,6 +197,54 @@ export function didWindowMove(
     return false;
   }
   return Math.hypot(after.x - before.x, after.y - before.y) >= thresholdPx;
+}
+
+/**
+ * Runs single-flight refresh iterations with generation fencing. When an older
+ * generation aborts mid-flight because of a rapid disable -> re-enable cycle,
+ * any newly queued refresh for the active generation runs immediately instead
+ * of being dropped until the next 10s poll.
+ */
+export function createSingleFlightRefreshRunner(params: {
+  isEnabled: () => boolean;
+  getGeneration: () => number;
+  runIteration: (shouldContinue: () => boolean) => Promise<void>;
+}) {
+  let inFlight = false;
+  let queued = false;
+
+  const trigger = async (): Promise<void> => {
+    if (!params.isEnabled()) {
+      return;
+    }
+    if (inFlight) {
+      queued = true;
+      return;
+    }
+
+    inFlight = true;
+    try {
+      do {
+        queued = false;
+        const generation = params.getGeneration();
+        const shouldContinue = () => (
+          params.isEnabled() && params.getGeneration() === generation
+        );
+        if (!shouldContinue()) {
+          continue;
+        }
+        await params.runIteration(shouldContinue);
+      } while (queued && params.isEnabled());
+    } finally {
+      inFlight = false;
+    }
+  };
+
+  const clearQueue = () => {
+    queued = false;
+  };
+
+  return { trigger, clearQueue };
 }
 
 export async function hydrateNativeSessionDisplayWithGuard(params: {

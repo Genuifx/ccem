@@ -1,0 +1,425 @@
+#[cfg(all(test, target_os = "macos"))]
+mod tests {
+    use super::super::*;
+    use objc2_app_kit::NSWindowCollectionBehavior;
+
+    #[test]
+    fn pet_macos_collection_behavior_replaces_conflicting_defaults() {
+        let behavior = pet_macos_collection_behavior(
+            NSWindowCollectionBehavior::MoveToActiveSpace
+                | NSWindowCollectionBehavior::Managed
+                | NSWindowCollectionBehavior::Transient
+                | NSWindowCollectionBehavior::ParticipatesInCycle
+                | NSWindowCollectionBehavior::FullScreenPrimary
+                | NSWindowCollectionBehavior::FullScreenNone
+                | NSWindowCollectionBehavior::Primary
+                | NSWindowCollectionBehavior::Auxiliary,
+        );
+
+        assert!(behavior.contains(NSWindowCollectionBehavior::CanJoinAllSpaces));
+        assert!(behavior.contains(NSWindowCollectionBehavior::CanJoinAllApplications));
+        assert!(behavior.contains(NSWindowCollectionBehavior::Stationary));
+        assert!(behavior.contains(NSWindowCollectionBehavior::IgnoresCycle));
+        assert!(behavior.contains(NSWindowCollectionBehavior::FullScreenAuxiliary));
+        assert!(!behavior.contains(NSWindowCollectionBehavior::MoveToActiveSpace));
+        assert!(!behavior.contains(NSWindowCollectionBehavior::Managed));
+        assert!(!behavior.contains(NSWindowCollectionBehavior::Transient));
+        assert!(!behavior.contains(NSWindowCollectionBehavior::ParticipatesInCycle));
+        assert!(!behavior.contains(NSWindowCollectionBehavior::FullScreenPrimary));
+        assert!(!behavior.contains(NSWindowCollectionBehavior::FullScreenNone));
+        assert!(!behavior.contains(NSWindowCollectionBehavior::Primary));
+        assert!(!behavior.contains(NSWindowCollectionBehavior::Auxiliary));
+    }
+}
+
+#[cfg(test)]
+mod size_tests {
+    use super::super::*;
+
+    #[test]
+    fn pet_window_size_clamps_to_visible_content_bounds() {
+        let tiny = pet_window_size(1.2, 2.8);
+        assert_eq!(tiny.width, PET_WINDOW_INITIAL_WIDTH);
+        assert_eq!(tiny.height, PET_WINDOW_INITIAL_HEIGHT);
+
+        let content = pet_window_size(486.2, 351.1);
+        assert_eq!(content.width, 487.0);
+        assert_eq!(content.height, 352.0);
+
+        let huge = pet_window_size(9999.0, f64::INFINITY);
+        assert_eq!(huge.width, PET_WINDOW_MAX_WIDTH);
+        assert_eq!(huge.height, PET_WINDOW_INITIAL_HEIGHT);
+    }
+
+    #[test]
+    fn pet_window_position_preserves_bottom_right_anchor_after_manual_move() {
+        let position =
+            pet_window_position_preserving_anchor(100.0, 200.0, 486.0, 144.0, 520.0, 180.0);
+
+        assert_eq!(position.x, 66.0);
+        assert_eq!(position.y, 164.0);
+    }
+
+    #[test]
+    fn monitor_bottom_right_position_uses_logical_coordinates_across_mixed_dpi() {
+        let primary = monitor_bottom_right_position(
+            tauri::PhysicalPosition::new(0, 0),
+            tauri::PhysicalSize::new(3840, 2160),
+            2.0,
+            388.0,
+            276.0,
+        );
+        assert_eq!(primary.x, 1504.0);
+        assert_eq!(primary.y, 776.0);
+
+        let secondary_1x = monitor_bottom_right_position(
+            tauri::PhysicalPosition::new(-387, 1080),
+            tauri::PhysicalSize::new(2560, 1440),
+            1.0,
+            388.0,
+            276.0,
+        );
+        assert_eq!(secondary_1x.x, -387.0 + 2560.0 - 388.0 - 28.0);
+        assert_eq!(secondary_1x.y, 1080.0 + 1440.0 - 276.0 - 28.0);
+
+        let secondary_2x = monitor_bottom_right_position(
+            tauri::PhysicalPosition::new(3840, 0),
+            tauri::PhysicalSize::new(5120, 2880),
+            2.0,
+            276.0,
+            276.0,
+        );
+        assert_eq!(secondary_2x.x, 1920.0 + 2560.0 - 276.0 - 28.0);
+        assert_eq!(secondary_2x.y, 1440.0 - 276.0 - 28.0);
+    }
+
+    #[test]
+    fn monitor_bottom_right_physical_position_stays_inside_mixed_dpi_windows_secondary_display() {
+        // Primary 3840x2160 @2x, right secondary 1920x1080 @1x at physical (3840, 0).
+        // Target logical size 276x276, margin 28 -> physical x = 3840 + 1920 - 276 - 28 = 5456.
+        let right_1x = monitor_bottom_right_physical_position(
+            tauri::PhysicalPosition::new(3840, 0),
+            tauri::PhysicalSize::new(1920, 1080),
+            1.0,
+            276.0,
+            276.0,
+        );
+        assert_eq!(right_1x.x, 5456);
+        assert_eq!(right_1x.y, 776);
+
+        // Primary 3840x2160 @2x at (0, 0), logical size 388x276 ->
+        // physical x = 3840 - 776 - 56 = 3008, y = 2160 - 552 - 56 = 1552.
+        let primary_2x = monitor_bottom_right_physical_position(
+            tauri::PhysicalPosition::new(0, 0),
+            tauri::PhysicalSize::new(3840, 2160),
+            2.0,
+            388.0,
+            276.0,
+        );
+        assert_eq!(primary_2x.x, 3008);
+        assert_eq!(primary_2x.y, 1552);
+
+        // Clamp on 1x secondary keeps window within [3840, 5760 - 276].
+        let clamped = clamp_physical_position_to_monitor(
+            tauri::PhysicalPosition::new(10912, 9999),
+            tauri::LogicalSize::new(276.0, 276.0),
+            tauri::PhysicalPosition::new(3840, 0),
+            tauri::PhysicalSize::new(1920, 1080),
+            1.0,
+        );
+        assert_eq!(clamped.x, 3840 + 1920 - 276);
+        assert_eq!(clamped.y, 1080 - 276);
+    }
+
+    #[test]
+    fn clamp_position_to_monitor_keeps_resized_window_on_secondary_display() {
+        let clamped = clamp_position_to_monitor(
+            tauri::LogicalPosition::new(-500.0, 2400.0),
+            tauri::LogicalSize::new(388.0, 276.0),
+            tauri::PhysicalPosition::new(-387, 1080),
+            tauri::PhysicalSize::new(2560, 1440),
+            1.0,
+        );
+        assert_eq!(clamped.x, -387.0);
+        assert_eq!(clamped.y, 1080.0 + 1440.0 - 276.0);
+    }
+
+    #[test]
+    fn appkit_cursor_to_window_local_is_exact_across_mixed_dpi_displays() {
+        let primary = appkit_cursor_to_window_local(1620.0, 120.0, 1504.0, 28.0, 276.0);
+        assert_eq!(primary.x, 116.0);
+        assert_eq!(primary.y, 184.0);
+
+        let secondary = appkit_cursor_to_window_local(-100.0, -1000.0, -200.0, -1100.0, 276.0);
+        assert_eq!(secondary.x, 100.0);
+        assert_eq!(secondary.y, 176.0);
+    }
+
+    #[test]
+    fn non_macos_cursor_to_window_local_uses_shared_physical_space_and_window_scale() {
+        let secondary_1x = non_macos_cursor_to_window_local(4220.0, 280.0, 4100.0, 100.0, 1.0);
+        assert_eq!(secondary_1x.x, 120.0);
+        assert_eq!(secondary_1x.y, 180.0);
+
+        let primary_2x = non_macos_cursor_to_window_local(3248.0, 1852.0, 3008.0, 1552.0, 2.0);
+        assert_eq!(primary_2x.x, 120.0);
+        assert_eq!(primary_2x.y, 150.0);
+    }
+
+    #[test]
+    fn pet_recovery_policy_waits_for_page_load_and_retries_on_repeated_crash() {
+        let mut policy = PetRecoveryPolicy::default();
+        let t0 = Instant::now();
+
+        assert_eq!(
+            policy.on_terminated(true, 1, t0),
+            Some(Duration::from_secs(1))
+        );
+        assert_eq!(policy.on_terminated(true, 1, t0), None);
+        policy.mark_reload_dispatched(1, true);
+        assert!(policy.needs_reload);
+        assert!(policy.awaiting_page_load);
+
+        assert_eq!(
+            policy.on_terminated(true, 1, t0 + Duration::from_secs(2)),
+            Some(Duration::from_secs(3))
+        );
+        policy.mark_reload_dispatched(1, true);
+        policy.on_page_loaded();
+        assert!(!policy.needs_reload);
+        assert!(!policy.awaiting_page_load);
+
+        assert_eq!(
+            policy.on_terminated(true, 1, t0 + Duration::from_secs(6)),
+            Some(Duration::from_secs(10))
+        );
+        policy.mark_reload_dispatched(1, false);
+        assert!(policy.needs_reload);
+
+        assert_eq!(
+            policy.on_terminated(true, 1, t0 + Duration::from_secs(20)),
+            None
+        );
+        assert!(policy.take_manual_reload(1));
+        policy.on_page_loaded();
+        assert!(!policy.take_manual_reload(1));
+
+        assert_eq!(
+            policy.on_terminated(false, 2, t0 + Duration::from_secs(25)),
+            None
+        );
+        assert!(policy.take_manual_reload(3));
+    }
+
+    #[test]
+    fn pet_recovery_policy_fast_disable_reenable_during_backoff_triggers_manual_reload() {
+        let mut policy = PetRecoveryPolicy::default();
+        let t0 = Instant::now();
+
+        assert_eq!(
+            policy.on_terminated(true, 1, t0),
+            Some(Duration::from_secs(1))
+        );
+        assert_eq!(policy.in_flight_epoch, Some(1));
+
+        policy.cancel_in_flight();
+        assert!(policy.needs_reload);
+        assert_eq!(policy.in_flight_epoch, None);
+
+        assert!(policy.take_manual_reload(3));
+        assert!(policy.awaiting_page_load);
+
+        policy.mark_reload_dispatched(1, false);
+        assert!(policy.needs_reload);
+        assert!(policy.awaiting_page_load);
+
+        policy.on_page_loaded();
+        assert!(!policy.needs_reload);
+        assert!(!policy.awaiting_page_load);
+    }
+
+    #[test]
+    fn pet_visibility_epoch_invalidates_stale_recovery_guard() {
+        PET_ENABLED.store(true, Ordering::SeqCst);
+        let epoch = PET_VISIBILITY_EPOCH.fetch_add(1, Ordering::SeqCst) + 1;
+        assert!(is_pet_epoch_active(Some(epoch)));
+
+        PET_ENABLED.store(false, Ordering::SeqCst);
+        PET_VISIBILITY_EPOCH.fetch_add(1, Ordering::SeqCst);
+        assert!(!is_pet_epoch_active(Some(epoch)));
+
+        PET_ENABLED.store(true, Ordering::SeqCst);
+        PET_VISIBILITY_EPOCH.fetch_add(1, Ordering::SeqCst);
+        assert!(!is_pet_epoch_active(Some(epoch)));
+
+        PET_ENABLED.store(false, Ordering::SeqCst);
+    }
+
+    #[test]
+    fn appkit_content_rect_to_quartz_and_hit_test_reject_transparent_margins_and_clipped_dismiss() {
+        let primary_quartz = appkit_content_rect_to_quartz(1504.0, 28.0, 388.0, 276.0, 1080.0);
+        assert_eq!(primary_quartz.left, 1504.0);
+        assert_eq!(primary_quartz.top, 776.0);
+        assert_eq!(primary_quartz.right, 1892.0);
+        assert_eq!(primary_quartz.bottom, 1052.0);
+
+        let secondary_quartz = appkit_content_rect_to_quartz(1757.0, -1412.0, 388.0, 276.0, 1080.0);
+        assert_eq!(secondary_quartz.left, 1757.0);
+        assert_eq!(secondary_quartz.top, 2216.0);
+
+        // Close button is hidden by default (`opacity-0 pointer-events-none`) and clipped
+        // to its `overflow-hidden` bubble container (`left: 12, top: 132`), so dismiss_rects
+        // never exposes transparent overhang pixels outside the bubble.
+        let regions = PetHitRegions {
+            cat_rect: Some(PetHitRect {
+                left: 200.0,
+                right: 286.0,
+                top: 142.36,
+                bottom: 250.36,
+            }),
+            bubble_rects: vec![PetHitRect {
+                left: 12.0,
+                right: 196.0,
+                top: 132.0,
+                bottom: 168.0,
+            }],
+            dismiss_rects: vec![],
+        };
+
+        // Transparent pixel above bubble -> click-through
+        assert_eq!(
+            hit_test_pet_overlay_regions(
+                Some(PetCursorLocalPosition { x: 30.0, y: 128.0 }),
+                &regions,
+                false,
+            ),
+            PetHitTestOutcome {
+                hovering_cat: false,
+                hovering_interactive: false,
+            }
+        );
+        // Transparent clipped overhang at (10, 130) outside overflow-hidden bubble -> click-through
+        assert_eq!(
+            hit_test_pet_overlay_regions(
+                Some(PetCursorLocalPosition { x: 10.0, y: 130.0 }),
+                &regions,
+                false,
+            ),
+            PetHitTestOutcome {
+                hovering_cat: false,
+                hovering_interactive: false,
+            }
+        );
+        // Corner of cat bounding box outside rounded ellipse -> click-through
+        assert_eq!(
+            hit_test_pet_overlay_regions(
+                Some(PetCursorLocalPosition { x: 201.0, y: 145.0 }),
+                &regions,
+                false,
+            ),
+            PetHitTestOutcome {
+                hovering_cat: false,
+                hovering_interactive: false,
+            }
+        );
+        // Inside cat ellipse -> hovering_cat & interactive
+        assert_eq!(
+            hit_test_pet_overlay_regions(
+                Some(PetCursorLocalPosition { x: 243.0, y: 196.0 }),
+                &regions,
+                false,
+            ),
+            PetHitTestOutcome {
+                hovering_cat: true,
+                hovering_interactive: true,
+            }
+        );
+        // Inside bubble -> interactive only
+        assert_eq!(
+            hit_test_pet_overlay_regions(
+                Some(PetCursorLocalPosition { x: 100.0, y: 150.0 }),
+                &regions,
+                false,
+            ),
+            PetHitTestOutcome {
+                hovering_cat: false,
+                hovering_interactive: true,
+            }
+        );
+    }
+
+    #[test]
+    fn classify_pet_window_moved_separates_programmatic_moves_from_user_drags() {
+        let t0 = Instant::now();
+        let before = Some(PetHitRect {
+            left: 1504.0,
+            right: 1892.0,
+            top: 776.0,
+            bottom: 1052.0,
+        });
+        let moved_secondary = Some(PetHitRect {
+            left: 200.0,
+            right: 588.0,
+            top: 1300.0,
+            bottom: 1576.0,
+        });
+        let tiny_jitter = Some(PetHitRect {
+            left: 1505.0,
+            right: 1893.0,
+            top: 776.0,
+            bottom: 1052.0,
+        });
+
+        // Programmatic move within suppression window MUST NOT mark PET_USER_MOVED.
+        assert!(!classify_pet_window_moved(
+            before,
+            moved_secondary,
+            Some(ProgrammaticMoveWindow {
+                expires_at: t0 + Duration::from_millis(500),
+            }),
+            t0,
+        ));
+        // Sub-2pt jitter MUST NOT mark PET_USER_MOVED.
+        assert!(!classify_pet_window_moved(before, tiny_jitter, None, t0));
+        // Genuine user drag outside programmatic window MUST mark PET_USER_MOVED.
+        assert!(classify_pet_window_moved(before, moved_secondary, None, t0));
+    }
+
+    #[test]
+    fn macos_drag_finishes_only_when_left_button_releases_and_monitor_exit_is_race_free() {
+        assert!(!should_finish_macos_drag(true, Duration::from_millis(50)));
+        assert!(!should_finish_macos_drag(true, Duration::from_secs(5)));
+        assert!(should_finish_macos_drag(false, Duration::from_millis(10)));
+
+        // Concurrent re-enable right as monitor prepares to exit keeps running=true.
+        let mut running = true;
+        assert!(!try_exit_hit_test_monitor(&mut running, true));
+        assert!(running);
+
+        // When still disabled, monitor atomically clears running=false and exits.
+        assert!(try_exit_hit_test_monitor(&mut running, false));
+        assert!(!running);
+    }
+
+    #[test]
+    fn run_cancellable_main_action_skips_execution_after_timeout_cancel() {
+        let cancelled = AtomicBool::new(false);
+        let ran = AtomicBool::new(false);
+
+        let ok = run_cancellable_main_action(&cancelled, || {
+            ran.store(true, Ordering::SeqCst);
+            Ok(42)
+        });
+        assert_eq!(ok, Some(Ok(42)));
+        assert!(ran.load(Ordering::SeqCst));
+
+        cancelled.store(true, Ordering::SeqCst);
+        let ran_after_cancel = AtomicBool::new(false);
+        let skipped = run_cancellable_main_action(&cancelled, || {
+            ran_after_cancel.store(true, Ordering::SeqCst);
+            Ok(99)
+        });
+        assert_eq!(skipped, None);
+        assert!(!ran_after_cancel.load(Ordering::SeqCst));
+    }
+}

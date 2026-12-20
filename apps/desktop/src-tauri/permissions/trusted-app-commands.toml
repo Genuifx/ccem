@@ -25,6 +25,7 @@ commands.allow = [
   "set_pet_window_content_visible",
   "get_pet_window_enabled",
   "set_pet_window_user_moved",
+  "set_pet_window_document_hidden",
   "set_pet_window_hit_regions",
   "set_pet_window_dragging",
   "notify_pet_window_ready",
