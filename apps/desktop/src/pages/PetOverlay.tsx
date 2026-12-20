@@ -6,6 +6,7 @@ import { PetOverlayCat } from '@/components/pet-overlay/PetOverlayCat';
 import {
   applyPetEnabledTransition,
   collectVisibleInteractiveRect,
+  createGenerationDedupedTrigger,
   createSingleFlightRefreshRunner,
   hydrateNativeSessionDisplayWithGuard,
   type PetDisplayCacheEntry,
@@ -74,6 +75,7 @@ export function PetOverlay() {
   const refreshGenerationRef = useRef(0);
   const petEnabledRef = useRef(false);
   const listenersReadyRef = useRef(false);
+  const hitSyncRafRef = useRef<number | null>(null);
 
   const syncHitRegions = useCallback((force = false) => {
     if (!petEnabledRef.current || document.hidden) {
@@ -111,6 +113,19 @@ export function PetOverlay() {
       console.debug('Desktop pet hit-regions sync skipped:', error);
     });
   }, []);
+
+  const scheduleHitRegionsSync = useCallback((force = true) => {
+    if (!petEnabledRef.current || document.hidden) {
+      return;
+    }
+    if (hitSyncRafRef.current !== null) {
+      window.cancelAnimationFrame(hitSyncRafRef.current);
+    }
+    hitSyncRafRef.current = window.requestAnimationFrame(() => {
+      hitSyncRafRef.current = null;
+      syncHitRegions(force);
+    });
+  }, [syncHitRegions]);
 
   const refreshRunnerRef = useRef<ReturnType<typeof createSingleFlightRefreshRunner> | null>(null);
   if (!refreshRunnerRef.current) {
@@ -199,6 +214,22 @@ export function PetOverlay() {
     return refreshRunnerRef.current?.trigger() ?? Promise.resolve();
   }, []);
 
+  const generationRefreshTriggerRef = useRef<ReturnType<typeof createGenerationDedupedTrigger> | null>(
+    null,
+  );
+  if (!generationRefreshTriggerRef.current) {
+    generationRefreshTriggerRef.current = createGenerationDedupedTrigger({
+      getGeneration: () => refreshGenerationRef.current,
+      trigger: () => {
+        void refreshRunnerRef.current?.trigger();
+      },
+    });
+  }
+
+  const triggerInitialRefreshForGeneration = useCallback(() => {
+    generationRefreshTriggerRef.current?.triggerOnceForCurrentGeneration();
+  }, []);
+
   // Register event listeners FIRST before reading authoritative enabled state
   // and triggering initial refresh so startup events cannot be missed.
   useEffect(() => {
@@ -225,7 +256,7 @@ export function PetOverlay() {
             setIsHoveringCat(false);
           },
           onTriggerRefresh: () => {
-            void refresh();
+            triggerInitialRefreshForGeneration();
           },
           onScheduleReactState: setPetEnabled,
         });
@@ -248,13 +279,22 @@ export function PetOverlay() {
 
       const userMovedUnlisten = await listen<boolean>('pet-window-user-moved', (event) => {
         petWindowMovedRef.current = Boolean(event.payload);
-        syncHitRegions(true);
+        scheduleHitRegionsSync(true);
       });
       if (cancelled) {
         userMovedUnlisten();
         return;
       }
       unlisteners.push(userMovedUnlisten);
+
+      const layoutChangedUnlisten = await listen('pet-window-layout-changed', () => {
+        scheduleHitRegionsSync(true);
+      });
+      if (cancelled) {
+        layoutChangedUnlisten();
+        return;
+      }
+      unlisteners.push(layoutChangedUnlisten);
 
       const eventNames = [
         'native-session-updated',
@@ -306,9 +346,13 @@ export function PetOverlay() {
       cancelled = true;
       listenersReadyRef.current = false;
       refreshGenerationRef.current += 1;
+      if (hitSyncRafRef.current !== null) {
+        window.cancelAnimationFrame(hitSyncRafRef.current);
+        hitSyncRafRef.current = null;
+      }
       unlisteners.forEach((unlisten) => unlisten());
     };
-  }, [refresh, syncHitRegions]);
+  }, [refresh, scheduleHitRegionsSync, triggerInitialRefreshForGeneration]);
 
   useEffect(() => {
     petEnabledRef.current = petEnabled;
@@ -328,7 +372,7 @@ export function PetOverlay() {
       return;
     }
 
-    void refresh();
+    triggerInitialRefreshForGeneration();
     refreshTimerRef.current = window.setInterval(() => {
       void refresh();
     }, REFRESH_INTERVAL_MS);
@@ -339,7 +383,7 @@ export function PetOverlay() {
         refreshTimerRef.current = null;
       }
     };
-  }, [listenersReady, petEnabled, refresh]);
+  }, [listenersReady, petEnabled, refresh, triggerInitialRefreshForGeneration]);
 
   useEffect(() => {
     const handleVisibilityChange = () => {
@@ -350,14 +394,19 @@ export function PetOverlay() {
       if (hidden) {
         setIsHoveringCat(false);
       } else if (petEnabledRef.current) {
-        syncHitRegions(true);
+        scheduleHitRegionsSync(true);
       }
     };
+    const handleWindowResize = () => {
+      scheduleHitRegionsSync(true);
+    };
     document.addEventListener('visibilitychange', handleVisibilityChange);
+    window.addEventListener('resize', handleWindowResize);
     return () => {
       document.removeEventListener('visibilitychange', handleVisibilityChange);
+      window.removeEventListener('resize', handleWindowResize);
     };
-  }, [syncHitRegions]);
+  }, [scheduleHitRegionsSync]);
 
   const notifications = useMemo(
     () => buildPetNotifications(sessions, readIds),
@@ -405,12 +454,12 @@ export function PetOverlay() {
     })
       .then(() => {
         // Re-sync hit rects after the native window & webview finish resizing.
-        window.requestAnimationFrame(() => syncHitRegions(true));
+        scheduleHitRegionsSync(true);
       })
       .catch((error) => {
         console.debug('Desktop pet resize skipped:', error);
       });
-  }, [petEnabled, syncHitRegions]);
+  }, [petEnabled, scheduleHitRegionsSync, syncHitRegions]);
 
   useEffect(() => {
     if (!petEnabled) {

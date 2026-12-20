@@ -282,6 +282,35 @@ export function applyPetEnabledTransition(params: {
   onScheduleReactState(nextEnabled);
 }
 
+/**
+ * Deduplicates initial refresh triggers per visibility generation so a normal
+ * `false -> true` toggle (where both the event listener and React effect fire)
+ * issues only ONE refresh while a React-batched `false -> true` toggle still
+ * triggers immediately.
+ */
+export function createGenerationDedupedTrigger(params: {
+  getGeneration: () => number;
+  trigger: () => void;
+}) {
+  let lastTriggeredGeneration = -1;
+
+  const triggerOnceForCurrentGeneration = () => {
+    const generation = params.getGeneration();
+    if (lastTriggeredGeneration === generation) {
+      return false;
+    }
+    lastTriggeredGeneration = generation;
+    params.trigger();
+    return true;
+  };
+
+  const reset = () => {
+    lastTriggeredGeneration = -1;
+  };
+
+  return { triggerOnceForCurrentGeneration, reset };
+}
+
 export async function hydrateNativeSessionDisplayWithGuard(params: {
   session: NativeSessionSummary;
   displayCache: Map<string, PetDisplayCacheEntry>;

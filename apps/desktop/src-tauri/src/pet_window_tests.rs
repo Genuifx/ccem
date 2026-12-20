@@ -406,6 +406,7 @@ mod size_tests {
         let mut session = PetDragSession {
             start_frame: Some(idle_frame),
             started_at: t0,
+            epoch: 1,
         };
         // Programmatic shift deduction keeps net user displacement at 0pt -> NOT a user drag!
         adjust_drag_start_for_programmatic_shift(
@@ -431,6 +432,65 @@ mod size_tests {
             Some(dragged_frame),
             PET_DRAG_MOVE_THRESHOLD_PT,
         ));
+    }
+
+    #[test]
+    fn drag_coordinator_atomically_hands_off_deferred_resize_and_drops_stale_epoch() {
+        let t0 = Instant::now();
+        let idle_frame = PetHitRect {
+            left: 1616.0,
+            right: 1892.0,
+            top: 776.0,
+            bottom: 1052.0,
+        };
+        let dragged_frame = PetHitRect {
+            left: 300.0,
+            right: 576.0,
+            top: 1200.0,
+            bottom: 1476.0,
+        };
+
+        let mut coordinator = PetDragCoordinator::default();
+        // Not dragging -> resize runs immediately (not deferred).
+        assert!(!coordinator.defer_resize_if_dragging(388.0, 276.0, Some(false), 1));
+
+        // Start drag on epoch 1 -> subsequent bubble resizes are deferred with epoch 1.
+        coordinator.start_drag(Some(idle_frame), 1, t0);
+        assert!(coordinator.is_dragging());
+        assert!(coordinator.defer_resize_if_dragging(388.0, 276.0, Some(false), 1));
+        // Latest deferred resize overwrites earlier pending resize atomically.
+        assert!(coordinator.defer_resize_if_dragging(276.0, 276.0, Some(false), 1));
+
+        // Complete drag on same epoch 1 with zero user movement -> user_moved=false, flushes latest pending resize.
+        let outcome = coordinator.complete_drag(Some(idle_frame), 1, true);
+        assert!(!coordinator.is_dragging());
+        assert!(!outcome.user_moved);
+        assert_eq!(
+            outcome.flush_resize,
+            Some(PendingPetResize {
+                width: 276.0,
+                height: 276.0,
+                preserve_position: Some(false),
+                epoch: 1,
+            })
+        );
+
+        // Stale-epoch handoff: drag + deferred resize started on epoch 1, then rapid
+        // disable -> re-enable bumps epoch to 3 -> stale pending resize MUST be dropped!
+        coordinator.start_drag(Some(idle_frame), 1, t0);
+        assert!(coordinator.defer_resize_if_dragging(388.0, 276.0, Some(false), 1));
+        let stale = coordinator.complete_drag(Some(dragged_frame), 3, true);
+        assert!(!stale.user_moved);
+        assert_eq!(stale.flush_resize, None);
+
+        // cancel_all() on disable clears active drag and pending resize cleanly.
+        coordinator.start_drag(Some(idle_frame), 3, t0);
+        assert!(coordinator.defer_resize_if_dragging(388.0, 276.0, Some(false), 3));
+        coordinator.cancel_all();
+        assert!(!coordinator.is_dragging());
+        let after_cancel = coordinator.complete_drag(Some(dragged_frame), 3, true);
+        assert!(!after_cancel.user_moved);
+        assert_eq!(after_cancel.flush_resize, None);
     }
 
     #[test]

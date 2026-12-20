@@ -392,3 +392,121 @@ for (const stallStage of ['list', 'preview', 'summary']) {
     assert.deepEqual(sessions, ['Batched gen 3']);
   });
 }
+
+test('createGenerationDedupedTrigger avoids duplicate refresh on normal false->true while preserving batched false->true', async () => {
+  const { applyPetEnabledTransition, createGenerationDedupedTrigger } = await importPetInteraction();
+
+  let enabled = true;
+  let generation = 1;
+  let triggerCount = 0;
+
+  const deduped = createGenerationDedupedTrigger({
+    getGeneration: () => generation,
+    trigger: () => {
+      triggerCount += 1;
+    },
+  });
+
+  // Normal disable -> re-enable: event listener fires first, then React useEffect runs on same generation.
+  applyPetEnabledTransition({
+    nextEnabled: false,
+    listenersReady: true,
+    onEnabledRefChange: (v) => { enabled = v; },
+    onBumpGeneration: () => { generation += 1; },
+    onDisableCleanup: () => {},
+    onTriggerRefresh: () => { deduped.triggerOnceForCurrentGeneration(); },
+    onScheduleReactState: () => {},
+  });
+  applyPetEnabledTransition({
+    nextEnabled: true,
+    listenersReady: true,
+    onEnabledRefChange: (v) => { enabled = v; },
+    onBumpGeneration: () => { generation += 1; },
+    onDisableCleanup: () => {},
+    onTriggerRefresh: () => { deduped.triggerOnceForCurrentGeneration(); },
+    onScheduleReactState: () => {},
+  });
+  // React effect runs after state commit for the same generation -> MUST deduplicate!
+  deduped.triggerOnceForCurrentGeneration();
+
+  assert.equal(enabled, true);
+  assert.equal(triggerCount, 1);
+
+  // Batched false -> true without React effect -> MUST still fire once!
+  for (const nextEnabled of [false, true]) {
+    applyPetEnabledTransition({
+      nextEnabled,
+      listenersReady: true,
+      onEnabledRefChange: (v) => { enabled = v; },
+      onBumpGeneration: () => { generation += 1; },
+      onDisableCleanup: () => {},
+      onTriggerRefresh: () => { deduped.triggerOnceForCurrentGeneration(); },
+      onScheduleReactState: () => {},
+    });
+  }
+  assert.equal(triggerCount, 2);
+});
+
+test('deferred drag resize resyncs cat and bubble hit regions bidirectionally (276->388 and 388->276)', async () => {
+  const { hitTestPetOverlay } = await importPetInteraction();
+
+  const idleCatRect = { left: 88, right: 174, top: 142.36, bottom: 250.36, width: 86, height: 108 };
+  const expandedCatRect = { left: 200, right: 286, top: 142.36, bottom: 250.36, width: 86, height: 108 };
+  const expandedBubbleRect = { left: 12, right: 196, top: 132, bottom: 168, width: 184, height: 36 };
+
+  // Simulate frontend layout state and backend cached hit regions.
+  let windowWidth = 276;
+  let hasBubble = false;
+  let syncedRegions = { catRect: idleCatRect, bubbleRects: [], dismissRects: [] };
+
+  const syncRegionsFromCurrentViewport = () => {
+    if (windowWidth === 388 && hasBubble) {
+      syncedRegions = { catRect: expandedCatRect, bubbleRects: [expandedBubbleRect], dismissRects: [] };
+    } else if (windowWidth === 276 && !hasBubble) {
+      syncedRegions = { catRect: idleCatRect, bubbleRects: [], dismissRects: [] };
+    } else {
+      // Deferred resize has not yet resized native window -> DOM still reflects old viewport width!
+      syncedRegions = {
+        catRect: windowWidth === 276 ? idleCatRect : expandedCatRect,
+        bubbleRects: hasBubble && windowWidth === 388 ? [expandedBubbleRect] : [],
+        dismissRects: [],
+      };
+    }
+  };
+
+  // Direction 1: 276 -> 388 (idle drag + bubble appears -> resize deferred -> early sync sees 276).
+  hasBubble = true;
+  syncRegionsFromCurrentViewport();
+  assert.deepEqual(syncedRegions.catRect, idleCatRect);
+
+  // Mouse release flushes deferred resize to 388 and emits `pet-window-layout-changed` / `resize`.
+  windowWidth = 388;
+  syncRegionsFromCurrentViewport();
+  assert.deepEqual(
+    hitTestPetOverlay({ point: { x: 243, y: 196 }, ...syncedRegions, isDragging: false }),
+    { hoveringCat: true, hoveringInteractive: true },
+  );
+  // Old idle cat transparent pixel at (131, 210) (below the single bubble at y:132..168) MUST now be click-through!
+  assert.deepEqual(
+    hitTestPetOverlay({ point: { x: 131, y: 210 }, ...syncedRegions, isDragging: false }),
+    { hoveringCat: false, hoveringInteractive: false },
+  );
+
+  // Direction 2: 388 -> 276 (bubble disappears while dragging -> resize deferred -> early sync sees 388).
+  hasBubble = false;
+  syncRegionsFromCurrentViewport();
+  assert.deepEqual(syncedRegions.catRect, expandedCatRect);
+
+  // Mouse release flushes deferred resize to 276 and emits `pet-window-layout-changed` / `resize`.
+  windowWidth = 276;
+  syncRegionsFromCurrentViewport();
+  assert.deepEqual(
+    hitTestPetOverlay({ point: { x: 131, y: 196 }, ...syncedRegions, isDragging: false }),
+    { hoveringCat: true, hoveringInteractive: true },
+  );
+  // Old expanded cat position at (243, 196) is outside the idle 276 cat silhouette -> MUST be click-through!
+  assert.deepEqual(
+    hitTestPetOverlay({ point: { x: 243, y: 196 }, ...syncedRegions, isDragging: false }),
+    { hoveringCat: false, hoveringInteractive: false },
+  );
+});
