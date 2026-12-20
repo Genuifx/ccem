@@ -247,6 +247,41 @@ export function createSingleFlightRefreshRunner(params: {
   return { trigger, clearQueue };
 }
 
+/**
+ * Synchronously processes `pet-window-enabled-changed` so rapid `false -> true`
+ * events batched by React within a single render frame still clear stale state
+ * on disable and immediately enqueue a fresh generation refresh on re-enable
+ * without relying on React state diffing to re-fire effects.
+ */
+export function applyPetEnabledTransition(params: {
+  nextEnabled: boolean;
+  listenersReady: boolean;
+  onEnabledRefChange: (enabled: boolean) => void;
+  onBumpGeneration: () => void;
+  onDisableCleanup: () => void;
+  onTriggerRefresh: () => void;
+  onScheduleReactState: (enabled: boolean) => void;
+}): void {
+  const {
+    nextEnabled,
+    listenersReady,
+    onEnabledRefChange,
+    onBumpGeneration,
+    onDisableCleanup,
+    onTriggerRefresh,
+    onScheduleReactState,
+  } = params;
+
+  onEnabledRefChange(nextEnabled);
+  onBumpGeneration();
+  if (!nextEnabled) {
+    onDisableCleanup();
+  } else if (listenersReady) {
+    onTriggerRefresh();
+  }
+  onScheduleReactState(nextEnabled);
+}
+
 export async function hydrateNativeSessionDisplayWithGuard(params: {
   session: NativeSessionSummary;
   displayCache: Map<string, PetDisplayCacheEntry>;

@@ -386,6 +386,54 @@ mod size_tests {
     }
 
     #[test]
+    fn drag_session_ignores_programmatic_bubble_expansion_shift() {
+        let t0 = Instant::now();
+        // Idle 276x276 cat at (1616, 776) -> right edge 1892.
+        let idle_frame = PetHitRect {
+            left: 1616.0,
+            right: 1892.0,
+            top: 776.0,
+            bottom: 1052.0,
+        };
+        // Bubble arrives -> expands leftwards to 388x276 at (1504, 776) (dx = -112pt, right edge unchanged).
+        let expanded_frame = PetHitRect {
+            left: 1504.0,
+            right: 1892.0,
+            top: 776.0,
+            bottom: 1052.0,
+        };
+
+        let mut session = PetDragSession {
+            start_frame: Some(idle_frame),
+            started_at: t0,
+        };
+        // Programmatic shift deduction keeps net user displacement at 0pt -> NOT a user drag!
+        adjust_drag_start_for_programmatic_shift(
+            &mut session,
+            expanded_frame.left - idle_frame.left,
+            expanded_frame.top - idle_frame.top,
+        );
+        assert!(!did_frame_move(
+            session.start_frame,
+            Some(expanded_frame),
+            PET_DRAG_MOVE_THRESHOLD_PT,
+        ));
+
+        // Real user drag of +200pt after programmatic expansion IS still detected.
+        let dragged_frame = PetHitRect {
+            left: expanded_frame.left - 200.0,
+            right: expanded_frame.right - 200.0,
+            top: expanded_frame.top - 50.0,
+            bottom: expanded_frame.bottom - 50.0,
+        };
+        assert!(did_frame_move(
+            session.start_frame,
+            Some(dragged_frame),
+            PET_DRAG_MOVE_THRESHOLD_PT,
+        ));
+    }
+
+    #[test]
     fn macos_drag_finishes_only_when_left_button_releases_and_monitor_exit_is_race_free() {
         assert!(!should_finish_macos_drag(true, Duration::from_millis(50)));
         assert!(!should_finish_macos_drag(true, Duration::from_secs(5)));

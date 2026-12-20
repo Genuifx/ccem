@@ -119,9 +119,29 @@ struct PetDragSession {
     started_at: Instant,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct PendingPetResize {
+    width: f64,
+    height: f64,
+    preserve_position: Option<bool>,
+}
+
 #[derive(Debug, Clone, Copy)]
 struct ProgrammaticMoveWindow {
     expires_at: Instant,
+}
+
+fn adjust_drag_start_for_programmatic_shift(
+    session: &mut PetDragSession,
+    dx: f64,
+    dy: f64,
+) {
+    if let Some(frame) = session.start_frame.as_mut() {
+        frame.left += dx;
+        frame.right += dx;
+        frame.top += dy;
+        frame.bottom += dy;
+    }
 }
 
 fn did_frame_move(
@@ -301,6 +321,16 @@ fn pet_drag_session_slot() -> &'static Mutex<Option<PetDragSession>> {
     DRAG.get_or_init(|| Mutex::new(None))
 }
 
+fn pending_pet_resize_slot() -> &'static Mutex<Option<PendingPetResize>> {
+    static PENDING_RESIZE: OnceLock<Mutex<Option<PendingPetResize>>> = OnceLock::new();
+    PENDING_RESIZE.get_or_init(|| Mutex::new(None))
+}
+
+fn pet_window_moved_event_count() -> &'static AtomicU64 {
+    static COUNT: AtomicU64 = AtomicU64::new(0);
+    &COUNT
+}
+
 fn programmatic_move_slot() -> &'static Mutex<Option<ProgrammaticMoveWindow>> {
     static MOVE_GUARD: OnceLock<Mutex<Option<ProgrammaticMoveWindow>>> = OnceLock::new();
     MOVE_GUARD.get_or_init(|| Mutex::new(None))
@@ -324,6 +354,25 @@ fn set_cached_pet_window_logical_frame(rect: PetHitRect) {
         *slot = Some(rect);
     }
     PET_HIT_GEOMETRY_VERSION.fetch_add(1, Ordering::SeqCst);
+}
+
+fn adjust_active_drag_start_for_programmatic_rect(
+    previous: Option<PetHitRect>,
+    next: PetHitRect,
+) {
+    if !PET_DRAGGING.load(Ordering::SeqCst) {
+        return;
+    }
+    let Some(prev) = previous else {
+        return;
+    };
+    let dx = next.left - prev.left;
+    let dy = next.top - prev.top;
+    if let Ok(mut slot) = pet_drag_session_slot().lock() {
+        if let Some(session) = slot.as_mut() {
+            adjust_drag_start_for_programmatic_shift(session, dx, dy);
+        }
+    }
 }
 
 fn mark_pet_user_moved_and_notify(app: &AppHandle) {
@@ -387,6 +436,27 @@ fn finish_pet_drag(app: &AppHandle) {
     if let Some(session) = session {
         if did_frame_move(session.start_frame, after_frame, PET_DRAG_MOVE_THRESHOLD_PT) {
             mark_pet_user_moved_and_notify(app);
+        }
+    }
+
+    // Flush any programmatic bubble resize that arrived while the user was
+    // holding/dragging the cat, using the finalized `is_pet_user_moved()` state.
+    let pending_resize = pending_pet_resize_slot()
+        .lock()
+        .ok()
+        .and_then(|mut guard| guard.take());
+    if let Some(pending) = pending_resize {
+        if is_pet_enabled() {
+            if let Some(window) = app.get_webview_window(PET_WINDOW_LABEL) {
+                let preserve = pending.preserve_position.unwrap_or(false) || is_pet_user_moved();
+                let _ = resize_and_position_pet_window(
+                    app,
+                    &window,
+                    pending.width,
+                    pending.height,
+                    preserve,
+                );
+            }
         }
     }
 }
@@ -647,6 +717,9 @@ pub fn hide_pet_window(app: &AppHandle) -> Result<(), String> {
     if let Ok(mut slot) = pet_drag_session_slot().lock() {
         *slot = None;
     }
+    if let Ok(mut slot) = pending_pet_resize_slot().lock() {
+        *slot = None;
+    }
     PET_VISIBILITY_EPOCH.fetch_add(1, Ordering::SeqCst);
     PET_HIT_GEOMETRY_VERSION.fetch_add(1, Ordering::SeqCst);
     if let Ok(mut policy) = recovery_policy().lock() {
@@ -710,6 +783,7 @@ pub fn handle_pet_window_event(window: &tauri::Window, event: &WindowEvent) {
 
     match event {
         WindowEvent::Moved(_) => {
+            let count = pet_window_moved_event_count().fetch_add(1, Ordering::SeqCst) + 1;
             let previous = pet_window_logical_frame_slot()
                 .lock()
                 .ok()
@@ -724,8 +798,17 @@ pub fn handle_pet_window_event(window: &tauri::Window, event: &WindowEvent) {
             } else {
                 schedule_pet_window_logical_frame_refresh(&pet_window);
             }
-            if classify_pet_window_moved(previous, current, programmatic, Instant::now()) {
+            if !PET_DRAGGING.load(Ordering::SeqCst)
+                && classify_pet_window_moved(previous, current, programmatic, Instant::now())
+            {
                 mark_pet_user_moved_and_notify(app);
+            }
+            if std::env::var_os("CCEM_PET_DEBUG_EVENTS").is_some() {
+                eprintln!(
+                    "[pet-window] moved event #{count} frame={current:?} dragging={} user_moved={}",
+                    PET_DRAGGING.load(Ordering::SeqCst),
+                    is_pet_user_moved()
+                );
             }
         }
         WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => {
@@ -832,6 +915,18 @@ pub fn resize_pet_window(
     height: f64,
     preserve_position: Option<bool>,
 ) -> Result<(), String> {
+    if PET_DRAGGING.load(Ordering::SeqCst) {
+        // Defer bubble resize while the user is holding/dragging the cat so
+        // programmatic left-edge expansion cannot contaminate drag displacement.
+        if let Ok(mut slot) = pending_pet_resize_slot().lock() {
+            *slot = Some(PendingPetResize {
+                width,
+                height,
+                preserve_position,
+            });
+        }
+        return Ok(());
+    }
     let Some(window) = app.get_webview_window(PET_WINDOW_LABEL) else {
         return Ok(());
     };
@@ -1199,7 +1294,8 @@ fn apply_pet_window_macos_behavior(
             ns_window.setOpaque(false);
         }
         ns_window.setAcceptsMouseMovedEvents(true);
-        ns_window.setDelegate(None);
+        // Preserve tao's native NSWindowDelegate so macOS delivers
+        // WindowEvent::Moved / Resized / ScaleFactorChanged to handle_pet_window_event.
         ns_window.setLevel(NSStatusWindowLevel);
         if order_front && is_pet_epoch_active(expected_epoch) {
             unsafe {
@@ -1391,14 +1487,45 @@ fn read_pet_window_logical_frame_sync(window: &WebviewWindow) -> Option<PetHitRe
     }
 }
 
-/// Queue a FIFO main-thread refresh AFTER any asynchronous `set_position` /
-/// `setFrameTopLeftPoint` call so the cached Quartz frame always reflects the
-/// post-move window bounds even when invoked from the main thread.
+/// Always enqueues `task` onto the tail of macOS's FIFO GCD main queue — even
+/// when already executing on the main thread — unlike `run_on_main_thread`,
+/// which runs synchronously on the main thread and would race ahead of tao's
+/// `DispatchQueue::main().exec_async(setFrameTopLeftPoint)`.
+#[cfg(target_os = "macos")]
+fn dispatch_async_on_macos_main_queue<F>(task: F)
+where
+    F: FnOnce() + Send + 'static,
+{
+    #[repr(C)]
+    struct DispatchQueue {
+        _private: [u8; 0],
+    }
+    extern "C" {
+        static _dispatch_main_q: DispatchQueue;
+        fn dispatch_async_f(
+            queue: *const DispatchQueue,
+            context: *mut std::ffi::c_void,
+            work: extern "C" fn(*mut std::ffi::c_void),
+        );
+    }
+    extern "C" fn trampoline<F: FnOnce()>(ctx: *mut std::ffi::c_void) {
+        let boxed = unsafe { Box::from_raw(ctx.cast::<F>()) };
+        boxed();
+    }
+    let ctx = Box::into_raw(Box::new(task)).cast::<std::ffi::c_void>();
+    unsafe {
+        dispatch_async_f(&_dispatch_main_q, ctx, trampoline::<F>);
+    }
+}
+
+/// Queue a strictly asynchronous FIFO main-queue refresh AFTER any `tao`
+/// `set_position` (`DispatchQueue::main().exec_async(setFrameTopLeftPoint)`) so
+/// the cached Quartz frame always reflects the committed post-move window bounds.
 fn schedule_pet_window_logical_frame_refresh(window: &WebviewWindow) {
     #[cfg(target_os = "macos")]
     {
         let window_for_main = window.clone();
-        let _ = window.run_on_main_thread(move || {
+        dispatch_async_on_macos_main_queue(move || {
             if let Ok(rect) = read_pet_window_quartz_frame_on_main_thread(&window_for_main) {
                 set_cached_pet_window_logical_frame(rect);
             }
@@ -1785,14 +1912,20 @@ fn position_pet_window_on_monitor(
         window
             .set_position(tauri::Position::Logical(next_position))
             .map_err(|e| format!("position pet window: {e}"))?;
-        // Pre-populate expected Quartz target rect and follow up with a FIFO
-        // main-queue readback after tao's async setFrameTopLeftPoint completes.
-        set_cached_pet_window_logical_frame(PetHitRect {
+        let previous = pet_window_logical_frame_slot()
+            .lock()
+            .ok()
+            .and_then(|guard| *guard);
+        let next_rect = PetHitRect {
             left: next_position.x,
             right: next_position.x + window_width,
             top: next_position.y,
             bottom: next_position.y + window_height,
-        });
+        };
+        adjust_active_drag_start_for_programmatic_rect(previous, next_rect);
+        // Pre-populate expected Quartz target rect and follow up with a true
+        // async GCD main-queue readback strictly FIFO after tao's setFrameTopLeftPoint.
+        set_cached_pet_window_logical_frame(next_rect);
         schedule_pet_window_logical_frame_refresh(window);
     }
 

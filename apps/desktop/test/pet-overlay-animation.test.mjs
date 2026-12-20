@@ -207,6 +207,8 @@ test('desktop pet keeps idle cat visible when enabled, hides bubbles when empty,
   assert.match(overlaySource, /pet-cat-hover-changed/);
   assert.match(overlaySource, /pet-window-user-moved/);
   assert.match(overlaySource, /collectVisibleInteractiveRect/);
+  assert.match(overlaySource, /applyPetEnabledTransition/);
+  assert.match(overlaySource, /listenersReadyRef/);
   assert.match(overlaySource, /refreshGenerationRef/);
   assert.match(overlaySource, /setSessions\(\[\]\)/);
   assert.doesNotMatch(overlaySource, /CURSOR_HIT_TEST_INTERVAL_MS/);
@@ -217,7 +219,7 @@ test('desktop pet keeps idle cat visible when enabled, hides bubbles when empty,
   assert.match(bubbleSource, /data-pet-interactive="bubble"/);
   assert.match(bubbleSource, /data-pet-interactive="bubble-dismiss"/);
 
-  // P1-1, P1-2, P1-3, P2-2, P2-4 & Hardening #2: epoch-scoped recovery, cancellable main-thread dispatch, atomic show, native hit-test monitor, desktop-pet window events, Windows physical positioning
+  // P1-1, P1-2, P1-3, P2-2, P2-4 & Hardening #2: epoch-scoped recovery, cancellable main-thread dispatch, atomic show, native hit-test monitor, desktop-pet window events, async GCD refresh, intact NSWindowDelegate, drag resize deferral, Windows physical positioning
   assert.match(petWindowSource, /index\.html\?window=desktop-pet/);
   assert.match(petWindowSource, /PET_VISIBILITY_EPOCH/);
   assert.match(petWindowSource, /is_pet_epoch_active/);
@@ -231,7 +233,10 @@ test('desktop pet keeps idle cat visible when enabled, hides bubbles when empty,
   assert.match(petWindowSource, /macos_is_left_mouse_button_down/);
   assert.match(petWindowSource, /hit_test_pet_overlay_regions/);
   assert.match(petWindowSource, /handle_pet_window_event/);
+  assert.match(petWindowSource, /dispatch_async_on_macos_main_queue/);
   assert.match(petWindowSource, /schedule_pet_window_logical_frame_refresh/);
+  assert.match(petWindowSource, /PendingPetResize/);
+  assert.doesNotMatch(petWindowSource, /setDelegate\(None\)/);
   assert.match(petWindowSource, /monitor_bottom_right_physical_position/);
   assert.match(petWindowSource, /PET_USER_MOVED/);
   assert.match(petWindowSource, /set_pet_window_user_moved/);

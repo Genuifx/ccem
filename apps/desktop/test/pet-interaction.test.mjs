@@ -275,4 +275,120 @@ for (const stallStage of ['list', 'preview', 'summary']) {
     assert.equal(iterationCount, 2);
     assert.deepEqual(committedTitles, ['Title gen 3']);
   });
+
+  test(`applyPetEnabledTransition refreshes immediately when React batches false->true during ${stallStage}`, async () => {
+    const {
+      applyPetEnabledTransition,
+      createSingleFlightRefreshRunner,
+      hydrateNativeSessionDisplayWithGuard,
+    } = await importPetInteraction();
+
+    let enabled = true;
+    let generation = 1;
+    let reactCommittedEnabled = true;
+    let reactScheduledValues = [];
+    let sessions = ['stale-bubble'];
+    let iterationCount = 0;
+    const gate = deferred();
+    const displayCache = new Map();
+
+    const makeSession = (gen) => ({
+      runtime_id: `rt-batch-${gen}`,
+      provider: 'codex',
+      transport: 'native_sdk',
+      provider_session_id: `p-batch-${gen}`,
+      display_title: null,
+      initial_user_prompt: null,
+      project_dir: '/tmp/demo',
+      env_name: 'official',
+      perm_mode: 'dev',
+      runtime_perm_mode: null,
+      effort: null,
+      status: 'running',
+      created_at: '2026-12-20T00:00:00Z',
+      updated_at: `2026-12-20T00:0${gen}:00Z`,
+      is_active: true,
+      last_event_seq: gen,
+      can_handoff_to_terminal: true,
+      last_error: null,
+    });
+
+    const runner = createSingleFlightRefreshRunner({
+      isEnabled: () => enabled,
+      getGeneration: () => generation,
+      runIteration: async (shouldContinue) => {
+        iterationCount += 1;
+        const myGen = generation;
+        if (stallStage === 'list' && iterationCount === 1) {
+          await gate.promise;
+        }
+        if (!shouldContinue()) {
+          return;
+        }
+        const hydrated = await hydrateNativeSessionDisplayWithGuard({
+          session: makeSession(myGen),
+          displayCache,
+          shouldContinue,
+          fetchPreview: async () => {
+            if (stallStage === 'preview' && iterationCount === 1) {
+              await gate.promise;
+            }
+            return { events: [] };
+          },
+          fetchSummary: async () => {
+            if (stallStage === 'summary' && iterationCount === 1) {
+              await gate.promise;
+            }
+            return { ...makeSession(myGen), initial_user_prompt: `Batched gen ${myGen}` };
+          },
+        });
+        if (!shouldContinue()) {
+          return;
+        }
+        sessions = [hydrated.title];
+      },
+    });
+
+    // Gen-1 refresh stalls in-flight.
+    const firstTrigger = runner.trigger();
+    await Promise.resolve();
+
+    // Deliver BOTH `false` and `true` in the SAME synchronous turn (React batches
+    // setPetEnabled(false) + setPetEnabled(true) so useEffect([petEnabled]) NEVER re-runs!).
+    for (const nextEnabled of [false, true]) {
+      applyPetEnabledTransition({
+        nextEnabled,
+        listenersReady: true,
+        onEnabledRefChange: (value) => {
+          enabled = value;
+        },
+        onBumpGeneration: () => {
+          generation += 1;
+        },
+        onDisableCleanup: () => {
+          runner.clearQueue();
+          sessions = [];
+        },
+        onTriggerRefresh: () => {
+          void runner.trigger();
+        },
+        onScheduleReactState: (value) => {
+          reactScheduledValues.push(value);
+        },
+      });
+    }
+
+    // Simulate React batching: final state equals previous committed state (true === true),
+    // so React effect does NOT fire!
+    const finalReactState = reactScheduledValues.at(-1);
+    assert.equal(finalReactState, reactCommittedEnabled);
+    assert.deepEqual(sessions, []);
+
+    // Release gen-1 stalled RPC -> gen-3 MUST still execute immediately via synchronous trigger!
+    gate.resolve();
+    await firstTrigger;
+
+    assert.equal(iterationCount, 2);
+    assert.deepEqual(sessions, ['Batched gen 3']);
+  });
 }

@@ -4,6 +4,7 @@ import { listen } from '@tauri-apps/api/event';
 import { PetBubble } from '@/components/pet-overlay/PetBubble';
 import { PetOverlayCat } from '@/components/pet-overlay/PetOverlayCat';
 import {
+  applyPetEnabledTransition,
   collectVisibleInteractiveRect,
   createSingleFlightRefreshRunner,
   hydrateNativeSessionDisplayWithGuard,
@@ -72,6 +73,7 @@ export function PetOverlay() {
   const displayCacheRef = useRef<Map<string, PetDisplayCacheEntry>>(new Map());
   const refreshGenerationRef = useRef(0);
   const petEnabledRef = useRef(false);
+  const listenersReadyRef = useRef(false);
 
   const syncHitRegions = useCallback((force = false) => {
     if (!petEnabledRef.current || document.hidden) {
@@ -207,16 +209,26 @@ export function PetOverlay() {
     const setup = async () => {
       const enabledUnlisten = await listen<boolean>('pet-window-enabled-changed', (event) => {
         enabledEventReceived = true;
-        const nextEnabled = Boolean(event.payload);
-        petEnabledRef.current = nextEnabled;
-        refreshGenerationRef.current += 1;
-        if (!nextEnabled) {
-          refreshRunnerRef.current?.clearQueue();
-          lastHitRegionsSignatureRef.current = null;
-          setSessions([]);
-          setIsHoveringCat(false);
-        }
-        setPetEnabled(nextEnabled);
+        applyPetEnabledTransition({
+          nextEnabled: Boolean(event.payload),
+          listenersReady: listenersReadyRef.current,
+          onEnabledRefChange: (enabled) => {
+            petEnabledRef.current = enabled;
+          },
+          onBumpGeneration: () => {
+            refreshGenerationRef.current += 1;
+          },
+          onDisableCleanup: () => {
+            refreshRunnerRef.current?.clearQueue();
+            lastHitRegionsSignatureRef.current = null;
+            setSessions([]);
+            setIsHoveringCat(false);
+          },
+          onTriggerRefresh: () => {
+            void refresh();
+          },
+          onScheduleReactState: setPetEnabled,
+        });
       });
       if (cancelled) {
         enabledUnlisten();
@@ -283,6 +295,7 @@ export function PetOverlay() {
       }
 
       if (!cancelled) {
+        listenersReadyRef.current = true;
         setListenersReady(true);
       }
     };
@@ -291,6 +304,7 @@ export function PetOverlay() {
 
     return () => {
       cancelled = true;
+      listenersReadyRef.current = false;
       refreshGenerationRef.current += 1;
       unlisteners.forEach((unlisten) => unlisten());
     };
