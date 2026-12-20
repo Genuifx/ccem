@@ -76,6 +76,7 @@ export function PetOverlay() {
   const petEnabledRef = useRef(false);
   const listenersReadyRef = useRef(false);
   const hitSyncRafRef = useRef<number | null>(null);
+  const sizeSyncRafRef = useRef<number | null>(null);
 
   const syncHitRegions = useCallback((force = false) => {
     if (!petEnabledRef.current || document.hidden) {
@@ -126,6 +127,54 @@ export function PetOverlay() {
       syncHitRegions(force);
     });
   }, [syncHitRegions]);
+
+  const syncPetWindowSize = useCallback((force = false) => {
+    if (!petEnabledRef.current) {
+      return;
+    }
+
+    const content = petOverlayContentRef.current;
+    if (!content) {
+      return;
+    }
+
+    const rect = content.getBoundingClientRect();
+    const width = Math.ceil(rect.width + PET_OVERLAY_WINDOW_PADDING * 2);
+    const height = Math.ceil(rect.height + PET_OVERLAY_WINDOW_PADDING * 2);
+    const lastSize = lastPetWindowSizeRef.current;
+
+    if (!force && lastSize && lastSize.width === width && lastSize.height === height) {
+      syncHitRegions();
+      return;
+    }
+
+    lastPetWindowSizeRef.current = { width, height };
+    void invoke('resize_pet_window', {
+      width,
+      height,
+      preservePosition: petWindowMovedRef.current,
+    })
+      .then(() => {
+        // Re-sync hit rects after the native window & webview finish resizing.
+        scheduleHitRegionsSync(true);
+      })
+      .catch((error) => {
+        console.debug('Desktop pet resize skipped:', error);
+      });
+  }, [scheduleHitRegionsSync, syncHitRegions]);
+
+  const schedulePetWindowSizeSync = useCallback((force = true) => {
+    if (!petEnabledRef.current) {
+      return;
+    }
+    if (sizeSyncRafRef.current !== null) {
+      window.cancelAnimationFrame(sizeSyncRafRef.current);
+    }
+    sizeSyncRafRef.current = window.requestAnimationFrame(() => {
+      sizeSyncRafRef.current = null;
+      syncPetWindowSize(force);
+    });
+  }, [syncPetWindowSize]);
 
   const refreshRunnerRef = useRef<ReturnType<typeof createSingleFlightRefreshRunner> | null>(null);
   if (!refreshRunnerRef.current) {
@@ -251,12 +300,24 @@ export function PetOverlay() {
           },
           onDisableCleanup: () => {
             refreshRunnerRef.current?.clearQueue();
+            lastPetWindowSizeRef.current = null;
             lastHitRegionsSignatureRef.current = null;
+            if (sizeSyncRafRef.current !== null) {
+              window.cancelAnimationFrame(sizeSyncRafRef.current);
+              sizeSyncRafRef.current = null;
+            }
+            if (hitSyncRafRef.current !== null) {
+              window.cancelAnimationFrame(hitSyncRafRef.current);
+              hitSyncRafRef.current = null;
+            }
             setSessions([]);
             setIsHoveringCat(false);
           },
           onTriggerRefresh: () => {
             triggerInitialRefreshForGeneration();
+          },
+          onReenableSyncSize: () => {
+            schedulePetWindowSizeSync(true);
           },
           onScheduleReactState: setPetEnabled,
         });
@@ -350,9 +411,13 @@ export function PetOverlay() {
         window.cancelAnimationFrame(hitSyncRafRef.current);
         hitSyncRafRef.current = null;
       }
+      if (sizeSyncRafRef.current !== null) {
+        window.cancelAnimationFrame(sizeSyncRafRef.current);
+        sizeSyncRafRef.current = null;
+      }
       unlisteners.forEach((unlisten) => unlisten());
     };
-  }, [refresh, scheduleHitRegionsSync, triggerInitialRefreshForGeneration]);
+  }, [refresh, scheduleHitRegionsSync, schedulePetWindowSizeSync, triggerInitialRefreshForGeneration]);
 
   useEffect(() => {
     petEnabledRef.current = petEnabled;
@@ -394,6 +459,7 @@ export function PetOverlay() {
       if (hidden) {
         setIsHoveringCat(false);
       } else if (petEnabledRef.current) {
+        schedulePetWindowSizeSync(true);
         scheduleHitRegionsSync(true);
       }
     };
@@ -406,7 +472,7 @@ export function PetOverlay() {
       document.removeEventListener('visibilitychange', handleVisibilityChange);
       window.removeEventListener('resize', handleWindowResize);
     };
-  }, [scheduleHitRegionsSync]);
+  }, [scheduleHitRegionsSync, schedulePetWindowSizeSync]);
 
   const notifications = useMemo(
     () => buildPetNotifications(sessions, readIds),
@@ -425,41 +491,6 @@ export function PetOverlay() {
       console.debug('Desktop pet visibility skipped:', error);
     });
   }, [listenersReady, petEnabled]);
-
-  const syncPetWindowSize = useCallback(() => {
-    if (!petEnabled) {
-      return;
-    }
-
-    const content = petOverlayContentRef.current;
-    if (!content) {
-      return;
-    }
-
-    const rect = content.getBoundingClientRect();
-    const width = Math.ceil(rect.width + PET_OVERLAY_WINDOW_PADDING * 2);
-    const height = Math.ceil(rect.height + PET_OVERLAY_WINDOW_PADDING * 2);
-    const lastSize = lastPetWindowSizeRef.current;
-
-    if (lastSize && lastSize.width === width && lastSize.height === height) {
-      syncHitRegions();
-      return;
-    }
-
-    lastPetWindowSizeRef.current = { width, height };
-    void invoke('resize_pet_window', {
-      width,
-      height,
-      preservePosition: petWindowMovedRef.current,
-    })
-      .then(() => {
-        // Re-sync hit rects after the native window & webview finish resizing.
-        scheduleHitRegionsSync(true);
-      })
-      .catch((error) => {
-        console.debug('Desktop pet resize skipped:', error);
-      });
-  }, [petEnabled, scheduleHitRegionsSync, syncHitRegions]);
 
   useEffect(() => {
     if (!petEnabled) {

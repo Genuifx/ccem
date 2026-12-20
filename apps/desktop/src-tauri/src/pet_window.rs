@@ -20,6 +20,7 @@ pub const PET_WINDOW_LABEL: &str = "desktop-pet";
 
 static PET_ENABLED: AtomicBool = AtomicBool::new(false);
 static PET_VISIBILITY_EPOCH: AtomicU64 = AtomicU64::new(0);
+static PET_RESIZE_SEQ: AtomicU64 = AtomicU64::new(0);
 static PET_USER_MOVED: AtomicBool = AtomicBool::new(false);
 static PET_DOCUMENT_HIDDEN: AtomicBool = AtomicBool::new(false);
 static PET_IGNORE_CURSOR_EVENTS: AtomicBool = AtomicBool::new(true);
@@ -125,6 +126,20 @@ fn is_pet_epoch_active(expected_epoch: Option<u64>) -> bool {
     }
 }
 
+fn next_pet_resize_seq() -> u64 {
+    PET_RESIZE_SEQ.fetch_add(1, Ordering::SeqCst) + 1
+}
+
+fn is_pet_resize_current(expected_epoch: u64, resize_seq: u64) -> bool {
+    should_apply_pet_resize(
+        is_pet_enabled(),
+        current_pet_epoch(),
+        expected_epoch,
+        PET_RESIZE_SEQ.load(Ordering::SeqCst),
+        resize_seq,
+    )
+}
+
 fn is_pet_user_moved() -> bool {
     PET_USER_MOVED.load(Ordering::SeqCst)
 }
@@ -173,7 +188,7 @@ fn finish_pet_drag(app: &AppHandle) {
     }
 
     if let Some(pending) = outcome.flush_resize {
-        if is_pet_epoch_active(Some(pending.epoch)) {
+        if is_pet_resize_current(pending.epoch, pending.seq) {
             if let Some(window) = app.get_webview_window(PET_WINDOW_LABEL) {
                 let preserve = pending.preserve_position.unwrap_or(false) || is_pet_user_moved();
                 if resize_and_position_pet_window(
@@ -183,6 +198,7 @@ fn finish_pet_drag(app: &AppHandle) {
                     pending.height,
                     preserve,
                     pending.epoch,
+                    pending.seq,
                     true,
                 )
                 .is_ok()
@@ -240,8 +256,12 @@ pub fn set_pet_window_dragging(app: AppHandle, dragging: bool) -> Result<(), Str
         if let Some(frame) = start_frame {
             set_cached_pet_window_logical_frame(frame);
         }
-        if let Ok(mut coordinator) = drag_coordinator_slot().lock() {
-            coordinator.start_drag(start_frame, epoch, Instant::now());
+        let prior_user_moved = drag_coordinator_slot()
+            .lock()
+            .map(|mut coordinator| coordinator.start_drag(start_frame, epoch, Instant::now()))
+            .unwrap_or(false);
+        if prior_user_moved {
+            mark_pet_user_moved_and_notify(&app);
         }
         PET_HIT_GEOMETRY_VERSION.fetch_add(1, Ordering::SeqCst);
         if let Some(window) = app.get_webview_window(PET_WINDOW_LABEL) {
@@ -448,6 +468,7 @@ pub fn hide_pet_window(app: &AppHandle) -> Result<(), String> {
         coordinator.cancel_all();
     }
     PET_VISIBILITY_EPOCH.fetch_add(1, Ordering::SeqCst);
+    PET_RESIZE_SEQ.fetch_add(1, Ordering::SeqCst);
     PET_HIT_GEOMETRY_VERSION.fetch_add(1, Ordering::SeqCst);
     if let Ok(mut policy) = recovery_policy().lock() {
         policy.cancel_in_flight();
@@ -641,10 +662,11 @@ pub fn resize_pet_window(
         return Ok(());
     }
     let epoch = current_pet_epoch();
+    let resize_seq = next_pet_resize_seq();
     let deferred = drag_coordinator_slot()
         .lock()
         .map(|mut coordinator| {
-            coordinator.defer_resize_if_dragging(width, height, preserve_position, epoch)
+            coordinator.defer_resize_if_dragging(width, height, preserve_position, epoch, resize_seq)
         })
         .unwrap_or(false);
     if deferred {
@@ -654,7 +676,16 @@ pub fn resize_pet_window(
         return Ok(());
     };
     let preserve = preserve_position.unwrap_or(false) || is_pet_user_moved();
-    resize_and_position_pet_window(&app, &window, width, height, preserve, epoch, false)
+    resize_and_position_pet_window(
+        &app,
+        &window,
+        width,
+        height,
+        preserve,
+        epoch,
+        resize_seq,
+        false,
+    )
 }
 
 fn build_pet_window(app: &AppHandle) -> Result<WebviewWindow, String> {
@@ -857,6 +888,7 @@ fn resize_and_position_pet_window(
     height: f64,
     preserve_position: bool,
     expected_epoch: u64,
+    resize_seq: u64,
     notify_layout_after_readback: bool,
 ) -> Result<(), String> {
     let size = pet_window_size(width, height);
@@ -865,7 +897,7 @@ fn resize_and_position_pet_window(
     {
         let app_handle = app.clone();
         run_on_pet_window_main_thread(window, move |window| {
-            if !is_pet_epoch_active(Some(expected_epoch)) {
+            if !is_pet_resize_current(expected_epoch, resize_seq) {
                 return Ok(());
             }
 
@@ -902,7 +934,7 @@ fn resize_and_position_pet_window(
                 None
             };
 
-            if !is_pet_epoch_active(Some(expected_epoch)) {
+            if !is_pet_resize_current(expected_epoch, resize_seq) {
                 return Ok(());
             }
 
@@ -910,6 +942,10 @@ fn resize_and_position_pet_window(
                 .set_size(tauri::Size::Logical(size))
                 .map_err(|e| format!("resize pet window: {e}"))?;
             sync_pet_window_macos_frame_on_main_thread(window, size, Some(expected_epoch))?;
+
+            if !is_pet_resize_current(expected_epoch, resize_seq) {
+                return Ok(());
+            }
 
             if let Some(position) = next_logical_position {
                 mark_programmatic_move_in_progress();
@@ -936,6 +972,9 @@ fn resize_and_position_pet_window(
             }
 
             if let Some(monitor) = resolve_target_monitor(&app_handle, window)? {
+                if !is_pet_resize_current(expected_epoch, resize_seq) {
+                    return Ok(());
+                }
                 position_pet_window_on_monitor_on_main_thread(
                     window,
                     &monitor,
@@ -956,7 +995,7 @@ fn resize_and_position_pet_window(
 
     #[cfg(not(target_os = "macos"))]
     {
-        if !is_pet_epoch_active(Some(expected_epoch)) {
+        if !is_pet_resize_current(expected_epoch, resize_seq) {
             return Ok(());
         }
         let next_physical_position = if preserve_position {
@@ -988,6 +1027,10 @@ fn resize_and_position_pet_window(
         } else {
             None
         };
+
+        if !is_pet_resize_current(expected_epoch, resize_seq) {
+            return Ok(());
+        }
 
         window
             .set_size(tauri::Size::Logical(size))

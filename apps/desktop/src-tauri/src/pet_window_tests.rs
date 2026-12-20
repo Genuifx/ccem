@@ -452,14 +452,14 @@ mod size_tests {
 
         let mut coordinator = PetDragCoordinator::default();
         // Not dragging -> resize runs immediately (not deferred).
-        assert!(!coordinator.defer_resize_if_dragging(388.0, 276.0, Some(false), 1));
+        assert!(!coordinator.defer_resize_if_dragging(388.0, 276.0, Some(false), 1, 1));
 
-        // Start drag on epoch 1 -> subsequent bubble resizes are deferred with epoch 1.
-        coordinator.start_drag(Some(idle_frame), 1, t0);
+        // Start drag on epoch 1 -> subsequent bubble resizes are deferred with epoch 1 & seq.
+        assert!(!coordinator.start_drag(Some(idle_frame), 1, t0));
         assert!(coordinator.is_dragging());
-        assert!(coordinator.defer_resize_if_dragging(388.0, 276.0, Some(false), 1));
-        // Latest deferred resize overwrites earlier pending resize atomically.
-        assert!(coordinator.defer_resize_if_dragging(276.0, 276.0, Some(false), 1));
+        assert!(coordinator.defer_resize_if_dragging(388.0, 276.0, Some(false), 1, 2));
+        // Latest deferred resize overwrites earlier pending resize atomically with newer seq 3.
+        assert!(coordinator.defer_resize_if_dragging(276.0, 276.0, Some(false), 1, 3));
 
         // Complete drag on same epoch 1 with zero user movement -> user_moved=false, flushes latest pending resize.
         let outcome = coordinator.complete_drag(Some(idle_frame), 1, true);
@@ -472,20 +472,63 @@ mod size_tests {
                 height: 276.0,
                 preserve_position: Some(false),
                 epoch: 1,
+                seq: 3,
             })
         );
 
+        // Same-epoch resize_seq fencing: if a newer resize (seq=4) arrived after complete_drag
+        // popped seq=3, seq=3 MUST be rejected as stale!
+        assert!(should_apply_pet_resize(true, 1, 1, 3, 3));
+        assert!(!should_apply_pet_resize(true, 1, 1, 4, 3));
+        assert!(!should_apply_pet_resize(true, 2, 1, 3, 3));
+        assert!(!should_apply_pet_resize(false, 1, 1, 3, 3));
+
         // Stale-epoch handoff: drag + deferred resize started on epoch 1, then rapid
         // disable -> re-enable bumps epoch to 3 -> stale pending resize MUST be dropped!
-        coordinator.start_drag(Some(idle_frame), 1, t0);
-        assert!(coordinator.defer_resize_if_dragging(388.0, 276.0, Some(false), 1));
+        assert!(!coordinator.start_drag(Some(idle_frame), 1, t0));
+        assert!(coordinator.defer_resize_if_dragging(388.0, 276.0, Some(false), 1, 5));
         let stale = coordinator.complete_drag(Some(dragged_frame), 3, true);
         assert!(!stale.user_moved);
         assert_eq!(stale.flush_resize, None);
 
+        // Back-to-back drags (<80ms apart before monitor settles drag #1):
+        // Drag #1 starts at idle_frame, moves to dragged_frame, then Drag #2 immediately starts at
+        // dragged_frame before complete_drag ran -> start_drag MUST settle Drag #1 as moved=true!
+        assert!(!coordinator.start_drag(Some(idle_frame), 3, t0));
+        assert!(coordinator.start_drag(Some(dragged_frame), 3, t0 + Duration::from_millis(30)));
+        // Drag #2 ends in place at dragged_frame -> returns false for Drag #2 itself (Drag #1 already settled).
+        let after_second = coordinator.complete_drag(Some(dragged_frame), 3, true);
+        assert!(!after_second.user_moved);
+
+        // Out-of-order concurrent defer_resize_if_dragging with older seq MUST NOT overwrite newer seq.
+        assert!(!coordinator.start_drag(Some(idle_frame), 3, t0));
+        assert!(coordinator.defer_resize_if_dragging(276.0, 276.0, Some(false), 3, 10));
+        assert!(coordinator.defer_resize_if_dragging(388.0, 276.0, Some(false), 3, 9));
+        let ordered_flush = coordinator.complete_drag(Some(idle_frame), 3, true);
+        assert_eq!(
+            ordered_flush.flush_resize,
+            Some(PendingPetResize {
+                width: 276.0,
+                height: 276.0,
+                preserve_position: Some(false),
+                epoch: 3,
+                seq: 10,
+            })
+        );
+
+        // Two consecutive click-in-place presses (<80ms apart) MUST NOT report moved.
+        assert!(!coordinator.start_drag(Some(idle_frame), 3, t0));
+        assert!(!coordinator.start_drag(Some(idle_frame), 3, t0 + Duration::from_millis(30)));
+        assert!(!coordinator.complete_drag(Some(idle_frame), 3, true).user_moved);
+
+        // Transient None frame on rapid second press preserves first baseline so subsequent release still detects move.
+        assert!(!coordinator.start_drag(Some(idle_frame), 3, t0));
+        assert!(!coordinator.start_drag(None, 3, t0 + Duration::from_millis(20)));
+        assert!(coordinator.complete_drag(Some(dragged_frame), 3, true).user_moved);
+
         // cancel_all() on disable clears active drag and pending resize cleanly.
-        coordinator.start_drag(Some(idle_frame), 3, t0);
-        assert!(coordinator.defer_resize_if_dragging(388.0, 276.0, Some(false), 3));
+        assert!(!coordinator.start_drag(Some(idle_frame), 3, t0));
+        assert!(coordinator.defer_resize_if_dragging(388.0, 276.0, Some(false), 3, 6));
         coordinator.cancel_all();
         assert!(!coordinator.is_dragging());
         let after_cancel = coordinator.complete_drag(Some(dragged_frame), 3, true);

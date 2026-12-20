@@ -510,3 +510,84 @@ test('deferred drag resize resyncs cat and bubble hit regions bidirectionally (2
     { hoveringCat: false, hoveringInteractive: false },
   );
 });
+
+test('batched false->true after cancelled pending shrink clears cached size and re-emits idle 276 resize', async () => {
+  const { applyPetEnabledTransition } = await importPetInteraction();
+
+  // Simulated frontend + backend state matching Codex P2-2:
+  // Native window is currently 388x276 with 1 bubble.
+  let nativeWindowSize = { width: 388, height: 276 };
+  let backendDragging = true;
+  let backendPendingResize = null;
+  let lastPetWindowSize = { width: 388, height: 276 };
+  let enabled = true;
+  let generation = 1;
+  let domContentSize = { width: 276, height: 276 }; // last bubble disappeared while dragging
+  const resizeCalls = [];
+
+  const invokeResize = (width, height) => {
+    resizeCalls.push({ width, height });
+    if (backendDragging) {
+      backendPendingResize = { width, height };
+      return;
+    }
+    nativeWindowSize = { width, height };
+  };
+
+  const syncPetWindowSize = (force = false) => {
+    if (!enabled) {
+      return;
+    }
+    const { width, height } = domContentSize;
+    if (
+      !force &&
+      lastPetWindowSize &&
+      lastPetWindowSize.width === width &&
+      lastPetWindowSize.height === height
+    ) {
+      return;
+    }
+    lastPetWindowSize = { width, height };
+    invokeResize(width, height);
+  };
+
+  // Step 1: While dragging, last bubble disappears -> frontend caches 276x276, backend defers it.
+  syncPetWindowSize(false);
+  assert.deepEqual(lastPetWindowSize, { width: 276, height: 276 });
+  assert.deepEqual(backendPendingResize, { width: 276, height: 276 });
+  assert.deepEqual(nativeWindowSize, { width: 388, height: 276 });
+
+  // Step 2: Before release, rapid false -> true happens in same tick (React batches petEnabled true -> true).
+  // Backend hide cancels drag & pending resize; show re-enables with native window still 388x276.
+  backendDragging = false;
+  backendPendingResize = null;
+  let reactStateScheduled = [];
+  for (const nextEnabled of [false, true]) {
+    applyPetEnabledTransition({
+      nextEnabled,
+      listenersReady: true,
+      onEnabledRefChange: (v) => { enabled = v; },
+      onBumpGeneration: () => { generation += 1; },
+      onDisableCleanup: () => {
+        lastPetWindowSize = null;
+      },
+      onTriggerRefresh: () => {},
+      onReenableSyncSize: () => {
+        syncPetWindowSize(true);
+      },
+      onScheduleReactState: (v) => {
+        reactStateScheduled.push(v);
+      },
+    });
+  }
+
+  // React saw final state `true === true` (no useEffect([petEnabled]) rerun),
+  // yet synchronous cleanup + onReenableSyncSize MUST have re-emitted 276x276 and shrunk native window!
+  assert.equal(reactStateScheduled.at(-1), true);
+  assert.equal(generation, 3);
+  assert.deepEqual(resizeCalls, [
+    { width: 276, height: 276 },
+    { width: 276, height: 276 },
+  ]);
+  assert.deepEqual(nativeWindowSize, { width: 276, height: 276 });
+});

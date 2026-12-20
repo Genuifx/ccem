@@ -260,6 +260,7 @@ export function applyPetEnabledTransition(params: {
   onBumpGeneration: () => void;
   onDisableCleanup: () => void;
   onTriggerRefresh: () => void;
+  onReenableSyncSize?: () => void;
   onScheduleReactState: (enabled: boolean) => void;
 }): void {
   const {
@@ -269,6 +270,7 @@ export function applyPetEnabledTransition(params: {
     onBumpGeneration,
     onDisableCleanup,
     onTriggerRefresh,
+    onReenableSyncSize,
     onScheduleReactState,
   } = params;
 
@@ -278,6 +280,7 @@ export function applyPetEnabledTransition(params: {
     onDisableCleanup();
   } else if (listenersReady) {
     onTriggerRefresh();
+    onReenableSyncSize?.();
   }
   onScheduleReactState(nextEnabled);
 }

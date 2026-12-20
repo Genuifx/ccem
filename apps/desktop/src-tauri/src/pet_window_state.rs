@@ -102,6 +102,7 @@ pub(super) struct PendingPetResize {
     pub height: f64,
     pub preserve_position: Option<bool>,
     pub epoch: u64,
+    pub seq: u64,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -136,9 +137,28 @@ impl PetDragCoordinator {
         self.active.map(|session| session.started_at.elapsed())
     }
 
-    pub(super) fn start_drag(&mut self, start_frame: Option<PetHitRect>, epoch: u64, now: Instant) {
+    /// Starts a drag session. If an earlier drag session has not yet been
+    /// settled by the monitor thread (e.g. a second click within <80ms of
+    /// releasing the first drag), settles the earlier session's displacement
+    /// against the live `start_frame` and returns `true` if that prior drag
+    /// moved the window past `PET_DRAG_MOVE_THRESHOLD_PT`.
+    pub(super) fn start_drag(
+        &mut self,
+        start_frame: Option<PetHitRect>,
+        epoch: u64,
+        now: Instant,
+    ) -> bool {
+        let prior_user_moved = self.active.is_some_and(|prev| {
+            prev.epoch == epoch
+                && did_frame_move(prev.start_frame, start_frame, PET_DRAG_MOVE_THRESHOLD_PT)
+        });
+        let effective_start_frame = start_frame.or_else(|| {
+            self.active
+                .filter(|prev| prev.epoch == epoch)
+                .and_then(|prev| prev.start_frame)
+        });
         self.active = Some(PetDragSession {
-            start_frame,
+            start_frame: effective_start_frame,
             started_at: now,
             epoch,
         });
@@ -148,6 +168,7 @@ impl PetDragCoordinator {
         {
             self.pending_resize = None;
         }
+        prior_user_moved
     }
 
     pub(super) fn defer_resize_if_dragging(
@@ -156,15 +177,23 @@ impl PetDragCoordinator {
         height: f64,
         preserve_position: Option<bool>,
         epoch: u64,
+        seq: u64,
     ) -> bool {
         if self.active.is_none() {
             return false;
+        }
+        if self
+            .pending_resize
+            .is_some_and(|existing| existing.epoch == epoch && existing.seq > seq)
+        {
+            return true;
         }
         self.pending_resize = Some(PendingPetResize {
             width,
             height,
             preserve_position,
             epoch,
+            seq,
         });
         true
     }
@@ -253,6 +282,16 @@ pub(super) fn classify_pet_window_moved(
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub(super) fn should_finish_macos_drag(left_button_down: bool, elapsed: Duration) -> bool {
     !left_button_down || elapsed >= Duration::from_secs(60)
+}
+
+pub(super) fn should_apply_pet_resize(
+    enabled: bool,
+    current_epoch: u64,
+    expected_epoch: u64,
+    latest_seq: u64,
+    request_seq: u64,
+) -> bool {
+    enabled && current_epoch == expected_epoch && latest_seq == request_seq
 }
 
 pub(super) fn try_exit_hit_test_monitor(running: &mut bool, enabled: bool) -> bool {
