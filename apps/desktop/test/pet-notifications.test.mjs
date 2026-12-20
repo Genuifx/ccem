@@ -118,6 +118,23 @@ test('includes legacy interactive sessions launched from the desktop app', async
   assert.equal(notifications[0].runtimeId, 'legacy-running-1');
   assert.equal(notifications[0].title, 'legacy-project');
   assert.equal(notifications[0].message, '正在思考');
+});
+
+test('uses initial_user_prompt as title fallback when preview hydration omits earlier prompt events', async () => {
+  const { buildPetNotifications } = await importPetNotifications();
+  const notifications = buildPetNotifications(
+    [
+      session({
+        runtime_id: 'native-prompt-fallback',
+        status: 'processing',
+        initial_user_prompt: '修复桌面猫咪显示',
+      }),
+    ],
+    new Set(),
+  );
+
+  assert.equal(notifications.length, 1);
+  assert.equal(notifications[0].title, '修复桌面猫咪显示');
   assert.equal(notifications[0].statusLabel, '运行中');
 });
 

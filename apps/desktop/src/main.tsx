@@ -8,8 +8,11 @@ import { initializeWebcontentRecovery } from './lib/webcontentRecovery';
 import { initializeNativeBrowserOverlays } from './lib/nativeBrowserOverlay';
 import './index.css';
 
+const rootName = resolveRootName();
 initPerformanceMode();
-initPerfLog();
+if (rootName === 'main') {
+  initPerfLog();
+}
 
 function resolveRootName(): DesktopWindowRoot {
   const requestedWindow = new URLSearchParams(window.location.search).get('window');
@@ -44,7 +47,7 @@ function loadRoot(root: DesktopWindowRoot): Promise<ComponentType> {
   }
 }
 
-void loadRoot(resolveRootName()).then((Root) => {
+void loadRoot(rootName).then((Root) => {
   ReactDOM.createRoot(document.getElementById('root')!).render(
     <React.StrictMode><Root /></React.StrictMode>,
   );

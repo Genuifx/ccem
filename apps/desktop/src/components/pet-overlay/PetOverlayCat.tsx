@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type PointerEvent } from 'react';
-import { cursorPosition, getCurrentWindow } from '@tauri-apps/api/window';
+import { getCurrentWindow } from '@tauri-apps/api/window';
 import catHoverPuffed from '@/assets/pet/golden-cat-hover-puffed.png';
 import catHoverRise from '@/assets/pet/golden-cat-hover-rise.png';
 import catStateSprite from '@/assets/pet/golden-cat-imagegen-states.png';
@@ -16,8 +16,11 @@ interface CatFrame {
 }
 
 interface PetOverlayCatProps {
+  active?: boolean;
   className?: string;
+  isHoveringCat?: boolean;
   onDragStart: () => void;
+  onDragEnd?: () => void;
   notification?: PetNotificationItem | null;
 }
 
@@ -30,8 +33,6 @@ const CAT_FRAME_DRAW_SCALE = 0.66 * CAT_LEGACY_VISUAL_SCALE;
 const CAT_BASELINE_INSET = 24 * CAT_LEGACY_VISUAL_SCALE;
 const CAT_SPRITE_COLUMNS = 3;
 const CAT_SPRITE_ROWS = 2;
-const CAT_HOVER_POLL_INTERVAL_MS = 200;
-const WINDOW_METRIC_CACHE_MS = 1000;
 const THINKING_MESSAGE = '正在思考';
 const FRAME_MAP = {
   idle: 0,
@@ -310,49 +311,66 @@ function drawCatFrame(canvas: HTMLCanvasElement, frame: CatFrame) {
   context.restore();
 }
 
-export function PetOverlayCat({ className, notification, onDragStart }: PetOverlayCatProps) {
+export function PetOverlayCat({
+  active = true,
+  className,
+  isHoveringCat = false,
+  notification,
+  onDragStart,
+  onDragEnd,
+}: PetOverlayCatProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const hitAreaRef = useRef<HTMLDivElement | null>(null);
-  const [isFurRaised, setIsFurRaised] = useState(false);
+  const [isPointerHovering, setIsPointerHovering] = useState(false);
   const catState = useMemo(() => petCatStateForNotification(notification), [notification]);
+  const isFurRaised = active && (isHoveringCat || isPointerHovering);
 
   useEffect(() => {
     let cancelled = false;
     let animationFrame = 0;
+    let stepTimer: number | null = null;
     let stepIndex = 0;
-    let lastTick = 0;
+    let lastDrawnFrame: number | null = null;
+    let lastDrawnPixelRatio: number | null = null;
 
-    const animate = (frames: CatFrame[], now: number) => {
-      if (cancelled) return;
+    const paintFrame = (frames: CatFrame[], frameIndex: number) => {
       const canvas = canvasRef.current;
+      if (!canvas) return;
+      const pixelRatio = catCanvasPixelRatio();
+      if (lastDrawnFrame === frameIndex && lastDrawnPixelRatio === pixelRatio) {
+        return;
+      }
+      drawCatFrame(canvas, frames[frameIndex] || frames[FRAME_MAP.idle]);
+      lastDrawnFrame = frameIndex;
+      lastDrawnPixelRatio = pixelRatio;
+    };
+
+    const scheduleNextStep = (frames: CatFrame[]) => {
+      if (cancelled || !active) return;
       const sequence = SEQUENCES[catState];
-      const item = sequence[stepIndex];
-
-      if (!lastTick) {
-        lastTick = now;
-      }
-      if (now - lastTick >= item.ms) {
+      const current = sequence[stepIndex];
+      stepTimer = window.setTimeout(() => {
+        if (cancelled || !active) return;
         stepIndex = (stepIndex + 1) % sequence.length;
-        lastTick = now;
-      }
-
-      if (canvas) {
-        drawCatFrame(canvas, frames[sequence[stepIndex].frame] || frames[FRAME_MAP.idle]);
-      }
-      animationFrame = window.requestAnimationFrame((nextNow) => animate(frames, nextNow));
+        const nextFrame = sequence[stepIndex].frame;
+        if (!document.hidden) {
+          animationFrame = window.requestAnimationFrame(() => {
+            if (cancelled) return;
+            paintFrame(frames, nextFrame);
+          });
+        }
+        scheduleNextStep(frames);
+      }, current.ms);
     };
 
     void getCatFrames()
       .then((frames) => {
         if (cancelled) return;
-        if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
-          const canvas = canvasRef.current;
-          if (canvas) {
-            drawCatFrame(canvas, frames[SEQUENCES[catState][0].frame] || frames[FRAME_MAP.idle]);
-          }
+        const sequence = SEQUENCES[catState];
+        paintFrame(frames, sequence[0].frame);
+        if (!active || window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
           return;
         }
-        animationFrame = window.requestAnimationFrame((now) => animate(frames, now));
+        scheduleNextStep(frames);
       })
       .catch((error) => {
         console.debug('Desktop pet sprite animation skipped:', error);
@@ -360,94 +378,20 @@ export function PetOverlayCat({ className, notification, onDragStart }: PetOverl
 
     return () => {
       cancelled = true;
+      if (stepTimer !== null) {
+        window.clearTimeout(stepTimer);
+      }
       if (animationFrame) {
         window.cancelAnimationFrame(animationFrame);
       }
     };
-  }, [catState]);
+  }, [active, catState]);
 
   useEffect(() => {
-    const appWindow = getCurrentWindow();
-    let cancelled = false;
-    let disabled = false;
-    let polling = false;
-    let cachedWindowMetrics: {
-      x: number;
-      y: number;
-      scaleFactor: number;
-      sampledAt: number;
-    } | null = null;
-
-    const readWindowMetrics = async () => {
-      const now = Date.now();
-      if (cachedWindowMetrics && now - cachedWindowMetrics.sampledAt <= WINDOW_METRIC_CACHE_MS) {
-        return cachedWindowMetrics;
-      }
-
-      const [windowPosition, scaleFactor] = await Promise.all([
-        appWindow.innerPosition(),
-        appWindow.scaleFactor(),
-      ]);
-      cachedWindowMetrics = {
-        x: windowPosition.x,
-        y: windowPosition.y,
-        scaleFactor,
-        sampledAt: now,
-      };
-      return cachedWindowMetrics;
-    };
-
-    const pollGlobalHover = async () => {
-      if (cancelled || disabled || polling) {
-        return;
-      }
-
-      const hitArea = hitAreaRef.current;
-      if (!hitArea) {
-        return;
-      }
-
-      polling = true;
-      try {
-        const [cursor, windowMetrics] = await Promise.all([
-          cursorPosition(),
-          readWindowMetrics(),
-        ]);
-        if (cancelled) {
-          return;
-        }
-
-        const rect = hitArea.getBoundingClientRect();
-        const localX = (cursor.x - windowMetrics.x) / windowMetrics.scaleFactor;
-        const localY = (cursor.y - windowMetrics.y) / windowMetrics.scaleFactor;
-        const nextIsFurRaised = (
-          localX >= rect.left
-          && localX <= rect.right
-          && localY >= rect.top
-          && localY <= rect.bottom
-        );
-
-        setIsFurRaised((current) => (
-          current === nextIsFurRaised ? current : nextIsFurRaised
-        ));
-      } catch (error) {
-        disabled = true;
-        console.debug('Desktop pet global hover skipped:', error);
-      } finally {
-        polling = false;
-      }
-    };
-
-    void pollGlobalHover();
-    const interval = window.setInterval(() => {
-      void pollGlobalHover();
-    }, CAT_HOVER_POLL_INTERVAL_MS);
-
-    return () => {
-      cancelled = true;
-      window.clearInterval(interval);
-    };
-  }, []);
+    if (!active) {
+      setIsPointerHovering(false);
+    }
+  }, [active]);
 
   const handlePointerDown = (event: PointerEvent<HTMLDivElement>) => {
     if (event.button !== 0) {
@@ -455,9 +399,21 @@ export function PetOverlayCat({ className, notification, onDragStart }: PetOverl
     }
 
     onDragStart();
-    void getCurrentWindow().startDragging().catch((error) => {
-      console.debug('Desktop pet drag skipped:', error);
-    });
+    const isMacOS = typeof navigator !== 'undefined' && /Mac/i.test(navigator.platform || navigator.userAgent);
+    void getCurrentWindow()
+      .startDragging()
+      .then(() => {
+        // On macOS, `performWindowDragWithEvent:` returns immediately while the
+        // user is still holding the mouse button; Rust's native hit-test monitor
+        // tracks real button release + window displacement instead of ending early.
+        if (!isMacOS) {
+          onDragEnd?.();
+        }
+      })
+      .catch((error) => {
+        console.debug('Desktop pet drag skipped:', error);
+        onDragEnd?.();
+      });
   };
 
   return (
@@ -495,12 +451,12 @@ export function PetOverlayCat({ className, notification, onDragStart }: PetOverl
         />
       </div>
       <div
-        ref={hitAreaRef}
+        data-pet-cat-hit-area
         className="pet-overlay-cat__hit-area"
         aria-hidden="true"
         onPointerDown={handlePointerDown}
-        onPointerEnter={() => setIsFurRaised(true)}
-        onPointerLeave={() => setIsFurRaised(false)}
+        onPointerEnter={() => setIsPointerHovering(true)}
+        onPointerLeave={() => setIsPointerHovering(false)}
       />
     </div>
   );

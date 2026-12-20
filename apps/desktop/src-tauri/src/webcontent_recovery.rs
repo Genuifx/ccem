@@ -767,6 +767,10 @@ pub fn initialize(app: &AppHandle) {
 }
 
 pub fn handle_page_load(webview: &Webview, event: PageLoadEvent) {
+    if webview.label() == crate::pet_window::PET_WINDOW_LABEL {
+        crate::pet_window::handle_page_load(webview, event);
+        return;
+    }
     if webview.label() != "main" {
         return;
     }
@@ -786,8 +790,13 @@ pub fn handle_page_load(webview: &Webview, event: PageLoadEvent) {
 }
 
 /// Register on the application builder so child webviews do not get upstream's
-/// default unconditional reload. This callback intentionally ignores children.
+/// default unconditional reload. Main uses bounded recovery; desktop-pet delegates
+/// to its own bounded reload policy; other child webviews are ignored.
 pub fn handle_termination(webview: &Webview) {
+    if webview.label() == crate::pet_window::PET_WINDOW_LABEL {
+        crate::pet_window::handle_webcontent_terminated(webview);
+        return;
+    }
     if webview.label() != "main" {
         return;
     }

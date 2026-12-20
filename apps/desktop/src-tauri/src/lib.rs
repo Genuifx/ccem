@@ -1656,12 +1656,16 @@ async fn create_native_session(
 #[tauri::command]
 async fn list_native_sessions(
     native_state: State<'_, Arc<NativeRuntimeManager>>,
+    include_initial_prompts: Option<bool>,
 ) -> Result<Vec<NativeSessionSummary>, String> {
     let native_state = native_state.inner().clone();
+    let should_enrich_initial_prompts = include_initial_prompts.unwrap_or(true);
     tauri::async_runtime::spawn_blocking(move || {
         let mut sessions = native_state.list_sessions();
         title_overrides::TitleOverrides::enrich_native_session_titles(&mut sessions);
-        native_state.enrich_initial_user_prompts(&mut sessions);
+        if should_enrich_initial_prompts {
+            native_state.enrich_initial_user_prompts(&mut sessions);
+        }
         sessions
     }).await.map_err(|error| format!("Failed to load native sessions: {error}"))
 }
@@ -6402,6 +6406,15 @@ pub fn run_desktop_app() -> i32 {
             pet_notifications::open_pet_notification,
             pet_window::resize_pet_window,
             pet_window::set_pet_window_content_visible,
+            pet_window::get_pet_window_enabled,
+            pet_window::set_pet_window_user_moved,
+            pet_window::set_pet_window_document_hidden,
+            pet_window::set_pet_window_hit_regions,
+            pet_window::set_pet_window_dragging,
+            pet_window::notify_pet_window_ready,
+            pet_window::set_pet_window_ignore_cursor_events,
+            pet_window::get_pet_window_ignore_cursor_events,
+            pet_window::get_pet_window_cursor_position,
             #[cfg(all(target_os = "macos", debug_assertions))]
             browser_overlay::debug::browser_overlay_debug,
             browser_overlay::browser_overlay_initialize,
@@ -6680,11 +6693,19 @@ pub fn run_desktop_app() -> i32 {
                 return;
             }
 
+            if window.label() == pet_window::PET_WINDOW_LABEL {
+                pet_window::handle_pet_window_event(window, event);
+                return;
+            }
+
             if window.label() != "main" {
                 return;
             }
 
             match event {
+                WindowEvent::Moved(_) | WindowEvent::ScaleFactorChanged { .. } => {
+                    pet_window::handle_main_window_moved(window.app_handle());
+                }
                 WindowEvent::CloseRequested { api, .. }
                     // Only intercept the main window, and never when force-quit is requested
                     if !FORCE_QUIT.load(Ordering::SeqCst) => {
@@ -6717,6 +6738,8 @@ pub fn run_desktop_app() -> i32 {
                 }
             });
             webcontent_recovery::initialize(app.handle());
+            app.state::<Arc<NativeRuntimeManager>>()
+                .set_app_handle(app.handle().clone());
             // Load desktop settings once for startup logic
             let startup_settings = config::read_settings().unwrap_or_default();
 

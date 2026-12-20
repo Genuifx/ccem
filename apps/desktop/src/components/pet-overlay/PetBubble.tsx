@@ -36,6 +36,7 @@ function StatusIcon({ tone }: { tone: PetNotificationItem['tone'] }) {
 export function PetBubble({ item, onDismiss, onOpen }: PetBubbleProps) {
   return (
     <div
+      data-pet-interactive="bubble"
       className={[
         'group/pet-bubble pointer-events-auto relative h-[36px] w-[184px] rounded-lg border',
         'overflow-hidden transition duration-150 hover:-translate-y-0.5',
@@ -60,6 +61,7 @@ export function PetBubble({ item, onDismiss, onOpen }: PetBubbleProps) {
       </span>
       <button
         type="button"
+        data-pet-interactive="bubble-dismiss"
         aria-label="关闭气泡"
         onClick={(event) => {
           event.stopPropagation();
