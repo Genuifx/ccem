@@ -28,8 +28,7 @@ test('desktop pet cat uses the image generated state sprite', async () => {
   assert.match(catSource, /golden-cat-imagegen-states\.png/);
   assert.match(catSource, /golden-cat-hover-rise\.png/);
   assert.match(catSource, /golden-cat-hover-puffed\.png/);
-  assert.match(catSource, /cursorPosition/);
-  assert.match(catSource, /CAT_HOVER_POLL_INTERVAL_MS/);
+  assert.doesNotMatch(catSource, /cursorPosition/);
   assert.match(catSource, /CAT_CANVAS_CSS_SIZE = 256/);
   assert.match(catSource, /resizeCatCanvasForPixelRatio/);
   assert.match(catSource, /window\.devicePixelRatio/);
@@ -43,14 +42,9 @@ test('desktop pet cat uses the image generated state sprite', async () => {
   assert.match(catSource, /-ml-\[72px\]/);
   assert.match(catSource, /pointer-events-none/);
   assert.match(catSource, /pet-overlay-cat__hit-area/);
-  assert.match(catSource, /hitAreaRef/);
-  assert.match(catSource, /getBoundingClientRect/);
-  assert.match(catSource, /innerPosition\(\)/);
-  assert.match(catSource, /scaleFactor\(\)/);
-  assert.match(catSource, /window\.setInterval/);
-  assert.match(catSource, /window\.clearInterval/);
-  assert.match(catSource, /onPointerEnter=\{\(\) => setIsFurRaised\(true\)\}/);
-  assert.match(catSource, /onPointerLeave=\{\(\) => setIsFurRaised\(false\)\}/);
+  assert.match(catSource, /data-pet-cat-hit-area/);
+  assert.match(catSource, /onPointerEnter=\{\(\) => setIsPointerHovering\(true\)\}/);
+  assert.match(catSource, /onPointerLeave=\{\(\) => setIsPointerHovering\(false\)\}/);
   assert.match(catSource, /onPointerDown=\{handlePointerDown\}/);
   assert.match(catSource, /data-fur-raised=\{isFurRaised \? 'true' : 'false'\}/);
   assert.doesNotMatch(catSource, /drop-shadow|filter:\s*drop-shadow/);
@@ -174,38 +168,73 @@ test('desktop pet keeps the three-bubble stack close to the cat without clipping
 });
 
 test('desktop pet keeps idle cat visible when enabled, hides bubbles when empty, and guards disabled state', async () => {
-  const [overlaySource, petWindowSource, mainSource, recoverySource, nativeRuntimeSource] = await Promise.all([
+  const [overlaySource, bubbleSource, petWindowSource, mainSource, recoverySource, nativeRuntimeSource, libSource] = await Promise.all([
     fs.readFile(path.join(desktopDir, 'src', 'pages', 'PetOverlay.tsx'), 'utf8'),
+    fs.readFile(path.join(desktopDir, 'src', 'components', 'pet-overlay', 'PetBubble.tsx'), 'utf8'),
     fs.readFile(path.join(desktopDir, 'src-tauri', 'src', 'pet_window.rs'), 'utf8'),
     fs.readFile(path.join(desktopDir, 'src', 'main.tsx'), 'utf8'),
     fs.readFile(path.join(desktopDir, 'src-tauri', 'src', 'webcontent_recovery.rs'), 'utf8'),
     fs.readFile(path.join(desktopDir, 'src-tauri', 'src', 'native_runtime.rs'), 'utf8'),
+    fs.readFile(path.join(desktopDir, 'src-tauri', 'src', 'lib.rs'), 'utf8'),
   ]);
 
+  // P1-1 & Hardening #1: default disabled until authoritative query, register listeners before initial refresh, guard in-flight refresh
+  assert.match(overlaySource, /useState\(false\)/);
+  assert.match(overlaySource, /get_pet_window_enabled/);
+  assert.match(overlaySource, /notify_pet_window_ready/);
+  assert.match(overlaySource, /listenersReady/);
   assert.match(overlaySource, /const hasNotifications = notifications\.length > 0/);
   assert.match(overlaySource, /pet-window-enabled-changed/);
   assert.match(overlaySource, /set_pet_window_content_visible/);
   assert.match(overlaySource, /\{petEnabled \? \(/);
   assert.match(overlaySource, /\{hasNotifications \? \(/);
   assert.match(overlaySource, /className=\{hasNotifications \? '-ml-\[72px\]' : 'ml-0'\}/);
+  const listenIdx = overlaySource.indexOf("listen<boolean>('pet-window-enabled-changed'");
+  const queryIdx = overlaySource.indexOf("invoke<boolean>('get_pet_window_enabled')");
+  assert.ok(listenIdx > 0 && queryIdx > listenIdx, 'must register enabled listener before querying backend state');
+
+  // P1-2: skip full initial-prompt enrichment on list_native_sessions and hydrate only <=3 candidates with preview:true
+  assert.match(overlaySource, /includeInitialPrompts:\s*false/);
   assert.match(overlaySource, /preview:\s*true/);
   assert.match(overlaySource, /pruneDisplayCache/);
   assert.match(overlaySource, /candidateNativeSessions/);
+  assert.match(libSource, /include_initial_prompts:\s*Option<bool>/);
 
+  // P1-4 & P2-1: unified AppKit logical cursor hit-testing + dynamic native click-through
+  assert.match(overlaySource, /get_pet_window_cursor_position/);
+  assert.match(overlaySource, /set_pet_window_ignore_cursor_events/);
+  assert.match(overlaySource, /CURSOR_HIT_TEST_INTERVAL_MS/);
+  assert.match(overlaySource, /data-pet-cat-hit-area/);
+  assert.match(overlaySource, /data-pet-interactive="bubble"/);
+  assert.match(bubbleSource, /data-pet-interactive="bubble"/);
+
+  // P1-3, P2-2, P2-3 & Hardening #2: epoch guard, user-moved & main-window follow, page-load recovery confirmation, MainThreadMarker
   assert.match(petWindowSource, /index\.html\?window=desktop-pet/);
+  assert.match(petWindowSource, /PET_VISIBILITY_EPOCH/);
+  assert.match(petWindowSource, /is_pet_epoch_active/);
+  assert.match(petWindowSource, /PET_USER_MOVED/);
+  assert.match(petWindowSource, /set_pet_window_user_moved/);
+  assert.match(petWindowSource, /handle_main_window_moved/);
   assert.match(petWindowSource, /set_pet_window_content_visible/);
   assert.match(petWindowSource, /let effective_visible = visible && is_pet_enabled\(\)/);
-  assert.match(petWindowSource, /set_ignore_cursor_events\(!effective_visible\)/);
+  assert.match(petWindowSource, /apply_pet_ignore_cursor_events/);
+  assert.match(petWindowSource, /get_pet_window_cursor_position/);
+  assert.match(petWindowSource, /appkit_cursor_to_window_local/);
   assert.match(petWindowSource, /hide pet window content/);
   assert.match(petWindowSource, /setAcceptsMouseMovedEvents\(true\)/);
   assert.match(petWindowSource, /sync_pet_window_macos_frame/);
+  assert.match(petWindowSource, /MainThreadMarker::new\(\)\.is_some\(\)/);
   assert.match(petWindowSource, /setOpaque\(false\)/);
   assert.match(petWindowSource, /resolve_target_monitor/);
   assert.match(petWindowSource, /monitor_bottom_right_position/);
   assert.match(petWindowSource, /handle_webcontent_terminated/);
+  assert.match(petWindowSource, /handle_page_load/);
+  assert.match(petWindowSource, /notify_pet_window_ready/);
 
   assert.match(mainSource, /if \(rootName === 'main'\)\s*\{\s*initPerfLog\(\);/);
   assert.match(recoverySource, /crate::pet_window::handle_webcontent_terminated/);
+  assert.match(recoverySource, /crate::pet_window::handle_page_load/);
+  assert.match(libSource, /pet_window::handle_main_window_moved/);
   assert.match(nativeRuntimeSource, /"native-session-updated"/);
 });
 
@@ -229,14 +258,13 @@ test('desktop pet cat starts native window dragging', async () => {
   ]);
 
   assert.match(catSource, /getCurrentWindow/);
-  assert.match(catSource, /CAT_HOVER_POLL_INTERVAL_MS = 200/);
-  assert.match(catSource, /WINDOW_METRIC_CACHE_MS = 1000/);
-  assert.match(catSource, /cachedWindowMetrics/);
   assert.match(catSource, /startDragging/);
   assert.match(catSource, /onDragStart/);
+  assert.match(catSource, /onDragEnd/);
   assert.match(catSource, /pet-overlay-cat__hit-area/);
   assert.match(cssSource, /\.pet-overlay-cat__hit-area[\s\S]*cursor: grab/);
   assert.match(cssSource, /\.pet-overlay-cat__hit-area:active[\s\S]*cursor: grabbing/);
   assert.match(overlaySource, /markPetWindowMoved/);
+  assert.match(overlaySource, /set_pet_window_user_moved/);
   assert.match(overlaySource, /<PetOverlayCat[\s\S]*onDragStart=\{markPetWindowMoved\}/);
 });

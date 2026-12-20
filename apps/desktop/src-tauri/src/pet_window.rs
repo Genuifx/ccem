@@ -1,7 +1,7 @@
 use std::{
     collections::VecDeque,
     sync::{
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
         Mutex, OnceLock,
     },
     time::{Duration, Instant},
@@ -24,20 +24,62 @@ const PET_RECOVERY_DELAYS: [Duration; 3] = [
 ];
 
 static PET_ENABLED: AtomicBool = AtomicBool::new(false);
+static PET_VISIBILITY_EPOCH: AtomicU64 = AtomicU64::new(0);
+static PET_USER_MOVED: AtomicBool = AtomicBool::new(false);
+static PET_IGNORE_CURSOR_EVENTS: AtomicBool = AtomicBool::new(true);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct MonitorSignature {
+    x: i32,
+    y: i32,
+    width: u32,
+    height: u32,
+    scale_bits: u64,
+}
+
+impl MonitorSignature {
+    fn from_monitor(monitor: &tauri::Monitor) -> Self {
+        let pos = monitor.position();
+        let size = monitor.size();
+        Self {
+            x: pos.x,
+            y: pos.y,
+            width: size.width,
+            height: size.height,
+            scale_bits: monitor.scale_factor().to_bits(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PetCursorLocalPosition {
+    pub x: f64,
+    pub y: f64,
+}
 
 #[derive(Debug, Default)]
 struct PetRecoveryPolicy {
     attempts: VecDeque<Instant>,
     needs_reload: bool,
     reload_in_flight: bool,
+    awaiting_page_load: bool,
 }
 
 impl PetRecoveryPolicy {
     fn on_terminated(&mut self, enabled: bool, now: Instant) -> Option<Duration> {
         self.needs_reload = true;
-        if !enabled || self.reload_in_flight {
+        if !enabled {
+            self.reload_in_flight = false;
+            self.awaiting_page_load = false;
             return None;
         }
+        if self.reload_in_flight {
+            return None;
+        }
+        // A crash while waiting for the previous reload to finish means that
+        // reload failed; advance to the next bounded retry slot.
+        self.awaiting_page_load = false;
         while self
             .attempts
             .front()
@@ -51,11 +93,17 @@ impl PetRecoveryPolicy {
         Some(delay)
     }
 
-    fn finish_reload(&mut self, succeeded: bool) {
+    fn mark_reload_dispatched(&mut self, succeeded: bool) {
         self.reload_in_flight = false;
-        if succeeded {
-            self.needs_reload = false;
-        }
+        self.awaiting_page_load = succeeded;
+        // Keep `needs_reload = true` until `on_page_loaded()` confirms the page
+        // actually rendered/loaded cleanly.
+    }
+
+    fn on_page_loaded(&mut self) {
+        self.needs_reload = false;
+        self.reload_in_flight = false;
+        self.awaiting_page_load = false;
     }
 
     fn take_manual_reload(&mut self) -> bool {
@@ -63,7 +111,7 @@ impl PetRecoveryPolicy {
             return false;
         }
         self.attempts.clear();
-        self.needs_reload = false;
+        self.awaiting_page_load = true;
         true
     }
 }
@@ -73,25 +121,217 @@ fn recovery_policy() -> &'static Mutex<PetRecoveryPolicy> {
     POLICY.get_or_init(|| Mutex::new(PetRecoveryPolicy::default()))
 }
 
+fn anchored_monitor_slot() -> &'static Mutex<Option<MonitorSignature>> {
+    static MONITOR: OnceLock<Mutex<Option<MonitorSignature>>> = OnceLock::new();
+    MONITOR.get_or_init(|| Mutex::new(None))
+}
+
 fn is_pet_enabled() -> bool {
     PET_ENABLED.load(Ordering::SeqCst)
 }
 
-pub fn sync_pet_window_visibility(app: &AppHandle, enabled: bool) -> Result<(), String> {
-    PET_ENABLED.store(enabled, Ordering::SeqCst);
-    let _ = app.emit("pet-window-enabled-changed", enabled);
-    if enabled {
-        show_pet_window(app)
-    } else {
-        hide_pet_window(app)
+fn current_pet_epoch() -> u64 {
+    PET_VISIBILITY_EPOCH.load(Ordering::SeqCst)
+}
+
+fn is_pet_epoch_active(expected_epoch: Option<u64>) -> bool {
+    if !is_pet_enabled() {
+        return false;
     }
+    match expected_epoch {
+        Some(epoch) => current_pet_epoch() == epoch,
+        None => true,
+    }
+}
+
+fn is_pet_user_moved() -> bool {
+    PET_USER_MOVED.load(Ordering::SeqCst)
+}
+
+fn apply_pet_ignore_cursor_events(
+    window: &WebviewWindow,
+    ignore: bool,
+    force: bool,
+) -> Result<(), String> {
+    let effective_ignore = ignore || !is_pet_enabled();
+    let previous = PET_IGNORE_CURSOR_EVENTS.swap(effective_ignore, Ordering::SeqCst);
+    if !force && previous == effective_ignore {
+        return Ok(());
+    }
+    window
+        .set_ignore_cursor_events(effective_ignore)
+        .map_err(|e| format!("pet window cursor passthrough: {e}"))
+}
+
+#[tauri::command]
+pub fn get_pet_window_enabled() -> bool {
+    is_pet_enabled()
+}
+
+#[tauri::command]
+pub fn set_pet_window_user_moved(moved: bool) {
+    PET_USER_MOVED.store(moved, Ordering::SeqCst);
+}
+
+#[tauri::command]
+pub fn notify_pet_window_ready() {
+    if let Ok(mut policy) = recovery_policy().lock() {
+        policy.on_page_loaded();
+    }
+}
+
+#[tauri::command]
+pub fn set_pet_window_ignore_cursor_events(app: AppHandle, ignore: bool) -> Result<(), String> {
+    let Some(window) = app.get_webview_window(PET_WINDOW_LABEL) else {
+        return Ok(());
+    };
+    apply_pet_ignore_cursor_events(&window, ignore, false)
+}
+
+#[tauri::command]
+pub fn get_pet_window_ignore_cursor_events(app: AppHandle) -> Result<bool, String> {
+    let Some(window) = app.get_webview_window(PET_WINDOW_LABEL) else {
+        return Ok(true);
+    };
+
+    #[cfg(target_os = "macos")]
+    {
+        use cef_objc2_app_kit::NSWindow;
+
+        run_on_pet_window_main_thread(&window, move |window| {
+            let ns_window = window
+                .ns_window()
+                .map_err(|e| format!("pet window nswindow for cursor state: {e}"))?;
+            let ns_window: &NSWindow = unsafe { &*ns_window.cast() };
+            Ok(ns_window.ignoresMouseEvents())
+        })
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = window;
+        Ok(PET_IGNORE_CURSOR_EVENTS.load(Ordering::SeqCst))
+    }
+}
+
+#[tauri::command]
+pub fn get_pet_window_cursor_position(
+    app: AppHandle,
+) -> Result<Option<PetCursorLocalPosition>, String> {
+    if !is_pet_enabled() {
+        return Ok(None);
+    }
+    let Some(window) = app.get_webview_window(PET_WINDOW_LABEL) else {
+        return Ok(None);
+    };
+
+    #[cfg(target_os = "macos")]
+    {
+        use cef_objc2_app_kit::{NSEvent, NSWindow};
+
+        run_on_pet_window_main_thread(&window, move |window| {
+            let ns_window = window
+                .ns_window()
+                .map_err(|e| format!("pet window nswindow for cursor position: {e}"))?;
+            let ns_window: &NSWindow = unsafe { &*ns_window.cast() };
+            let mouse = NSEvent::mouseLocation();
+            let frame = ns_window.frame();
+            let content_rect = ns_window.contentRectForFrameRect(frame);
+            Ok(Some(appkit_cursor_to_window_local(
+                mouse.x,
+                mouse.y,
+                content_rect.origin.x,
+                content_rect.origin.y,
+                content_rect.size.height,
+            )))
+        })
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    {
+        let cursor = window
+            .cursor_position()
+            .map_err(|e| format!("pet window cursor position: {e}"))?;
+        let window_pos = window
+            .inner_position()
+            .map_err(|e| format!("pet window inner position: {e}"))?;
+        let window_scale = window
+            .scale_factor()
+            .map_err(|e| format!("pet window scale factor: {e}"))?;
+        let primary_scale = window
+            .primary_monitor()
+            .ok()
+            .flatten()
+            .map(|monitor| monitor.scale_factor())
+            .unwrap_or(window_scale);
+        Ok(Some(non_macos_cursor_to_window_local(
+            cursor.x,
+            cursor.y,
+            primary_scale,
+            window_pos.x as f64,
+            window_pos.y as f64,
+            window_scale,
+        )))
+    }
+}
+
+pub fn sync_pet_window_visibility(app: &AppHandle, enabled: bool) -> Result<(), String> {
+    let was_enabled = PET_ENABLED.swap(enabled, Ordering::SeqCst);
+    if !enabled {
+        PET_VISIBILITY_EPOCH.fetch_add(1, Ordering::SeqCst);
+        let _ = app.emit("pet-window-enabled-changed", false);
+        return hide_pet_window(app);
+    }
+
+    if !was_enabled {
+        PET_VISIBILITY_EPOCH.fetch_add(1, Ordering::SeqCst);
+        let _ = app.emit("pet-window-enabled-changed", true);
+        return show_pet_window(app);
+    }
+
+    // `enabled` was already true (e.g. user saved an unrelated setting).
+    // Preserve any existing window position instead of snapping it back.
+    if let Some(window) = app.get_webview_window(PET_WINDOW_LABEL) {
+        let should_reload = recovery_policy()
+            .lock()
+            .map(|mut policy| policy.take_manual_reload())
+            .unwrap_or(false);
+        if should_reload {
+            let _ = window.reload();
+        }
+        if !window.is_visible().unwrap_or(false) {
+            let epoch = current_pet_epoch();
+            configure_pet_window(&window, Some(epoch))?;
+            if let Some(size) = current_pet_window_logical_size(&window) {
+                #[cfg(target_os = "macos")]
+                sync_pet_window_macos_frame(&window, size)?;
+                if is_pet_user_moved() {
+                    clamp_existing_pet_window_to_monitor(&window, size)?;
+                } else {
+                    position_pet_window_for_size(app, &window, size.width, size.height)?;
+                }
+            }
+            apply_pet_ignore_cursor_events(&window, true, true)?;
+            if is_pet_epoch_active(Some(epoch)) {
+                window.show().map_err(|e| format!("show pet window: {e}"))?;
+                apply_pet_window_after_show(&window, Some(epoch))?;
+            }
+        }
+        return Ok(());
+    }
+
+    show_pet_window(app)
 }
 
 pub fn show_pet_window(app: &AppHandle) -> Result<(), String> {
     PET_ENABLED.store(true, Ordering::SeqCst);
+    let epoch = current_pet_epoch();
     let (window, created) = match app.get_webview_window(PET_WINDOW_LABEL) {
         Some(window) => (window, false),
-        None => (build_pet_window(app)?, true),
+        None => {
+            PET_USER_MOVED.store(false, Ordering::SeqCst);
+            (build_pet_window(app)?, true)
+        }
     };
 
     let should_reload = !created
@@ -100,14 +340,18 @@ pub fn show_pet_window(app: &AppHandle) -> Result<(), String> {
             .map(|mut policy| policy.take_manual_reload())
             .unwrap_or(false);
 
-    configure_pet_window(&window)?;
+    configure_pet_window(&window, Some(epoch))?;
     if created {
         position_pet_window(app, &window)?;
     } else if let Some(size) = current_pet_window_logical_size(&window) {
         #[cfg(target_os = "macos")]
         sync_pet_window_macos_frame(&window, size)?;
-        position_pet_window_for_size(app, &window, size.width, size.height)?;
-    } else {
+        if is_pet_user_moved() {
+            clamp_existing_pet_window_to_monitor(&window, size)?;
+        } else {
+            position_pet_window_for_size(app, &window, size.width, size.height)?;
+        }
+    } else if !is_pet_user_moved() {
         position_pet_window(app, &window)?;
     }
 
@@ -115,26 +359,84 @@ pub fn show_pet_window(app: &AppHandle) -> Result<(), String> {
         let _ = window.reload();
     }
 
-    window
-        .set_ignore_cursor_events(false)
-        .map_err(|e| format!("pet window cursor events: {e}"))?;
+    // Default to native click-through so transparent areas never block desktop
+    // clicks; PetOverlay dynamically enables cursor capture only over interactive
+    // hit regions (cat body / bubbles).
+    apply_pet_ignore_cursor_events(&window, true, true)?;
+    if !is_pet_epoch_active(Some(epoch)) {
+        return Ok(());
+    }
     window.show().map_err(|e| format!("show pet window: {e}"))?;
-    apply_pet_window_after_show(&window)?;
+    apply_pet_window_after_show(&window, Some(epoch))?;
     Ok(())
 }
 
 pub fn hide_pet_window(app: &AppHandle) -> Result<(), String> {
     PET_ENABLED.store(false, Ordering::SeqCst);
+    PET_VISIBILITY_EPOCH.fetch_add(1, Ordering::SeqCst);
     if let Some(window) = app.get_webview_window(PET_WINDOW_LABEL) {
-        let _ = window.set_ignore_cursor_events(true);
+        let _ = apply_pet_ignore_cursor_events(&window, true, true);
         window.hide().map_err(|e| format!("hide pet window: {e}"))?;
     }
     Ok(())
 }
 
+pub fn handle_main_window_moved(app: &AppHandle) {
+    if !is_pet_enabled() || is_pet_user_moved() {
+        return;
+    }
+    let Some(main_window) = app.get_webview_window("main") else {
+        return;
+    };
+    let Ok(Some(main_monitor)) = main_window.current_monitor() else {
+        return;
+    };
+    let next_sig = MonitorSignature::from_monitor(&main_monitor);
+    let monitor_changed = anchored_monitor_slot()
+        .lock()
+        .map(|mut slot| {
+            if *slot == Some(next_sig) {
+                false
+            } else {
+                *slot = Some(next_sig);
+                true
+            }
+        })
+        .unwrap_or(false);
+    if !monitor_changed {
+        return;
+    }
+    let Some(pet_window) = app.get_webview_window(PET_WINDOW_LABEL) else {
+        return;
+    };
+    let Some(size) = current_pet_window_logical_size(&pet_window) else {
+        return;
+    };
+    let _ = position_pet_window_on_monitor(&pet_window, &main_monitor, size.width, size.height);
+    #[cfg(target_os = "macos")]
+    let _ = sync_pet_window_macos_frame(&pet_window, size);
+}
+
+pub fn handle_page_load(webview: &Webview, event: tauri::webview::PageLoadEvent) {
+    if matches!(event, tauri::webview::PageLoadEvent::Finished) {
+        if let Ok(mut policy) = recovery_policy().lock() {
+            policy.on_page_loaded();
+        }
+        if is_pet_enabled() {
+            if let Some(window) = webview.app_handle().get_webview_window(PET_WINDOW_LABEL) {
+                if let Some(size) = current_pet_window_logical_size(&window) {
+                    #[cfg(target_os = "macos")]
+                    let _ = sync_pet_window_macos_frame(&window, size);
+                }
+            }
+        }
+    }
+}
+
 pub fn handle_webcontent_terminated(webview: &Webview) {
     let app = webview.app_handle().clone();
     let enabled = is_pet_enabled();
+    let epoch = current_pet_epoch();
     let delay = recovery_policy()
         .lock()
         .ok()
@@ -151,17 +453,23 @@ pub fn handle_webcontent_terminated(webview: &Webview) {
         .name("ccem-pet-recovery".into())
         .spawn(move || {
             std::thread::sleep(delay);
-            if !is_pet_enabled() {
+            if !is_pet_epoch_active(Some(epoch)) {
                 if let Ok(mut policy) = recovery_policy().lock() {
-                    policy.finish_reload(false);
+                    policy.mark_reload_dispatched(false);
                 }
                 return;
             }
-            let reload_result = (|| -> Result<(), String> {
+            let reload_result = (|| -> Result<bool, String> {
                 let Some(window) = app.get_webview_window(PET_WINDOW_LABEL) else {
-                    return Ok(());
+                    return Ok(false);
                 };
-                configure_pet_window(&window)?;
+                if !is_pet_epoch_active(Some(epoch)) {
+                    return Ok(false);
+                }
+                configure_pet_window(&window, Some(epoch))?;
+                if !is_pet_epoch_active(Some(epoch)) {
+                    return Ok(false);
+                }
                 window
                     .reload()
                     .map_err(|e| format!("reload pet window: {e}"))?;
@@ -169,17 +477,29 @@ pub fn handle_webcontent_terminated(webview: &Webview) {
                     #[cfg(target_os = "macos")]
                     sync_pet_window_macos_frame(&window, size)?;
                 }
+                if !is_pet_epoch_active(Some(epoch)) {
+                    let _ = window.hide();
+                    return Ok(false);
+                }
+                apply_pet_ignore_cursor_events(&window, true, true)?;
                 window
                     .show()
                     .map_err(|e| format!("show recovered pet window: {e}"))?;
-                apply_pet_window_after_show(&window)?;
-                Ok(())
+                apply_pet_window_after_show(&window, Some(epoch))?;
+                Ok(true)
             })();
-            if let Err(error) = &reload_result {
-                eprintln!("Desktop pet recovery warning: {error}");
-            }
-            if let Ok(mut policy) = recovery_policy().lock() {
-                policy.finish_reload(reload_result.is_ok());
+            match &reload_result {
+                Ok(dispatched) => {
+                    if let Ok(mut policy) = recovery_policy().lock() {
+                        policy.mark_reload_dispatched(*dispatched);
+                    }
+                }
+                Err(error) => {
+                    eprintln!("Desktop pet recovery warning: {error}");
+                    if let Ok(mut policy) = recovery_policy().lock() {
+                        policy.mark_reload_dispatched(false);
+                    }
+                }
             }
         });
 }
@@ -194,14 +514,12 @@ pub fn resize_pet_window(
     let Some(window) = app.get_webview_window(PET_WINDOW_LABEL) else {
         return Ok(());
     };
+    let preserve = preserve_position.unwrap_or(false) || is_pet_user_moved();
+    if preserve_position == Some(true) {
+        PET_USER_MOVED.store(true, Ordering::SeqCst);
+    }
 
-    resize_and_position_pet_window(
-        &app,
-        &window,
-        width,
-        height,
-        preserve_position.unwrap_or(false),
-    )
+    resize_and_position_pet_window(&app, &window, width, height, preserve)
 }
 
 fn build_pet_window(app: &AppHandle) -> Result<WebviewWindow, String> {
@@ -228,9 +546,7 @@ fn build_pet_window(app: &AppHandle) -> Result<WebviewWindow, String> {
     let window = builder
         .build()
         .map_err(|e| format!("build pet window: {e}"))?;
-    window
-        .set_ignore_cursor_events(true)
-        .map_err(|e| format!("pet window initial cursor passthrough: {e}"))?;
+    apply_pet_ignore_cursor_events(&window, true, true)?;
 
     #[cfg(target_os = "macos")]
     {
@@ -246,17 +562,18 @@ fn build_pet_window(app: &AppHandle) -> Result<WebviewWindow, String> {
 
 #[tauri::command]
 pub fn set_pet_window_content_visible(app: AppHandle, visible: bool) -> Result<(), String> {
+    let epoch = current_pet_epoch();
     let effective_visible = visible && is_pet_enabled();
     if let Some(window) = app.get_webview_window(PET_WINDOW_LABEL) {
-        window
-            .set_ignore_cursor_events(!effective_visible)
-            .map_err(|e| format!("pet window cursor passthrough: {e}"))?;
         if effective_visible {
+            // Keep click-through by default; hover hit-test enables capture only over interactive regions.
+            apply_pet_ignore_cursor_events(&window, true, false)?;
             window
                 .show()
                 .map_err(|e| format!("show pet window content: {e}"))?;
-            apply_pet_window_after_show(&window)?;
+            apply_pet_window_after_show(&window, Some(epoch))?;
         } else {
+            apply_pet_ignore_cursor_events(&window, true, true)?;
             window
                 .hide()
                 .map_err(|e| format!("hide pet window content: {e}"))?;
@@ -265,18 +582,22 @@ pub fn set_pet_window_content_visible(app: AppHandle, visible: bool) -> Result<(
     Ok(())
 }
 
-fn configure_pet_window(window: &WebviewWindow) -> Result<(), String> {
+fn configure_pet_window(
+    window: &WebviewWindow,
+    expected_epoch: Option<u64>,
+) -> Result<(), String> {
     window
         .set_decorations(false)
         .map_err(|e| format!("pet window decorations: {e}"))?;
 
     #[cfg(target_os = "macos")]
     {
-        apply_pet_window_macos_behavior(window)
+        apply_pet_window_macos_behavior(window, expected_epoch, false)
     }
 
     #[cfg(not(target_os = "macos"))]
     {
+        let _ = expected_epoch;
         window
             .set_visible_on_all_workspaces(true)
             .map_err(|e| format!("pet window all workspaces: {e}"))?;
@@ -294,6 +615,42 @@ fn current_pet_window_logical_size(window: &WebviewWindow) -> Option<tauri::Logi
         size.width as f64 / scale,
         size.height as f64 / scale,
     ))
+}
+
+fn clamp_existing_pet_window_to_monitor(
+    window: &WebviewWindow,
+    size: tauri::LogicalSize<f64>,
+) -> Result<(), String> {
+    let Ok(scale) = window.scale_factor() else {
+        return Ok(());
+    };
+    if !scale.is_finite() || scale <= 0.0 {
+        return Ok(());
+    }
+    let Ok(current_position) = window.outer_position() else {
+        return Ok(());
+    };
+    let logical_position = tauri::LogicalPosition {
+        x: current_position.x as f64 / scale,
+        y: current_position.y as f64 / scale,
+    };
+    if let Some(monitor) = window.current_monitor().ok().flatten() {
+        let clamped = clamp_position_to_monitor(
+            logical_position,
+            size,
+            *monitor.position(),
+            *monitor.size(),
+            monitor.scale_factor(),
+        );
+        if (clamped.x - logical_position.x).abs() > 0.5
+            || (clamped.y - logical_position.y).abs() > 0.5
+        {
+            window
+                .set_position(tauri::Position::Logical(clamped))
+                .map_err(|e| format!("clamp moved pet window: {e}"))?;
+        }
+    }
+    Ok(())
 }
 
 fn resize_and_position_pet_window(
@@ -388,24 +745,35 @@ fn sync_pet_window_macos_frame(
     })
 }
 
-fn apply_pet_window_after_show(window: &WebviewWindow) -> Result<(), String> {
+fn apply_pet_window_after_show(
+    window: &WebviewWindow,
+    expected_epoch: Option<u64>,
+) -> Result<(), String> {
     #[cfg(target_os = "macos")]
     {
-        apply_pet_window_macos_behavior(window)
+        apply_pet_window_macos_behavior(window, expected_epoch, true)
     }
 
     #[cfg(not(target_os = "macos"))]
     {
-        let _ = window;
+        let _ = (window, expected_epoch);
         Ok(())
     }
 }
 
 #[cfg(target_os = "macos")]
-fn apply_pet_window_macos_behavior(window: &WebviewWindow) -> Result<(), String> {
+fn apply_pet_window_macos_behavior(
+    window: &WebviewWindow,
+    expected_epoch: Option<u64>,
+    order_front: bool,
+) -> Result<(), String> {
     use objc2_app_kit::{NSStatusWindowLevel, NSWindow};
 
     run_on_pet_window_main_thread(window, move |window| {
+        if !is_pet_epoch_active(expected_epoch) {
+            let _ = window.hide();
+            return Ok(());
+        }
         let ns_window = window
             .ns_window()
             .map_err(|e| format!("pet window nswindow: {e}"))?;
@@ -420,8 +788,10 @@ fn apply_pet_window_macos_behavior(window: &WebviewWindow) -> Result<(), String>
         ns_window.setAcceptsMouseMovedEvents(true);
         ns_window.setDelegate(None);
         ns_window.setLevel(NSStatusWindowLevel);
-        unsafe {
-            ns_window.orderFrontRegardless();
+        if order_front && is_pet_epoch_active(expected_epoch) {
+            unsafe {
+                ns_window.orderFrontRegardless();
+            }
         }
         Ok(())
     })
@@ -451,11 +821,12 @@ fn pet_macos_collection_behavior(
 }
 
 #[cfg(target_os = "macos")]
-fn run_on_pet_window_main_thread<F>(window: &WebviewWindow, action: F) -> Result<(), String>
+fn run_on_pet_window_main_thread<T, F>(window: &WebviewWindow, action: F) -> Result<T, String>
 where
-    F: FnOnce(&WebviewWindow) -> Result<(), String> + Send + 'static,
+    T: Send + 'static,
+    F: FnOnce(&WebviewWindow) -> Result<T, String> + Send + 'static,
 {
-    if std::thread::current().name() == Some("main") {
+    if cef_objc2::MainThreadMarker::new().is_some() {
         return action(window);
     }
 
@@ -468,6 +839,44 @@ where
         .map_err(|e| format!("pet window macos main thread: {e}"))?;
     rx.recv_timeout(std::time::Duration::from_secs(2))
         .map_err(|e| format!("pet window macos main thread response: {e}"))?
+}
+
+fn appkit_cursor_to_window_local(
+    mouse_x: f64,
+    mouse_y: f64,
+    content_x: f64,
+    content_y: f64,
+    content_height: f64,
+) -> PetCursorLocalPosition {
+    PetCursorLocalPosition {
+        x: mouse_x - content_x,
+        y: content_height - (mouse_y - content_y),
+    }
+}
+
+#[cfg_attr(target_os = "macos", allow(dead_code))]
+fn non_macos_cursor_to_window_local(
+    cursor_x: f64,
+    cursor_y: f64,
+    primary_scale: f64,
+    window_x: f64,
+    window_y: f64,
+    window_scale: f64,
+) -> PetCursorLocalPosition {
+    let p_scale = if primary_scale.is_finite() && primary_scale > 0.0 {
+        primary_scale
+    } else {
+        1.0
+    };
+    let w_scale = if window_scale.is_finite() && window_scale > 0.0 {
+        window_scale
+    } else {
+        1.0
+    };
+    PetCursorLocalPosition {
+        x: (cursor_x / p_scale) - (window_x / w_scale),
+        y: (cursor_y / p_scale) - (window_y / w_scale),
+    }
 }
 
 fn position_pet_window(app: &AppHandle, window: &WebviewWindow) -> Result<(), String> {
@@ -572,16 +981,15 @@ fn resolve_target_monitor(
         .map_err(|e| format!("pet window monitor: {e}"))
 }
 
-fn position_pet_window_for_size(
-    app: &AppHandle,
+fn position_pet_window_on_monitor(
     window: &WebviewWindow,
+    monitor: &tauri::Monitor,
     window_width: f64,
     window_height: f64,
 ) -> Result<(), String> {
-    let Some(monitor) = resolve_target_monitor(app, window)? else {
-        return Ok(());
-    };
-
+    if let Ok(mut slot) = anchored_monitor_slot().lock() {
+        *slot = Some(MonitorSignature::from_monitor(monitor));
+    }
     let next_position = monitor_bottom_right_position(
         *monitor.position(),
         *monitor.size(),
@@ -594,6 +1002,18 @@ fn position_pet_window_for_size(
         .set_position(tauri::Position::Logical(next_position))
         .map_err(|e| format!("position pet window: {e}"))?;
     Ok(())
+}
+
+fn position_pet_window_for_size(
+    app: &AppHandle,
+    window: &WebviewWindow,
+    window_width: f64,
+    window_height: f64,
+) -> Result<(), String> {
+    let Some(monitor) = resolve_target_monitor(app, window)? else {
+        return Ok(());
+    };
+    position_pet_window_on_monitor(window, &monitor, window_width, window_height)
 }
 
 #[cfg(all(test, target_os = "macos"))]
@@ -705,37 +1125,98 @@ mod size_tests {
     }
 
     #[test]
-    fn pet_recovery_policy_bounds_retries_and_supports_manual_reenable_reload() {
+    fn appkit_cursor_to_window_local_is_exact_across_mixed_dpi_displays() {
+        // Primary 2x display: window at AppKit logical (1504, 28), height 276.
+        // Cursor at AppKit logical (1620, 120) -> local x = 116, y = 276 - 92 = 184.
+        let primary = appkit_cursor_to_window_local(1620.0, 120.0, 1504.0, 28.0, 276.0);
+        assert_eq!(primary.x, 116.0);
+        assert_eq!(primary.y, 184.0);
+
+        // Secondary 1x display below primary (negative AppKit Y & X):
+        // Window at AppKit logical (-200, -1100), height 276.
+        // Cursor at AppKit logical (-100, -1000) -> local x = 100, y = 276 - 100 = 176.
+        let secondary = appkit_cursor_to_window_local(-100.0, -1000.0, -200.0, -1100.0, 276.0);
+        assert_eq!(secondary.x, 100.0);
+        assert_eq!(secondary.y, 176.0);
+    }
+
+    #[test]
+    fn non_macos_cursor_to_window_local_normalizes_primary_and_window_scales() {
+        // Primary 2x (cursor physical 2000, 2400 -> logical 1000, 1200);
+        // window on 1x secondary at logical (900, 1000) -> local (100, 200).
+        let local = non_macos_cursor_to_window_local(2000.0, 2400.0, 2.0, 900.0, 1000.0, 1.0);
+        assert_eq!(local.x, 100.0);
+        assert_eq!(local.y, 200.0);
+    }
+
+    #[test]
+    fn pet_recovery_policy_waits_for_page_load_and_retries_on_repeated_crash() {
         let mut policy = PetRecoveryPolicy::default();
         let t0 = Instant::now();
 
+        // First crash schedules 1s retry.
         assert_eq!(policy.on_terminated(true, t0), Some(Duration::from_secs(1)));
+        // Duplicate termination while sleeping in-flight does not double-schedule.
         assert_eq!(policy.on_terminated(true, t0), None);
-        policy.finish_reload(true);
+        // Dispatching reload does NOT clear needs_reload yet (waits for page load).
+        policy.mark_reload_dispatched(true);
+        assert!(policy.needs_reload);
+        assert!(policy.awaiting_page_load);
 
+        // Crashing again before page load finishes advances to 2nd delay (3s).
         assert_eq!(
             policy.on_terminated(true, t0 + Duration::from_secs(2)),
             Some(Duration::from_secs(3))
         );
-        policy.finish_reload(true);
+        policy.mark_reload_dispatched(true);
+        // Page load completion clears recovery flags.
+        policy.on_page_loaded();
+        assert!(!policy.needs_reload);
+        assert!(!policy.awaiting_page_load);
 
+        // 3rd crash within window uses 10s delay.
         assert_eq!(
             policy.on_terminated(true, t0 + Duration::from_secs(6)),
             Some(Duration::from_secs(10))
         );
-        policy.finish_reload(true);
+        policy.mark_reload_dispatched(false);
+        assert!(policy.needs_reload);
 
+        // 4th crash within 10min window hits cap -> manual reload stays available.
         assert_eq!(
             policy.on_terminated(true, t0 + Duration::from_secs(20)),
             None
         );
         assert!(policy.take_manual_reload());
+        // Needs page load confirmation to clear; manual reload remains true until loaded.
+        policy.on_page_loaded();
         assert!(!policy.take_manual_reload());
 
+        // Crash while disabled marks needs_reload for re-enable.
         assert_eq!(
             policy.on_terminated(false, t0 + Duration::from_secs(25)),
             None
         );
         assert!(policy.take_manual_reload());
+    }
+
+    #[test]
+    fn pet_visibility_epoch_invalidates_stale_recovery_guard() {
+        PET_ENABLED.store(true, Ordering::SeqCst);
+        let epoch = PET_VISIBILITY_EPOCH.fetch_add(1, Ordering::SeqCst) + 1;
+        assert!(is_pet_epoch_active(Some(epoch)));
+
+        // Disabling bumps epoch and turns off enabled flag.
+        PET_ENABLED.store(false, Ordering::SeqCst);
+        PET_VISIBILITY_EPOCH.fetch_add(1, Ordering::SeqCst);
+        assert!(!is_pet_epoch_active(Some(epoch)));
+
+        // Re-enabling does NOT resurrect an older recovery thread's epoch.
+        PET_ENABLED.store(true, Ordering::SeqCst);
+        PET_VISIBILITY_EPOCH.fetch_add(1, Ordering::SeqCst);
+        assert!(!is_pet_epoch_active(Some(epoch)));
+
+        // Reset test global state cleanly.
+        PET_ENABLED.store(false, Ordering::SeqCst);
     }
 }

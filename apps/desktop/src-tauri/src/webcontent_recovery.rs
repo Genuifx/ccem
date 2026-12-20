@@ -767,6 +767,10 @@ pub fn initialize(app: &AppHandle) {
 }
 
 pub fn handle_page_load(webview: &Webview, event: PageLoadEvent) {
+    if webview.label() == crate::pet_window::PET_WINDOW_LABEL {
+        crate::pet_window::handle_page_load(webview, event);
+        return;
+    }
     if webview.label() != "main" {
         return;
     }

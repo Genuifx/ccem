@@ -16,13 +16,33 @@ import type {
 import type { PetNotificationItem, PetOpenSessionRequest } from '@/types/pet';
 
 const REFRESH_INTERVAL_MS = 10000;
+const CURSOR_HIT_TEST_INTERVAL_MS = 80;
 const PET_EVENT_PREVIEW_LIMIT = 60;
 const PET_OVERLAY_WINDOW_PADDING = 10;
+const BUBBLE_HIT_PADDING_PX = 8;
 
 interface PetDisplayCacheEntry {
   signature: string;
   title: string | null;
   latestModelOutput: string | null;
+}
+
+interface PetCursorLocalPosition {
+  x: number;
+  y: number;
+}
+
+function isPointInRect(
+  point: PetCursorLocalPosition,
+  rect: Pick<DOMRect, 'left' | 'right' | 'top' | 'bottom'>,
+  padding = 0,
+): boolean {
+  return (
+    point.x >= rect.left - padding
+    && point.x <= rect.right + padding
+    && point.y >= rect.top - padding
+    && point.y <= rect.bottom + padding
+  );
 }
 
 function readIdsFromState(state: PetNotificationReadState): Set<string> {
@@ -81,14 +101,25 @@ async function hydrateNativeSessionDisplay(
       preview: true,
     });
     const display = buildPetDisplayFromEvents(batch.events);
+    let resolvedTitle = display.title;
+    if (!resolvedTitle && !session.display_title && !session.initial_user_prompt) {
+      try {
+        const detailed = await invoke<NativeSessionSummary | null>('get_native_session_summary', {
+          runtimeId: session.runtime_id,
+        });
+        resolvedTitle = detailed?.display_title ?? detailed?.initial_user_prompt ?? null;
+      } catch (summaryError) {
+        console.debug('Desktop pet summary fallback skipped:', summaryError);
+      }
+    }
     displayCache.set(cacheKey, {
       signature,
-      title: display.title,
+      title: resolvedTitle,
       latestModelOutput: display.latestModelOutput,
     });
     return {
       ...session,
-      title: display.title,
+      title: resolvedTitle,
       latestModelOutput: display.latestModelOutput,
     };
   } catch (error) {
@@ -98,17 +129,34 @@ async function hydrateNativeSessionDisplay(
 }
 
 export function PetOverlay() {
-  const [petEnabled, setPetEnabled] = useState(true);
+  const [petEnabled, setPetEnabled] = useState(false);
+  const [listenersReady, setListenersReady] = useState(false);
+  const [isHoveringCat, setIsHoveringCat] = useState(false);
   const [sessions, setSessions] = useState<PetNotificationSourceSession[]>([]);
   const [readIds, setReadIds] = useState<Set<string>>(() => new Set());
   const refreshTimerRef = useRef<number | null>(null);
   const petOverlayContentRef = useRef<HTMLDivElement | null>(null);
   const lastPetWindowSizeRef = useRef<{ width: number; height: number } | null>(null);
   const petWindowMovedRef = useRef(false);
+  const isDraggingRef = useRef(false);
+  const lastIgnoreCursorRef = useRef<boolean | null>(true);
   const displayCacheRef = useRef<Map<string, PetDisplayCacheEntry>>(new Map());
   const refreshInFlightRef = useRef(false);
   const refreshQueuedRef = useRef(false);
-  const petEnabledRef = useRef(true);
+  const petEnabledRef = useRef(false);
+
+  const setIgnoreCursorEvents = useCallback((ignore: boolean) => {
+    const effectiveIgnore = ignore || !petEnabledRef.current;
+    if (lastIgnoreCursorRef.current === effectiveIgnore) {
+      return;
+    }
+    lastIgnoreCursorRef.current = effectiveIgnore;
+    void invoke('set_pet_window_ignore_cursor_events', {
+      ignore: effectiveIgnore,
+    }).catch((error) => {
+      console.debug('Desktop pet cursor passthrough skipped:', error);
+    });
+  }, []);
 
   const refresh = useCallback(async () => {
     if (!petEnabledRef.current) {
@@ -128,10 +176,15 @@ export function PetOverlay() {
         }
         try {
           const [nativeSessions, interactiveSessions, readState] = await Promise.all([
-            invoke<NativeSessionSummary[]>('list_native_sessions'),
+            invoke<NativeSessionSummary[]>('list_native_sessions', {
+              includeInitialPrompts: false,
+            }),
             invoke<PetNotificationSourceSession[]>('list_interactive_sessions'),
             invoke<PetNotificationReadState>('get_pet_notification_read_state'),
           ]);
+          if (!petEnabledRef.current) {
+            break;
+          }
           const nextReadIds = readIdsFromState(readState);
           const candidateNotifications = buildPetNotifications(
             [...nativeSessions, ...interactiveSessions],
@@ -153,6 +206,9 @@ export function PetOverlay() {
               hydrateNativeSessionDisplay(session, displayCacheRef.current),
             ),
           );
+          if (!petEnabledRef.current) {
+            break;
+          }
           const hydratedByRuntimeId = new Map(
             hydratedNativeSessions.map((session) => [
               'runtime_id' in session ? session.runtime_id : session.id,
@@ -182,38 +238,23 @@ export function PetOverlay() {
     }
   }, []);
 
-  useEffect(() => {
-    petEnabledRef.current = petEnabled;
-    if (!petEnabled) {
-      lastPetWindowSizeRef.current = null;
-      if (refreshTimerRef.current !== null) {
-        window.clearInterval(refreshTimerRef.current);
-        refreshTimerRef.current = null;
-      }
-      return;
-    }
-
-    void refresh();
-    refreshTimerRef.current = window.setInterval(() => {
-      void refresh();
-    }, REFRESH_INTERVAL_MS);
-
-    return () => {
-      if (refreshTimerRef.current !== null) {
-        window.clearInterval(refreshTimerRef.current);
-        refreshTimerRef.current = null;
-      }
-    };
-  }, [petEnabled, refresh]);
-
+  // Register event listeners FIRST before reading authoritative enabled state
+  // and triggering initial refresh so startup events cannot be missed.
   useEffect(() => {
     const unlisteners: Array<() => void> = [];
     let cancelled = false;
+    let enabledEventReceived = false;
 
     const setup = async () => {
       const enabledUnlisten = await listen<boolean>('pet-window-enabled-changed', (event) => {
+        enabledEventReceived = true;
         const nextEnabled = Boolean(event.payload);
         petEnabledRef.current = nextEnabled;
+        if (!nextEnabled) {
+          refreshQueuedRef.current = false;
+          setIsHoveringCat(false);
+          setIgnoreCursorEvents(true);
+        }
         setPetEnabled(nextEnabled);
       });
       if (cancelled) {
@@ -237,9 +278,27 @@ export function PetOverlay() {
         });
         if (cancelled) {
           unlisten();
-        } else {
-          unlisteners.push(unlisten);
+          return;
         }
+        unlisteners.push(unlisten);
+      }
+
+      void invoke('notify_pet_window_ready').catch((error) => {
+        console.debug('Desktop pet ready signal skipped:', error);
+      });
+
+      try {
+        const authoritativeEnabled = await invoke<boolean>('get_pet_window_enabled');
+        if (!cancelled && !enabledEventReceived) {
+          petEnabledRef.current = authoritativeEnabled;
+          setPetEnabled(authoritativeEnabled);
+        }
+      } catch (error) {
+        console.debug('Desktop pet enabled query skipped:', error);
+      }
+
+      if (!cancelled) {
+        setListenersReady(true);
       }
     };
 
@@ -249,7 +308,151 @@ export function PetOverlay() {
       cancelled = true;
       unlisteners.forEach((unlisten) => unlisten());
     };
-  }, [refresh]);
+  }, [refresh, setIgnoreCursorEvents]);
+
+  useEffect(() => {
+    petEnabledRef.current = petEnabled;
+    if (!petEnabled || !listenersReady) {
+      refreshQueuedRef.current = false;
+      if (!petEnabled) {
+        lastPetWindowSizeRef.current = null;
+        setIsHoveringCat(false);
+        setIgnoreCursorEvents(true);
+      }
+      if (refreshTimerRef.current !== null) {
+        window.clearInterval(refreshTimerRef.current);
+        refreshTimerRef.current = null;
+      }
+      return;
+    }
+
+    void refresh();
+    refreshTimerRef.current = window.setInterval(() => {
+      void refresh();
+    }, REFRESH_INTERVAL_MS);
+
+    return () => {
+      if (refreshTimerRef.current !== null) {
+        window.clearInterval(refreshTimerRef.current);
+        refreshTimerRef.current = null;
+      }
+    };
+  }, [listenersReady, petEnabled, refresh, setIgnoreCursorEvents]);
+
+  // Unified AppKit-logical-coordinate hit-test loop for both:
+  // 1) native macOS click-through outside cat body & bubbles (P1-4)
+  // 2) mixed-DPI-accurate cat hover fur animation (P2-1)
+  useEffect(() => {
+    if (!petEnabled) {
+      setIsHoveringCat(false);
+      setIgnoreCursorEvents(true);
+      return;
+    }
+
+    let cancelled = false;
+    let polling = false;
+    let intervalId: number | null = null;
+
+    const pollCursorHitRegions = async () => {
+      if (cancelled || polling || !petEnabledRef.current) {
+        return;
+      }
+      if (document.hidden) {
+        setIsHoveringCat(false);
+        if (!isDraggingRef.current) {
+          setIgnoreCursorEvents(true);
+        }
+        return;
+      }
+
+      polling = true;
+      try {
+        const cursor = await invoke<PetCursorLocalPosition | null>('get_pet_window_cursor_position');
+        if (cancelled || !petEnabledRef.current) {
+          return;
+        }
+        if (!cursor) {
+          setIsHoveringCat(false);
+          setIgnoreCursorEvents(!isDraggingRef.current);
+          return;
+        }
+
+        const catHitArea = document.querySelector<HTMLElement>('[data-pet-cat-hit-area]');
+        const hoveringCat = Boolean(
+          catHitArea && isPointInRect(cursor, catHitArea.getBoundingClientRect(), 0),
+        );
+        setIsHoveringCat((current) => (current === hoveringCat ? current : hoveringCat));
+
+        let hoveringInteractive = hoveringCat || isDraggingRef.current;
+        if (!hoveringInteractive) {
+          const bubbles = document.querySelectorAll<HTMLElement>('[data-pet-interactive="bubble"]');
+          for (const bubble of bubbles) {
+            if (isPointInRect(cursor, bubble.getBoundingClientRect(), BUBBLE_HIT_PADDING_PX)) {
+              hoveringInteractive = true;
+              break;
+            }
+          }
+        }
+
+        setIgnoreCursorEvents(!hoveringInteractive);
+      } catch (error) {
+        console.debug('Desktop pet cursor hit-test skipped:', error);
+      } finally {
+        polling = false;
+      }
+    };
+
+    const startPolling = () => {
+      if (intervalId !== null || document.hidden) {
+        return;
+      }
+      void pollCursorHitRegions();
+      intervalId = window.setInterval(() => {
+        void pollCursorHitRegions();
+      }, CURSOR_HIT_TEST_INTERVAL_MS);
+    };
+
+    const stopPolling = () => {
+      if (intervalId !== null) {
+        window.clearInterval(intervalId);
+        intervalId = null;
+      }
+    };
+
+    const handleVisibilityChange = () => {
+      if (document.hidden) {
+        stopPolling();
+        setIsHoveringCat(false);
+        if (!isDraggingRef.current) {
+          setIgnoreCursorEvents(true);
+        }
+      } else {
+        startPolling();
+      }
+    };
+
+    const handlePointerEnd = () => {
+      if (isDraggingRef.current) {
+        isDraggingRef.current = false;
+        void pollCursorHitRegions();
+      }
+    };
+
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    window.addEventListener('pointerup', handlePointerEnd);
+    window.addEventListener('pointercancel', handlePointerEnd);
+    window.addEventListener('blur', handlePointerEnd);
+    startPolling();
+
+    return () => {
+      cancelled = true;
+      stopPolling();
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      window.removeEventListener('pointerup', handlePointerEnd);
+      window.removeEventListener('pointercancel', handlePointerEnd);
+      window.removeEventListener('blur', handlePointerEnd);
+    };
+  }, [petEnabled, setIgnoreCursorEvents]);
 
   const notifications = useMemo(
     () => buildPetNotifications(sessions, readIds),
@@ -258,13 +461,16 @@ export function PetOverlay() {
   const hasNotifications = notifications.length > 0;
 
   useEffect(() => {
+    if (!listenersReady) {
+      return;
+    }
     if (!petEnabled) {
       lastPetWindowSizeRef.current = null;
     }
     void invoke('set_pet_window_content_visible', { visible: petEnabled }).catch((error) => {
       console.debug('Desktop pet visibility skipped:', error);
     });
-  }, [petEnabled]);
+  }, [listenersReady, petEnabled]);
 
   const syncPetWindowSize = useCallback(() => {
     if (!petEnabled) {
@@ -313,7 +519,16 @@ export function PetOverlay() {
   }, [hasNotifications, notifications.length, petEnabled, syncPetWindowSize]);
 
   const markPetWindowMoved = useCallback(() => {
+    isDraggingRef.current = true;
     petWindowMovedRef.current = true;
+    setIgnoreCursorEvents(false);
+    void invoke('set_pet_window_user_moved', { moved: true }).catch((error) => {
+      console.debug('Desktop pet user-moved mark skipped:', error);
+    });
+  }, [setIgnoreCursorEvents]);
+
+  const handlePetDragEnd = useCallback(() => {
+    isDraggingRef.current = false;
   }, []);
 
   const openNotification = useCallback(async (item: PetNotificationItem) => {
@@ -376,8 +591,10 @@ export function PetOverlay() {
           <PetOverlayCat
             active={petEnabled}
             className={hasNotifications ? '-ml-[72px]' : 'ml-0'}
+            isHoveringCat={isHoveringCat}
             notification={notifications[0] ?? null}
             onDragStart={markPetWindowMoved}
+            onDragEnd={handlePetDragEnd}
           />
         </div>
       ) : null}
