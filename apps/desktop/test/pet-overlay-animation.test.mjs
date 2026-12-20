@@ -200,18 +200,31 @@ test('desktop pet keeps idle cat visible when enabled, hides bubbles when empty,
   assert.match(overlaySource, /candidateNativeSessions/);
   assert.match(libSource, /include_initial_prompts:\s*Option<bool>/);
 
-  // P1-4 & P2-1: unified AppKit logical cursor hit-testing + dynamic native click-through
-  assert.match(overlaySource, /get_pet_window_cursor_position/);
-  assert.match(overlaySource, /set_pet_window_ignore_cursor_events/);
-  assert.match(overlaySource, /CURSOR_HIT_TEST_INTERVAL_MS/);
+  // P1-4 & P2-1 & P2-2: native Rust off-main-thread Quartz hit-testing (zero JS 80ms IPC polling) + exact ellipse/rect click-through
+  assert.match(overlaySource, /set_pet_window_hit_regions/);
+  assert.match(overlaySource, /set_pet_window_dragging/);
+  assert.match(overlaySource, /pet-cat-hover-changed/);
+  assert.match(overlaySource, /refreshGenerationRef/);
+  assert.match(overlaySource, /setSessions\(\[\]\)/);
+  assert.doesNotMatch(overlaySource, /CURSOR_HIT_TEST_INTERVAL_MS/);
+  assert.doesNotMatch(overlaySource, /BUBBLE_HIT_PADDING_PX/);
   assert.match(overlaySource, /data-pet-cat-hit-area/);
   assert.match(overlaySource, /data-pet-interactive="bubble"/);
+  assert.match(overlaySource, /data-pet-interactive="bubble-dismiss"/);
   assert.match(bubbleSource, /data-pet-interactive="bubble"/);
+  assert.match(bubbleSource, /data-pet-interactive="bubble-dismiss"/);
 
-  // P1-3, P2-2, P2-3 & Hardening #2: epoch guard, user-moved & main-window follow, page-load recovery confirmation, MainThreadMarker
+  // P1-1, P1-2, P1-3, P2-2, P2-3 & Hardening #2: epoch-scoped recovery, cancellable main-thread dispatch, atomic show, native hit-test monitor, user-moved & main-window follow
   assert.match(petWindowSource, /index\.html\?window=desktop-pet/);
   assert.match(petWindowSource, /PET_VISIBILITY_EPOCH/);
   assert.match(petWindowSource, /is_pet_epoch_active/);
+  assert.match(petWindowSource, /in_flight_epoch/);
+  assert.match(petWindowSource, /cancel_in_flight/);
+  assert.match(petWindowSource, /run_cancellable_main_action/);
+  assert.match(petWindowSource, /show_pet_window_atomically/);
+  assert.match(petWindowSource, /ensure_pet_hit_test_monitor/);
+  assert.match(petWindowSource, /macos_global_cursor_quartz_location/);
+  assert.match(petWindowSource, /hit_test_pet_overlay_regions/);
   assert.match(petWindowSource, /PET_USER_MOVED/);
   assert.match(petWindowSource, /set_pet_window_user_moved/);
   assert.match(petWindowSource, /handle_main_window_moved/);
@@ -259,12 +272,16 @@ test('desktop pet cat starts native window dragging', async () => {
 
   assert.match(catSource, /getCurrentWindow/);
   assert.match(catSource, /startDragging/);
+  assert.match(catSource, /didWindowMove/);
+  assert.match(catSource, /outerPosition/);
   assert.match(catSource, /onDragStart/);
+  assert.match(catSource, /onDragMoved/);
   assert.match(catSource, /onDragEnd/);
   assert.match(catSource, /pet-overlay-cat__hit-area/);
   assert.match(cssSource, /\.pet-overlay-cat__hit-area[\s\S]*cursor: grab/);
   assert.match(cssSource, /\.pet-overlay-cat__hit-area:active[\s\S]*cursor: grabbing/);
+  assert.match(overlaySource, /handlePetDragStart/);
   assert.match(overlaySource, /markPetWindowMoved/);
   assert.match(overlaySource, /set_pet_window_user_moved/);
-  assert.match(overlaySource, /<PetOverlayCat[\s\S]*onDragStart=\{markPetWindowMoved\}/);
+  assert.match(overlaySource, /<PetOverlayCat[\s\S]*onDragStart=\{handlePetDragStart\}[\s\S]*onDragMoved=\{markPetWindowMoved\}/);
 });

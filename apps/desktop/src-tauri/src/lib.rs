@@ -6408,6 +6408,8 @@ pub fn run_desktop_app() -> i32 {
             pet_window::set_pet_window_content_visible,
             pet_window::get_pet_window_enabled,
             pet_window::set_pet_window_user_moved,
+            pet_window::set_pet_window_hit_regions,
+            pet_window::set_pet_window_dragging,
             pet_window::notify_pet_window_ready,
             pet_window::set_pet_window_ignore_cursor_events,
             pet_window::get_pet_window_ignore_cursor_events,

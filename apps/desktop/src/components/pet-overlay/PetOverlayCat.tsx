@@ -3,6 +3,7 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
 import catHoverPuffed from '@/assets/pet/golden-cat-hover-puffed.png';
 import catHoverRise from '@/assets/pet/golden-cat-hover-rise.png';
 import catStateSprite from '@/assets/pet/golden-cat-imagegen-states.png';
+import { didWindowMove } from '@/lib/petInteraction';
 import { cn } from '@/lib/utils';
 import type { PetNotificationItem } from '@/types/pet';
 
@@ -20,6 +21,7 @@ interface PetOverlayCatProps {
   className?: string;
   isHoveringCat?: boolean;
   onDragStart: () => void;
+  onDragMoved: () => void;
   onDragEnd?: () => void;
   notification?: PetNotificationItem | null;
 }
@@ -317,6 +319,7 @@ export function PetOverlayCat({
   isHoveringCat = false,
   notification,
   onDragStart,
+  onDragMoved,
   onDragEnd,
 }: PetOverlayCatProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -399,14 +402,21 @@ export function PetOverlayCat({
     }
 
     onDragStart();
-    void getCurrentWindow()
-      .startDragging()
-      .catch((error) => {
+    void (async () => {
+      const appWindow = getCurrentWindow();
+      const beforePos = await appWindow.outerPosition().catch(() => null);
+      try {
+        await appWindow.startDragging();
+        const afterPos = await appWindow.outerPosition().catch(() => null);
+        if (didWindowMove(beforePos, afterPos)) {
+          onDragMoved();
+        }
+      } catch (error) {
         console.debug('Desktop pet drag skipped:', error);
-      })
-      .finally(() => {
+      } finally {
         onDragEnd?.();
-      });
+      }
+    })();
   };
 
   return (

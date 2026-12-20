@@ -61,6 +61,7 @@ export function PetBubble({ item, onDismiss, onOpen }: PetBubbleProps) {
       </span>
       <button
         type="button"
+        data-pet-interactive="bubble-dismiss"
         aria-label="关闭气泡"
         onClick={(event) => {
           event.stopPropagation();

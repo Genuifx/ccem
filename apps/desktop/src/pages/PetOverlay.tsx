@@ -4,7 +4,10 @@ import { listen } from '@tauri-apps/api/event';
 import { PetBubble } from '@/components/pet-overlay/PetBubble';
 import { PetOverlayCat } from '@/components/pet-overlay/PetOverlayCat';
 import {
-  buildPetDisplayFromEvents,
+  hydrateNativeSessionDisplayWithGuard,
+  type PetDisplayCacheEntry,
+} from '@/lib/petInteraction';
+import {
   buildPetNotifications,
   type PetNotificationSourceSession,
 } from '@/lib/petNotifications';
@@ -16,33 +19,23 @@ import type {
 import type { PetNotificationItem, PetOpenSessionRequest } from '@/types/pet';
 
 const REFRESH_INTERVAL_MS = 10000;
-const CURSOR_HIT_TEST_INTERVAL_MS = 80;
 const PET_EVENT_PREVIEW_LIMIT = 60;
 const PET_OVERLAY_WINDOW_PADDING = 10;
-const BUBBLE_HIT_PADDING_PX = 8;
 
-interface PetDisplayCacheEntry {
-  signature: string;
-  title: string | null;
-  latestModelOutput: string | null;
+interface SerializedHitRect {
+  left: number;
+  right: number;
+  top: number;
+  bottom: number;
 }
 
-interface PetCursorLocalPosition {
-  x: number;
-  y: number;
-}
-
-function isPointInRect(
-  point: PetCursorLocalPosition,
-  rect: Pick<DOMRect, 'left' | 'right' | 'top' | 'bottom'>,
-  padding = 0,
-): boolean {
-  return (
-    point.x >= rect.left - padding
-    && point.x <= rect.right + padding
-    && point.y >= rect.top - padding
-    && point.y <= rect.bottom + padding
-  );
+function toSerializedHitRect(rect: DOMRect): SerializedHitRect {
+  return {
+    left: rect.left,
+    right: rect.right,
+    top: rect.top,
+    bottom: rect.bottom,
+  };
 }
 
 function readIdsFromState(state: PetNotificationReadState): Set<string> {
@@ -78,56 +71,6 @@ function pruneDisplayCache(
   }
 }
 
-async function hydrateNativeSessionDisplay(
-  session: NativeSessionSummary,
-  displayCache: Map<string, PetDisplayCacheEntry>,
-): Promise<PetNotificationSourceSession> {
-  const cacheKey = `native:${session.runtime_id}`;
-  const signature = `${session.updated_at || session.created_at}:${session.last_event_seq ?? 'none'}:${session.status}`;
-  const cached = displayCache.get(cacheKey);
-  if (cached?.signature === signature) {
-    return {
-      ...session,
-      title: cached.title,
-      latestModelOutput: cached.latestModelOutput,
-    };
-  }
-
-  try {
-    const batch = await invoke<ReplayBatch>('get_native_session_events', {
-      runtimeId: session.runtime_id,
-      sinceSeq: null,
-      limit: PET_EVENT_PREVIEW_LIMIT,
-      preview: true,
-    });
-    const display = buildPetDisplayFromEvents(batch.events);
-    let resolvedTitle = display.title;
-    if (!resolvedTitle && !session.display_title && !session.initial_user_prompt) {
-      try {
-        const detailed = await invoke<NativeSessionSummary | null>('get_native_session_summary', {
-          runtimeId: session.runtime_id,
-        });
-        resolvedTitle = detailed?.display_title ?? detailed?.initial_user_prompt ?? null;
-      } catch (summaryError) {
-        console.debug('Desktop pet summary fallback skipped:', summaryError);
-      }
-    }
-    displayCache.set(cacheKey, {
-      signature,
-      title: resolvedTitle,
-      latestModelOutput: display.latestModelOutput,
-    });
-    return {
-      ...session,
-      title: resolvedTitle,
-      latestModelOutput: display.latestModelOutput,
-    };
-  } catch (error) {
-    console.debug('Desktop pet event preview skipped:', error);
-    return session;
-  }
-}
-
 export function PetOverlay() {
   const [petEnabled, setPetEnabled] = useState(false);
   const [listenersReady, setListenersReady] = useState(false);
@@ -137,24 +80,36 @@ export function PetOverlay() {
   const refreshTimerRef = useRef<number | null>(null);
   const petOverlayContentRef = useRef<HTMLDivElement | null>(null);
   const lastPetWindowSizeRef = useRef<{ width: number; height: number } | null>(null);
+  const lastHitRegionsSignatureRef = useRef<string | null>(null);
   const petWindowMovedRef = useRef(false);
-  const isDraggingRef = useRef(false);
-  const lastIgnoreCursorRef = useRef<boolean | null>(true);
   const displayCacheRef = useRef<Map<string, PetDisplayCacheEntry>>(new Map());
   const refreshInFlightRef = useRef(false);
   const refreshQueuedRef = useRef(false);
+  const refreshGenerationRef = useRef(0);
   const petEnabledRef = useRef(false);
 
-  const setIgnoreCursorEvents = useCallback((ignore: boolean) => {
-    const effectiveIgnore = ignore || !petEnabledRef.current;
-    if (lastIgnoreCursorRef.current === effectiveIgnore) {
+  const syncHitRegions = useCallback((force = false) => {
+    if (!petEnabledRef.current) {
       return;
     }
-    lastIgnoreCursorRef.current = effectiveIgnore;
-    void invoke('set_pet_window_ignore_cursor_events', {
-      ignore: effectiveIgnore,
-    }).catch((error) => {
-      console.debug('Desktop pet cursor passthrough skipped:', error);
+    const catHitArea = document.querySelector<HTMLElement>('[data-pet-cat-hit-area]');
+    const bubbleEls = document.querySelectorAll<HTMLElement>('[data-pet-interactive="bubble"]');
+    const dismissEls = document.querySelectorAll<HTMLElement>(
+      '[data-pet-interactive="bubble-dismiss"]',
+    );
+
+    const regions = {
+      catRect: catHitArea ? toSerializedHitRect(catHitArea.getBoundingClientRect()) : null,
+      bubbleRects: Array.from(bubbleEls, (el) => toSerializedHitRect(el.getBoundingClientRect())),
+      dismissRects: Array.from(dismissEls, (el) => toSerializedHitRect(el.getBoundingClientRect())),
+    };
+    const signature = JSON.stringify(regions);
+    if (!force && lastHitRegionsSignatureRef.current === signature) {
+      return;
+    }
+    lastHitRegionsSignatureRef.current = signature;
+    void invoke('set_pet_window_hit_regions', { regions }).catch((error) => {
+      console.debug('Desktop pet hit-regions sync skipped:', error);
     });
   }, []);
 
@@ -171,7 +126,11 @@ export function PetOverlay() {
     try {
       do {
         refreshQueuedRef.current = false;
-        if (!petEnabledRef.current) {
+        const generation = refreshGenerationRef.current;
+        const shouldContinue = () => (
+          petEnabledRef.current && refreshGenerationRef.current === generation
+        );
+        if (!shouldContinue()) {
           break;
         }
         try {
@@ -182,7 +141,7 @@ export function PetOverlay() {
             invoke<PetNotificationSourceSession[]>('list_interactive_sessions'),
             invoke<PetNotificationReadState>('get_pet_notification_read_state'),
           ]);
-          if (!petEnabledRef.current) {
+          if (!shouldContinue()) {
             break;
           }
           const nextReadIds = readIdsFromState(readState);
@@ -203,10 +162,25 @@ export function PetOverlay() {
 
           const hydratedNativeSessions = await Promise.all(
             candidateNativeSessions.map((session) =>
-              hydrateNativeSessionDisplay(session, displayCacheRef.current),
+              hydrateNativeSessionDisplayWithGuard({
+                session,
+                displayCache: displayCacheRef.current,
+                shouldContinue,
+                fetchPreview: (runtimeId) =>
+                  invoke<ReplayBatch>('get_native_session_events', {
+                    runtimeId,
+                    sinceSeq: null,
+                    limit: PET_EVENT_PREVIEW_LIMIT,
+                    preview: true,
+                  }),
+                fetchSummary: (runtimeId) =>
+                  invoke<NativeSessionSummary | null>('get_native_session_summary', {
+                    runtimeId,
+                  }),
+              }),
             ),
           );
-          if (!petEnabledRef.current) {
+          if (!shouldContinue()) {
             break;
           }
           const hydratedByRuntimeId = new Map(
@@ -251,9 +225,11 @@ export function PetOverlay() {
         const nextEnabled = Boolean(event.payload);
         petEnabledRef.current = nextEnabled;
         if (!nextEnabled) {
+          refreshGenerationRef.current += 1;
           refreshQueuedRef.current = false;
+          lastHitRegionsSignatureRef.current = null;
+          setSessions([]);
           setIsHoveringCat(false);
-          setIgnoreCursorEvents(true);
         }
         setPetEnabled(nextEnabled);
       });
@@ -262,6 +238,16 @@ export function PetOverlay() {
         return;
       }
       unlisteners.push(enabledUnlisten);
+
+      const catHoverUnlisten = await listen<boolean>('pet-cat-hover-changed', (event) => {
+        const nextHover = Boolean(event.payload) && petEnabledRef.current && !document.hidden;
+        setIsHoveringCat((current) => (current === nextHover ? current : nextHover));
+      });
+      if (cancelled) {
+        catHoverUnlisten();
+        return;
+      }
+      unlisteners.push(catHoverUnlisten);
 
       const eventNames = [
         'native-session-updated',
@@ -306,18 +292,21 @@ export function PetOverlay() {
 
     return () => {
       cancelled = true;
+      refreshGenerationRef.current += 1;
       unlisteners.forEach((unlisten) => unlisten());
     };
-  }, [refresh, setIgnoreCursorEvents]);
+  }, [refresh]);
 
   useEffect(() => {
     petEnabledRef.current = petEnabled;
     if (!petEnabled || !listenersReady) {
       refreshQueuedRef.current = false;
       if (!petEnabled) {
+        refreshGenerationRef.current += 1;
         lastPetWindowSizeRef.current = null;
+        lastHitRegionsSignatureRef.current = null;
+        setSessions([]);
         setIsHoveringCat(false);
-        setIgnoreCursorEvents(true);
       }
       if (refreshTimerRef.current !== null) {
         window.clearInterval(refreshTimerRef.current);
@@ -337,122 +326,21 @@ export function PetOverlay() {
         refreshTimerRef.current = null;
       }
     };
-  }, [listenersReady, petEnabled, refresh, setIgnoreCursorEvents]);
+  }, [listenersReady, petEnabled, refresh]);
 
-  // Unified AppKit-logical-coordinate hit-test loop for both:
-  // 1) native macOS click-through outside cat body & bubbles (P1-4)
-  // 2) mixed-DPI-accurate cat hover fur animation (P2-1)
   useEffect(() => {
-    if (!petEnabled) {
-      setIsHoveringCat(false);
-      setIgnoreCursorEvents(true);
-      return;
-    }
-
-    let cancelled = false;
-    let polling = false;
-    let intervalId: number | null = null;
-
-    const pollCursorHitRegions = async () => {
-      if (cancelled || polling || !petEnabledRef.current) {
-        return;
-      }
-      if (document.hidden) {
-        setIsHoveringCat(false);
-        if (!isDraggingRef.current) {
-          setIgnoreCursorEvents(true);
-        }
-        return;
-      }
-
-      polling = true;
-      try {
-        const cursor = await invoke<PetCursorLocalPosition | null>('get_pet_window_cursor_position');
-        if (cancelled || !petEnabledRef.current) {
-          return;
-        }
-        if (!cursor) {
-          setIsHoveringCat(false);
-          setIgnoreCursorEvents(!isDraggingRef.current);
-          return;
-        }
-
-        const catHitArea = document.querySelector<HTMLElement>('[data-pet-cat-hit-area]');
-        const hoveringCat = Boolean(
-          catHitArea && isPointInRect(cursor, catHitArea.getBoundingClientRect(), 0),
-        );
-        setIsHoveringCat((current) => (current === hoveringCat ? current : hoveringCat));
-
-        let hoveringInteractive = hoveringCat || isDraggingRef.current;
-        if (!hoveringInteractive) {
-          const bubbles = document.querySelectorAll<HTMLElement>('[data-pet-interactive="bubble"]');
-          for (const bubble of bubbles) {
-            if (isPointInRect(cursor, bubble.getBoundingClientRect(), BUBBLE_HIT_PADDING_PX)) {
-              hoveringInteractive = true;
-              break;
-            }
-          }
-        }
-
-        setIgnoreCursorEvents(!hoveringInteractive);
-      } catch (error) {
-        console.debug('Desktop pet cursor hit-test skipped:', error);
-      } finally {
-        polling = false;
-      }
-    };
-
-    const startPolling = () => {
-      if (intervalId !== null || document.hidden) {
-        return;
-      }
-      void pollCursorHitRegions();
-      intervalId = window.setInterval(() => {
-        void pollCursorHitRegions();
-      }, CURSOR_HIT_TEST_INTERVAL_MS);
-    };
-
-    const stopPolling = () => {
-      if (intervalId !== null) {
-        window.clearInterval(intervalId);
-        intervalId = null;
-      }
-    };
-
     const handleVisibilityChange = () => {
       if (document.hidden) {
-        stopPolling();
         setIsHoveringCat(false);
-        if (!isDraggingRef.current) {
-          setIgnoreCursorEvents(true);
-        }
-      } else {
-        startPolling();
+      } else if (petEnabledRef.current) {
+        syncHitRegions(true);
       }
     };
-
-    const handlePointerEnd = () => {
-      if (isDraggingRef.current) {
-        isDraggingRef.current = false;
-        void pollCursorHitRegions();
-      }
-    };
-
     document.addEventListener('visibilitychange', handleVisibilityChange);
-    window.addEventListener('pointerup', handlePointerEnd);
-    window.addEventListener('pointercancel', handlePointerEnd);
-    window.addEventListener('blur', handlePointerEnd);
-    startPolling();
-
     return () => {
-      cancelled = true;
-      stopPolling();
       document.removeEventListener('visibilitychange', handleVisibilityChange);
-      window.removeEventListener('pointerup', handlePointerEnd);
-      window.removeEventListener('pointercancel', handlePointerEnd);
-      window.removeEventListener('blur', handlePointerEnd);
     };
-  }, [petEnabled, setIgnoreCursorEvents]);
+  }, [syncHitRegions]);
 
   const notifications = useMemo(
     () => buildPetNotifications(sessions, readIds),
@@ -488,6 +376,7 @@ export function PetOverlay() {
     const lastSize = lastPetWindowSizeRef.current;
 
     if (lastSize && lastSize.width === width && lastSize.height === height) {
+      syncHitRegions();
       return;
     }
 
@@ -496,10 +385,15 @@ export function PetOverlay() {
       width,
       height,
       preservePosition: petWindowMovedRef.current,
-    }).catch((error) => {
-      console.debug('Desktop pet resize skipped:', error);
-    });
-  }, [petEnabled]);
+    })
+      .then(() => {
+        // Re-sync hit rects after the native window & webview finish resizing.
+        window.requestAnimationFrame(() => syncHitRegions(true));
+      })
+      .catch((error) => {
+        console.debug('Desktop pet resize skipped:', error);
+      });
+  }, [petEnabled, syncHitRegions]);
 
   useEffect(() => {
     if (!petEnabled) {
@@ -511,25 +405,36 @@ export function PetOverlay() {
     }
 
     syncPetWindowSize();
+    syncHitRegions(true);
     const observer = new ResizeObserver(() => {
       syncPetWindowSize();
     });
     observer.observe(content);
     return () => observer.disconnect();
-  }, [hasNotifications, notifications.length, petEnabled, syncPetWindowSize]);
+  }, [hasNotifications, notifications.length, petEnabled, syncHitRegions, syncPetWindowSize]);
+
+  const handlePetDragStart = useCallback(() => {
+    void invoke('set_pet_window_dragging', { dragging: true }).catch((error) => {
+      console.debug('Desktop pet drag start skipped:', error);
+    });
+  }, []);
 
   const markPetWindowMoved = useCallback(() => {
-    isDraggingRef.current = true;
     petWindowMovedRef.current = true;
-    setIgnoreCursorEvents(false);
     void invoke('set_pet_window_user_moved', { moved: true }).catch((error) => {
       console.debug('Desktop pet user-moved mark skipped:', error);
     });
-  }, [setIgnoreCursorEvents]);
+  }, []);
 
   const handlePetDragEnd = useCallback(() => {
-    isDraggingRef.current = false;
-  }, []);
+    void invoke('set_pet_window_dragging', { dragging: false })
+      .then(() => {
+        syncHitRegions(true);
+      })
+      .catch((error) => {
+        console.debug('Desktop pet drag end skipped:', error);
+      });
+  }, [syncHitRegions]);
 
   const openNotification = useCallback(async (item: PetNotificationItem) => {
     if (item.markReadOnOpen) {
@@ -593,7 +498,8 @@ export function PetOverlay() {
             className={hasNotifications ? '-ml-[72px]' : 'ml-0'}
             isHoveringCat={isHoveringCat}
             notification={notifications[0] ?? null}
-            onDragStart={markPetWindowMoved}
+            onDragStart={handlePetDragStart}
+            onDragMoved={markPetWindowMoved}
             onDragEnd={handlePetDragEnd}
           />
         </div>
