@@ -454,6 +454,11 @@ async function importHarness() {
             const effectiveComposeAgyModel = 'fixture';
             const agyModels = [];
             const resolveAgyEffortLevels = () => [];
+            const codexModels = [];
+            const composeCodexModel = null;
+            const resolveCodexEffortLevels = () => ['minimal', 'low', 'medium', 'high', 'xhigh'];
+            const clampEffortToSupportedLevels = effort => effort;
+            const historyModel = null;
             const composeProvider = route.provider ?? 'claude';
             const currentEnv = 'fixture';
             const historyEnv = currentEnv;

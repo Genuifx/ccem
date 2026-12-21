@@ -105,6 +105,7 @@ import {
 } from '@/lib/agy-runtime';
 import { AGY_RUNTIME_CHANGED_EVENT } from '@/hooks/useAgyRuntime';
 import { useAgyModels } from '@/hooks/useAgyModels';
+import { resolveCodexEffortLevels, useCodexModels } from '@/hooks/useCodexModels';
 import {
   buildComposerPromptPreview,
   buildComposerPromptText,
@@ -718,12 +719,21 @@ export function Workspace({
     loading: agyModelsLoading,
     refresh: refreshAgyModels,
   } = useAgyModels(agyInstalled);
+  const { models: codexModels } = useCodexModels(codexInstalled);
   const handleRefreshAgyModels = useCallback(() => {
     void refreshAgyModels(true);
   }, [refreshAgyModels]);
   const [composeAgyModel, setComposeAgyModel] = useState<string | null>(() => {
     try {
       return localStorage.getItem('ccem:workspace:agyModel')?.trim() || null;
+    } catch {
+      return null;
+    }
+  });
+  // Codex: null = the model Codex's own config picks.
+  const [composeCodexModel, setComposeCodexModel] = useState<string | null>(() => {
+    try {
+      return localStorage.getItem('ccem:workspace:codexModel')?.trim() || null;
     } catch {
       return null;
     }
@@ -2170,6 +2180,9 @@ export function Workspace({
           ? clampEffortToSupportedLevels(previous, supported)
           : normalizeEffortForProvider(previous, 'agy')
       ));
+    } else if (composeProvider === 'codex') {
+      const supported = resolveCodexEffortLevels(composeCodexModel, codexModels) as EffortLevel[];
+      setComposeEffort((previous) => clampEffortToSupportedLevels(previous, supported));
     } else {
       setComposeEffort((previous) => normalizeEffortForProvider(previous, composeProvider));
     }
@@ -2178,7 +2191,7 @@ export function Workspace({
     if (composeProvider !== 'claude') {
       updateComposeRouteDraftState(createComposerRouteDraft());
     }
-  }, [agyModels, composeProvider, effectiveComposeAgyModel]);
+  }, [agyModels, codexModels, composeCodexModel, composeProvider, effectiveComposeAgyModel]);
 
   useEffect(() => {
     if (!selectedSession) {
@@ -2208,6 +2221,9 @@ export function Workspace({
           ? clampEffortToSupportedLevels(controls.effort, supported)
           : controls.effort,
       );
+    } else if (selectedSession.source === 'codex') {
+      const supported = resolveCodexEffortLevels(controls.model ?? null, codexModels) as EffortLevel[];
+      setHistoryEffort(clampEffortToSupportedLevels(controls.effort, supported));
     } else {
       setHistoryEffort(controls.effort);
     }
@@ -3529,8 +3545,12 @@ export function Workspace({
             initialAnnotations: payload.annotations,
             providerSessionId: target.providerSessionId,
             codexIsolated,
-            model: provider === 'agy' ? (target.model ?? null) : null,
+            model: provider === 'agy' || provider === 'codex' ? (target.model ?? null) : null,
             effort: (() => {
+              if (provider === 'codex') {
+                const supported = resolveCodexEffortLevels(target.model ?? null, codexModels) as EffortLevel[];
+                return clampEffortToSupportedLevels(target.effort, supported);
+              }
               if (provider !== 'agy') {
                 return normalizeEffortForProvider(target.effort, provider);
               }
@@ -3580,6 +3600,7 @@ export function Workspace({
     }
   }, [
     agyModels,
+    codexModels,
     buildComposerPromptPreview,
     buildComposerPromptText,
     createNativeSession,
@@ -4437,6 +4458,20 @@ export function Workspace({
     }
   }, [agyModels]);
 
+  const handleComposeCodexModelChange = useCallback((nextModel: string) => {
+    // Empty = back to Codex's own default model.
+    const picked = nextModel.trim() || null;
+    setComposeCodexModel(picked);
+    try {
+      if (picked) localStorage.setItem('ccem:workspace:codexModel', picked);
+      else localStorage.removeItem('ccem:workspace:codexModel');
+    } catch {
+      // Best-effort preference persistence.
+    }
+    const supported = resolveCodexEffortLevels(picked, codexModels) as EffortLevel[];
+    setComposeEffort((previous) => clampEffortToSupportedLevels(previous, supported));
+  }, [codexModels]);
+
   const handleHistoryEffortChange = useCallback((effort: EffortLevel) => {
     let nextEffort: EffortLevel;
     if (selectedSession?.source === 'agy') {
@@ -4445,15 +4480,30 @@ export function Workspace({
       nextEffort = supported.length > 0
         ? clampEffortToSupportedLevels(effort, supported)
         : normalizeEffortForProvider(effort, 'agy');
+    } else if (selectedSession?.source === 'codex') {
+      const supported = resolveCodexEffortLevels(historyModel, codexModels) as EffortLevel[];
+      nextEffort = clampEffortToSupportedLevels(effort, supported);
     } else {
       nextEffort = normalizeEffortForProvider(effort, selectedSession?.source);
     }
     setHistoryEffort(nextEffort);
     saveSelectedHistoryPreference({ effort: nextEffort });
-  }, [agyModels, effectiveComposeAgyModel, historyModel, saveSelectedHistoryPreference, selectedSession?.source]);
+  }, [agyModels, codexModels, effectiveComposeAgyModel, historyModel, saveSelectedHistoryPreference, selectedSession?.source]);
 
   const handleHistoryModelChange = useCallback((nextModel: string) => {
     const trimmed = nextModel.trim();
+    if (selectedSession?.source === 'codex') {
+      // Empty = back to Codex's own default model.
+      const picked = trimmed || null;
+      const clamped = clampEffortToSupportedLevels(
+        historyEffort,
+        resolveCodexEffortLevels(picked, codexModels) as EffortLevel[],
+      );
+      setHistoryModel(picked);
+      setHistoryEffort(clamped);
+      saveSelectedHistoryPreference({ model: picked ?? undefined, effort: clamped });
+      return;
+    }
     if (!trimmed) return;
     setHistoryModel(trimmed);
     const supported = resolveAgyEffortLevels(trimmed, agyModels) as EffortLevel[];
@@ -4464,7 +4514,7 @@ export function Workspace({
     } else {
       saveSelectedHistoryPreference({ model: trimmed });
     }
-  }, [agyModels, historyEffort, saveSelectedHistoryPreference]);
+  }, [agyModels, codexModels, historyEffort, saveSelectedHistoryPreference, selectedSession?.source]);
 
   const handleCreateForProject = useCallback((projectPath: string) => {
     openComposer(composeProvider, projectPath);
@@ -4621,8 +4671,14 @@ export function Workspace({
               && !displayPrompt.trimStart().startsWith('/'),
             initialImages: images.length > 0 ? images : undefined,
             initialAnnotations: payload?.annotations,
-            model: composeProvider === 'agy' ? effectiveComposeAgyModel : null,
+            model: composeProvider === 'agy'
+              ? effectiveComposeAgyModel
+              : composeProvider === 'codex' ? composeCodexModel : null,
             effort: (() => {
+              if (composeProvider === 'codex') {
+                const supported = resolveCodexEffortLevels(composeCodexModel, codexModels) as EffortLevel[];
+                return clampEffortToSupportedLevels(composeEffort, supported);
+              }
               if (composeProvider !== 'agy') {
                 return normalizeEffortForProvider(composeEffort, composeProvider);
               }
@@ -4721,6 +4777,8 @@ export function Workspace({
     composePlanModeEnabled,
     agyModels,
     effectiveComposeAgyModel,
+    codexModels,
+    composeCodexModel,
     createNativeSession,
     currentEnv,
     effectiveComposeDir,
@@ -4909,8 +4967,14 @@ export function Workspace({
             initialAnnotations: payload?.annotations,
             providerSessionId: selectedSession.id,
             codexIsolated: provider === 'codex' ? selectedSession.codexIsolated ?? false : null,
-            model: provider === 'agy' ? (historyModel ?? effectiveComposeAgyModel) : null,
+            model: provider === 'agy'
+              ? (historyModel ?? effectiveComposeAgyModel)
+              : provider === 'codex' ? historyModel : null,
             effort: (() => {
+              if (provider === 'codex') {
+                const supported = resolveCodexEffortLevels(historyModel, codexModels) as EffortLevel[];
+                return clampEffortToSupportedLevels(historyEffort, supported);
+              }
               if (provider !== 'agy') {
                 return normalizeEffortForProvider(historyEffort, provider);
               }
@@ -4992,6 +5056,7 @@ export function Workspace({
     historyEffort,
     historyModel,
     agyModels,
+    codexModels,
     effectiveComposeAgyModel,
     isResumingHistorySession,
     launchOpenCodeWeb,
@@ -5634,7 +5699,9 @@ export function Workspace({
               envName={currentEnv}
               permMode={permissionMode}
               effort={composeEffort}
-              model={composeProvider === 'agy' ? effectiveComposeAgyModel : null}
+              model={composeProvider === 'agy'
+                ? effectiveComposeAgyModel
+                : composeProvider === 'codex' ? composeCodexModel : null}
               agyModels={agyModels}
               agyModelsLoading={agyModelsLoading}
               environments={environments}
@@ -5642,7 +5709,7 @@ export function Workspace({
               onEnvChange={(value) => void switchEnvironment(value)}
               onPermModeChange={setPermissionMode}
               onEffortChange={setComposeEffort}
-              onModelChange={handleComposeAgyModelChange}
+              onModelChange={composeProvider === 'codex' ? handleComposeCodexModelChange : handleComposeAgyModelChange}
               onRefreshAgyModels={handleRefreshAgyModels}
             />
           )}
@@ -5767,7 +5834,9 @@ export function Workspace({
               envName={historyEnv}
               permMode={historyPermMode}
               effort={historyEffort}
-              model={historyProvider === 'agy' ? (historyModel ?? effectiveComposeAgyModel) : null}
+              model={historyProvider === 'agy'
+                ? (historyModel ?? effectiveComposeAgyModel)
+                : historyProvider === 'codex' ? historyModel : null}
               agyModels={agyModels}
               agyModelsLoading={agyModelsLoading}
               environments={environments}

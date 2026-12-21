@@ -17,6 +17,7 @@ import {
   type AgyModelCatalogItem,
 } from '@/lib/agy-runtime';
 import { clampEffortToSupportedLevels } from './workspaceSessionPreferences';
+import { resolveCodexEffortLevels, useCodexModels } from '@/hooks/useCodexModels';
 import type { ComposerSubmitPayload } from './composerAttachments';
 import { WorkspaceSessionComposer } from './WorkspaceSessionComposer';
 import type { ComposerSubmitResult } from './composerSubmissionResult';
@@ -83,6 +84,7 @@ export const WorkspaceSplitHistoryPane = memo(function WorkspaceSplitHistoryPane
   const userEditedModelRef = useRef(Boolean(initialControls.model));
   const userEditedEffortRef = useRef(false);
   const provider = session.source === 'codex' ? 'codex' : session.source === 'agy' ? 'agy' : 'claude';
+  const { models: codexModels } = useCodexModels(provider === 'codex');
   const sessionIdentity = `${session.source}:${session.codexIsolated ? '1' : '0'}:${session.id}`;
   const sessionRef = useRef(session);
   sessionRef.current = session;
@@ -151,12 +153,20 @@ export const WorkspaceSplitHistoryPane = memo(function WorkspaceSplitHistoryPane
 
   const handleModelChange = useCallback((nextModel: string) => {
     userEditedModelRef.current = true;
+    if (provider === 'codex') {
+      // Empty = back to Codex's own default model.
+      const picked = nextModel.trim() || null;
+      setModel(picked);
+      const supported = resolveCodexEffortLevels(picked, codexModels) as EffortLevel[];
+      setEffort((previous) => clampEffortToSupportedLevels(previous, supported));
+      return;
+    }
     setModel(nextModel);
     const supported = resolveAgyEffortLevels(nextModel, agyModels ?? []) as EffortLevel[];
     if (supported.length > 0) {
       setEffort((previous) => clampEffortToSupportedLevels(previous, supported));
     }
-  }, [agyModels]);
+  }, [agyModels, codexModels, provider]);
 
   const handleSubmit = useCallback(async (payload: ComposerSubmitPayload) => {
     if (readOnly) {
@@ -164,10 +174,14 @@ export const WorkspaceSplitHistoryPane = memo(function WorkspaceSplitHistoryPane
     }
     setIsResuming(true);
     try {
-      const effectiveModel = provider === 'agy' ? (model ?? agyModels?.[0]?.id ?? null) : null;
+      const effectiveModel = provider === 'agy'
+        ? (model ?? agyModels?.[0]?.id ?? null)
+        : provider === 'codex' ? model : null;
       const supportedEfforts = provider === 'agy'
         ? (resolveAgyEffortLevels(effectiveModel, agyModels ?? []) as EffortLevel[])
-        : null;
+        : provider === 'codex'
+          ? (resolveCodexEffortLevels(effectiveModel, codexModels) as EffortLevel[])
+          : null;
       const effectiveEffort = supportedEfforts && supportedEfforts.length > 0
         ? clampEffortToSupportedLevels(effort, supportedEfforts)
         : effort;
@@ -179,7 +193,7 @@ export const WorkspaceSplitHistoryPane = memo(function WorkspaceSplitHistoryPane
     } finally {
       setIsResuming(false);
     }
-  }, [agyModels, effort, envName, messages, model, onResume, permMode, provider, readOnly]);
+  }, [agyModels, codexModels, effort, envName, messages, model, onResume, permMode, provider, readOnly]);
 
   return (
     <div className="flex h-full min-h-0 flex-col">
