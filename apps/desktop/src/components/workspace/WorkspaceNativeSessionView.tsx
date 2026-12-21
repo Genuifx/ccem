@@ -29,6 +29,7 @@ import {
 import { toast } from 'sonner';
 import { isRecoveringWebcontent, registerWebcontentSessionSample } from '@/lib/webcontentRecovery';
 import { isAgyAuthRequiredError, loginAgyAccount } from '@/lib/agy-runtime';
+import { resolveCodexEffortLevels, useCodexModels } from '@/hooks/useCodexModels';
 import { readRecoveryDraft, recoveryDraftKey } from '@/lib/recoveryDrafts';
 import { Button } from '@/components/ui/button';
 import {
@@ -1614,6 +1615,7 @@ const WorkspaceNativeSessionViewContent = memo(function WorkspaceNativeSessionVi
   const [sessionModel, setSessionModel] = useState<string | null>(
     () => session.model ?? session.config_options?.current_model ?? null,
   );
+  const { models: codexModels } = useCodexModels(session.provider === 'codex');
   const composerTextRef = useRef('');
   const composerHasDraftRef = useRef(false);
   const pendingEnvironmentUpdateRef = useRef<Promise<boolean> | null>(null);
@@ -4057,6 +4059,11 @@ const WorkspaceNativeSessionViewContent = memo(function WorkspaceNativeSessionVi
       nextEffort = supportedLevels.length > 0
         ? clampEffortToSupportedLevels(effort, supportedLevels)
         : normalizeEffortForProvider(effort, session.provider);
+    } else if (session.provider === 'codex') {
+      nextEffort = clampEffortToSupportedLevels(
+        effort,
+        resolveCodexEffortLevels(sessionModel, codexModels) as EffortLevel[],
+      );
     } else {
       nextEffort = normalizeEffortForProvider(effort, session.provider);
     }
@@ -4080,6 +4087,7 @@ const WorkspaceNativeSessionViewContent = memo(function WorkspaceNativeSessionVi
       });
   }, [
     agyModels,
+    codexModels,
     latestConfigOptions,
     refreshSummary,
     session.provider,
@@ -4109,7 +4117,9 @@ const WorkspaceNativeSessionViewContent = memo(function WorkspaceNativeSessionVi
       catalog: agyModels ?? [],
       liveConfigOptions: latestConfigOptions,
     });
-    const nextSupportedEfforts = resolveAgyEffortLevels(trimmed, effectiveModels, null) as EffortLevel[];
+    const nextSupportedEfforts = (session.provider === 'codex'
+      ? resolveCodexEffortLevels(trimmed, codexModels)
+      : resolveAgyEffortLevels(trimmed, effectiveModels, null)) as EffortLevel[];
     const nextClampedEffort = nextSupportedEfforts.length > 0
       ? clampEffortToSupportedLevels(previousEffort, nextSupportedEfforts)
       : undefined;
@@ -4138,8 +4148,10 @@ const WorkspaceNativeSessionViewContent = memo(function WorkspaceNativeSessionVi
       });
   }, [
     agyModels,
+    codexModels,
     latestConfigOptions,
     refreshSummary,
+    session.provider,
     session.runtime_id,
     sessionEffort,
     sessionModel,
@@ -5126,6 +5138,7 @@ const WorkspaceNativeSessionViewContent = memo(function WorkspaceNativeSessionVi
             permMode={sessionPermMode}
             effort={sessionEffort}
             model={sessionModel}
+            allowDefaultModel={false}
             agyModels={agyModels}
             agyModelsLoading={agyModelsLoading}
             liveConfigOptions={latestConfigOptions}
