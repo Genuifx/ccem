@@ -354,16 +354,24 @@ pub(crate) fn dispatch(
                 .client_message_id
                 .clone()
                 .or_else(|| principal.client_message_id(rpc_id));
-            let _mutation_guard = manager.environment_mutations.lock()?;
-            manager.native_runtime.send_user_message(
-                app,
-                &params.runtime_id,
-                &params.text,
-                params.display_text.as_deref(),
-                images.as_ref(),
-                params.annotations.as_ref().filter(|items| !items.is_empty()),
-                client_message_id.as_deref(),
-            )?;
+            {
+                let _mutation_guard = manager.environment_mutations.lock()?;
+                manager.native_runtime.send_user_message(
+                    app,
+                    &params.runtime_id,
+                    &params.text,
+                    params.display_text.as_deref(),
+                    images.as_ref(),
+                    params.annotations.as_ref().filter(|items| !items.is_empty()),
+                    client_message_id.as_deref(),
+                )?;
+            }
+            match principal {
+                // `ccem desktop send`: how a lead sends work, so it takes the follow-up back.
+                Principal::LocalAdmin => manager.native_runtime.resume_report_back(&params.runtime_id),
+                // The user, writing from their phone.
+                Principal::MobileDevice { .. } => manager.native_runtime.note_user_followup(app, &params.runtime_id),
+            }
             Ok(json!({ "ok": true }))
         }
         "ccem.workspace.openSession" => {

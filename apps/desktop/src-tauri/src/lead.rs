@@ -10,7 +10,7 @@ pub(crate) mod codex_catalog;
 mod roster;
 mod settings;
 
-pub(crate) use asks::{answer_ask, dismiss_ask, raise_ask, record_receipt, AskRequest};
+pub(crate) use asks::{answer_ask, dismiss_ask, raise_ask, record_receipt, settle_asks_on_user_reply, AskRequest};
 use roster::{create_lead, remove_lead, update_lead};
 use settings::AgentChoice;
 pub use settings::LeadSettings;

@@ -231,6 +231,19 @@ pub(super) fn build_receipt(source: &ReceiptSource<'_>, report: &PendingReport) 
     (text, format!("[回执] {headline}"))
 }
 
+/// Returns `(text for the target, short line for its input queue)`.
+pub(super) fn build_takeover_note(runtime_id: &str, title: Option<&str>) -> (String, String) {
+    let name = title
+        .map(one_line)
+        .filter(|title| !title.is_empty())
+        .map(|title| format!("「{}」", title.chars().take(80).collect::<String>()))
+        .unwrap_or_else(|| format!("会话 {}", runtime_id.chars().take(15).collect::<String>()));
+    let text = format!(
+        "[CCEM 用户接手] 用户直接在{name}里跟进了，之后它的回执不再发给你。\n来源：{runtime_id}\n不用处理，也不要续派，结束本轮即可；等用户找你。要接回时用 desktop send 续派一条，回执就会恢复。"
+    );
+    (text, format!("[用户接手] {name}"))
+}
+
 /// Counts receipts at the end of the target's history that no other prompt
 /// has interrupted.
 pub(super) fn unattended_receipt_streak(events: &[SessionEventRecord]) -> usize {
@@ -446,6 +459,10 @@ impl NativeRuntimeManager {
             let Some(target) = record.report_to.clone() else {
                 return Ok(());
             };
+            // The user is following this session up in person: the result is theirs.
+            if record.user_following {
+                return Ok(());
+            }
             (
                 target,
                 record.provider,
@@ -512,6 +529,87 @@ impl NativeRuntimeManager {
         );
         // Dispatch outside the mutation guard, like user-directed handoffs.
         self.maybe_dispatch_queued(app, &target, QueueDispatchTrigger::VisibleUserAction)
+    }
+
+    /// The user wrote to `runtime_id` directly. If it reports to someone, the
+    /// user now follows it up: its receipts pause and the target hears it once.
+    /// Call without the environment mutation guard held.
+    pub(crate) fn note_user_followup(self: &Arc<Self>, app: &AppHandle, runtime_id: &str) {
+        if let Err(error) = self.try_note_user_followup(app, runtime_id) {
+            eprintln!("User follow-up of {runtime_id} was not passed on: {error}");
+        }
+    }
+
+    /// Marks the session as the user's; returns the target to tell, only the
+    /// first time (later messages change nothing).
+    pub(super) fn claim_user_followup(&self, runtime_id: &str) -> Result<Option<String>, String> {
+        let taking_over = {
+            let records = self.records.lock().map_err(|_| LOCK_ERROR)?;
+            records
+                .get(runtime_id)
+                .is_some_and(|record| record.report_to.is_some() && !record.user_following)
+        };
+        if !taking_over {
+            return Ok(None);
+        }
+        let mut target = None;
+        self.update_record(runtime_id, |record| {
+            if record.report_to.is_some() && !record.user_following {
+                record.user_following = true;
+                target = record.report_to.clone();
+            }
+        })?;
+        Ok(target)
+    }
+
+    fn try_note_user_followup(self: &Arc<Self>, app: &AppHandle, runtime_id: &str) -> Result<(), String> {
+        let Some(target) = self.claim_user_followup(runtime_id)? else {
+            return Ok(());
+        };
+        let mutations = app
+            .try_state::<Arc<crate::config::EnvironmentMutationCoordinator>>()
+            .map(|state| Arc::clone(state.inner()))
+            .ok_or("Environment coordinator is unavailable")?;
+        {
+            let _mutation = mutations.lock()?;
+            self.ensure_report_target(&target)?;
+            let mut summary = self
+                .get_session_summary(runtime_id)?
+                .ok_or("the session no longer exists")?;
+            crate::title_overrides::TitleOverrides::load().apply_native_session_title(&mut summary);
+            let (text, display_text) = build_takeover_note(runtime_id, summary.display_title.as_deref());
+            // Counted by the loop guard like a receipt: it is not the user talking to the target.
+            let client_message_id = format!(
+                "{REPORT_CLIENT_PREFIX}{runtime_id}:takeover-{}",
+                Utc::now().timestamp_millis()
+            );
+            self.send_user_message_with_dispatch(
+                None,
+                &target,
+                &text,
+                Some(&display_text),
+                None,
+                None,
+                Some(&client_message_id),
+            )?;
+        }
+        self.maybe_dispatch_queued(app, &target, QueueDispatchTrigger::VisibleUserAction)
+    }
+
+    /// The report target sent the session work again: it takes the follow-up
+    /// back, and receipts resume.
+    pub(crate) fn resume_report_back(&self, runtime_id: &str) {
+        let following = self
+            .records
+            .lock()
+            .map(|records| records.get(runtime_id).is_some_and(|record| record.user_following))
+            .unwrap_or(false);
+        if !following {
+            return;
+        }
+        if let Err(error) = self.update_record(runtime_id, |record| record.user_following = false) {
+            eprintln!("Receipts from {runtime_id} stay paused: {error}");
+        }
     }
 
     /// Lead handover: every session reporting to `from` reports to `to`
@@ -868,6 +966,46 @@ mod tests {
         assert_eq!(live.report_to.as_deref(), Some("lead-new"));
         assert!(manager.repoint_report_to("lead-new", "lead-new").unwrap().is_empty());
         assert!(manager.repoint_report_to("lead-old", "lead-new").unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_direct_reply_takes_the_follow_up_until_the_target_sends_work_again() {
+        let manager = crate::native_runtime::tests::manager_with_handle("worker");
+        {
+            let mut records = manager.records.lock().unwrap();
+            let worker = records.get_mut("worker").unwrap();
+            worker.report_to = Some("lead".into());
+            let mut solo = worker.clone();
+            solo.runtime_id = "solo".into();
+            solo.report_to = None;
+            records.insert(solo.runtime_id.clone(), solo);
+        }
+        // The first direct message takes it over and names whom to tell; later ones stay quiet.
+        assert_eq!(manager.claim_user_followup("worker").unwrap().as_deref(), Some("lead"));
+        assert_eq!(manager.claim_user_followup("worker").unwrap(), None);
+        // Live summaries read the handle's copy, which must follow.
+        let handle = manager.handles.lock().unwrap()["worker"].clone();
+        assert!(handle.record.lock().unwrap().user_following);
+        // A session that reports to no one has nobody to take over from.
+        assert_eq!(manager.claim_user_followup("solo").unwrap(), None);
+        assert!(!manager.records.lock().unwrap()["solo"].user_following);
+
+        manager.resume_report_back("worker");
+        assert!(!manager.records.lock().unwrap()["worker"].user_following);
+        assert!(!handle.record.lock().unwrap().user_following);
+        // Taken over again after the lead resumed: the lead hears it again.
+        assert_eq!(manager.claim_user_followup("worker").unwrap().as_deref(), Some("lead"));
+    }
+
+    #[test]
+    fn takeover_note_names_the_session_and_how_to_take_it_back() {
+        let (text, line) = build_takeover_note("native-abc", Some("修  桌面猫\n咪"));
+        assert!(text.starts_with("[CCEM 用户接手] 用户直接在「修 桌面猫 咪」里跟进了"));
+        assert!(text.contains("来源：native-abc"));
+        assert!(text.contains("desktop send"));
+        assert_eq!(line, "[用户接手] 「修 桌面猫 咪」");
+        let (_, unnamed) = build_takeover_note("native-0123456789abcdef", None);
+        assert_eq!(unnamed, "[用户接手] 会话 native-01234567");
     }
 
     #[test]

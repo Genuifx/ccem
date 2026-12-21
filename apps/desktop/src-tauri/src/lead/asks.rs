@@ -168,6 +168,42 @@ pub(crate) fn dismiss_ask(app: &AppHandle, id: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// The user wrote to the asking session itself (its composer, not an ask card):
+/// they have settled whatever it asked, so its open asks close as answered.
+/// Returns whether any closed.
+pub(super) fn settle_asks_replied_in(state: &mut LeadState, runtime_id: &str, text: &str, now: DateTime<Utc>) -> bool {
+    let mut closed = false;
+    for ask in state
+        .asks
+        .iter_mut()
+        .filter(|ask| ask.status == AskStatus::Open && ask.runtime_id == runtime_id)
+    {
+        ask.status = AskStatus::Answered;
+        ask.answer = Some(truncate_chars(text.trim(), 500));
+        ask.closed_at = Some(now);
+        closed = true;
+    }
+    closed
+}
+
+/// Called after the user's own message reached a native session.
+pub(crate) fn settle_asks_on_user_reply(app: &AppHandle, runtime_id: &str, text: &str) {
+    // Read first: most sessions never asked, and they should not write the state file.
+    let has_open = read_state()
+        .map(|state| state.asks.iter().any(|ask| ask.status == AskStatus::Open && ask.runtime_id == runtime_id))
+        .unwrap_or(false);
+    if !has_open {
+        return;
+    }
+    match update_state(|state| Ok(settle_asks_replied_in(state, runtime_id, text, Utc::now()))) {
+        Ok(true) => {
+            let _ = app.emit(CHANGED_EVENT, ());
+        }
+        Ok(false) => {}
+        Err(error) => eprintln!("Lead asks from {runtime_id} stayed open after a reply: {error}"),
+    }
+}
+
 // ---------------------------------------------------------------- receipts
 
 /// Returns whether the receipt went to a lead and was recorded. Other

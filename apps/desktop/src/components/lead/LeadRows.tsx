@@ -1,7 +1,9 @@
-import { useRef, useState, type MouseEvent } from 'react';
+import { useMemo, useRef, useState, type MouseEvent } from 'react';
 import { toast } from 'sonner';
 import { LeadAvatar } from '@/components/lead/LeadAvatar';
 import { avatarNameKey, leadDisplayName, nameToStore } from '@/components/lead/leadAvatars';
+import { LeadAsksPanel } from '@/components/lead/LeadAsksPanel';
+import { LeadHeroStage } from '@/components/lead/leadHero';
 import { LeadPanel, type ShowLeadOptions } from '@/components/lead/LeadPanel';
 import { Popover, PopoverAnchor, PopoverContent } from '@/components/ui/popover';
 import { updateLead } from '@/lib/lead-ipc';
@@ -27,14 +29,26 @@ interface LeadRowsProps {
   onOpenSessionLink: (link: string) => void;
 }
 
+/** What a row's popover shows: the lead's setup, or what waits on the user. */
+type PanelView = 'settings' | 'asks';
+
+// Opening is LeadHeroStage's reveal; closing shrinks back toward the row.
+const POPOVER_MOTION = cn(
+  'data-[state=open]:!animate-none',
+  'data-[state=closed]:duration-150 data-[state=closed]:ease-in data-[state=closed]:zoom-out-90',
+  'motion-reduce:data-[state=closed]:animate-none',
+);
+
 /** The leads, pinned atop the workspace sidebar apart from every other session. */
 export function LeadRows({ rows, onOpen, onOpenSessionLink }: LeadRowsProps) {
   // One popover at a time; a lead just added gets it as soon as its row exists.
   const [openLeadId, setOpenLeadId] = useState<string | null>(null);
+  const [view, setView] = useState<PanelView>('settings');
   // The lead just added: its popover opens with the name field ready.
   const [namingLeadId, setNamingLeadId] = useState<string | null>(null);
   const showLead = (leadId: string | null, options?: ShowLeadOptions) => {
     setOpenLeadId(leadId);
+    setView('settings');
     setNamingLeadId(options?.naming ? leadId : null);
   };
   return (
@@ -44,9 +58,11 @@ export function LeadRows({ rows, onOpen, onOpenSessionLink }: LeadRowsProps) {
           key={row.lead.id}
           row={row}
           canRemove={rows.length > 1}
-          panelOpen={openLeadId === row.lead.id}
+          panel={openLeadId === row.lead.id ? view : null}
           startNaming={namingLeadId === row.lead.id}
-          onPanelOpenChange={(open) => {
+          onPanelChange={(next) => {
+            if (next) setView(next);
+            const open = next !== null;
             setOpenLeadId((current) => (open ? row.lead.id : current === row.lead.id ? null : current));
             if (!open) setNamingLeadId((current) => (current === row.lead.id ? null : current));
           }}
@@ -62,9 +78,10 @@ export function LeadRows({ rows, onOpen, onOpenSessionLink }: LeadRowsProps) {
 interface LeadRowProps {
   row: LeadRowModel;
   canRemove: boolean;
-  panelOpen: boolean;
+  /** The open view of this row's popover; null when closed. */
+  panel: PanelView | null;
   startNaming: boolean;
-  onPanelOpenChange: (open: boolean) => void;
+  onPanelChange: (panel: PanelView | null) => void;
   onShowLead: (leadId: string | null, options?: ShowLeadOptions) => void;
   onOpen: () => void;
   onOpenSessionLink: (link: string) => void;
@@ -73,9 +90,9 @@ interface LeadRowProps {
 function LeadRow({
   row,
   canRemove,
-  panelOpen,
+  panel,
   startNaming,
-  onPanelOpenChange,
+  onPanelChange,
   onShowLead,
   onOpen,
   onOpenSessionLink,
@@ -83,6 +100,9 @@ function LeadRow({
   const { t } = useLocale();
   const { lead, decoration, selected } = row;
   const rowRef = useRef<HTMLDivElement>(null);
+  const avatarRef = useRef<HTMLSpanElement>(null);
+  const nameRef = useRef<HTMLSpanElement>(null);
+  const heroSources = useMemo(() => ({ avatar: avatarRef, name: nameRef }), []);
   // Double-click renames in place, as session rows do; null when not renaming.
   const [renameDraft, setRenameDraft] = useState<string | null>(null);
   const renaming = useRef(false);
@@ -90,6 +110,12 @@ function LeadRow({
   const started = lead.link !== null;
   const working = decoration?.visualState === 'processing';
   const needsYou = decoration?.visualState === 'attention';
+  const panelOpen = panel !== null;
+  const onPanelOpenChange = (open: boolean) => onPanelChange(open ? 'settings' : null);
+  // The closing popover keeps showing what it showed while it animates out.
+  const shownPanel = useRef<PanelView>('settings');
+  if (panel) shownPanel.current = panel;
+  const shown = shownPanel.current;
 
   const startRename = () => {
     onPanelOpenChange(false);
@@ -148,7 +174,7 @@ function LeadRow({
             selected ? 'bg-primary/[0.08] text-primary' : 'text-foreground hover:bg-muted/50',
           )}
         >
-          <span className="relative inline-flex h-6 w-6 shrink-0 items-center justify-center">
+          <span ref={avatarRef} className="relative inline-flex h-6 w-6 shrink-0 items-center justify-center">
             <LeadAvatar
               avatar={lead.avatar}
               className={cn('h-6 w-6 transition-opacity', !started && 'opacity-55 grayscale-[40%]')}
@@ -187,21 +213,29 @@ function LeadRow({
               className="h-5 min-w-0 flex-1 border-b border-primary/40 bg-transparent text-sm font-medium leading-tight text-foreground outline-none placeholder:font-normal placeholder:text-muted-foreground"
             />
           ) : (
-            <span className="min-w-0 flex-1 truncate text-sm font-medium leading-tight">{name}</span>
+            <span ref={nameRef} className="min-w-0 flex-1 truncate text-sm font-medium leading-tight">{name}</span>
           )}
           {!started && <span className="shrink-0 text-[11px] text-muted-foreground">{t('lead.entryNone')}</span>}
           {lead.openAsks > 0 && (
             <button
+              // A new count pops in, so a fresh ask catches the eye.
+              key={lead.openAsks}
               type="button"
               data-testid="lead-row-asks"
               aria-label={t('lead.entryAsks', { count: lead.openAsks })}
+              aria-expanded={panel === 'asks'}
               title={t('lead.entryAsks', { count: lead.openAsks })}
               onClick={(event) => {
                 event.stopPropagation();
-                onPanelOpenChange(true);
+                onPanelChange(panel === 'asks' ? null : 'asks');
               }}
               onDoubleClick={(event) => event.stopPropagation()}
-              className="min-w-[18px] shrink-0 rounded-full bg-primary px-1.5 text-center text-[11px] font-medium leading-[18px] text-primary-foreground hover:bg-primary/90"
+              className={cn(
+                'min-w-[18px] shrink-0 rounded-full bg-primary px-1.5 text-center text-[11px] font-medium leading-[18px] text-primary-foreground',
+                'transition-[transform,box-shadow] duration-150 hover:scale-110 hover:bg-primary/90 active:scale-95',
+                'animate-in zoom-in-50 fade-in-0 duration-300 motion-reduce:animate-none',
+                panel === 'asks' && 'ring-2 ring-primary/30',
+              )}
             >
               {lead.openAsks}
             </button>
@@ -210,16 +244,16 @@ function LeadRow({
             type="button"
             data-testid="lead-row-settings"
             aria-label={t('lead.settings', { name })}
-            aria-expanded={panelOpen}
+            aria-expanded={panel === 'settings'}
             title={t('lead.settings', { name })}
             onClick={(event) => {
               event.stopPropagation();
-              onPanelOpenChange(!panelOpen);
+              onPanelChange(panel === 'settings' ? null : 'settings');
             }}
             onDoubleClick={(event) => event.stopPropagation()}
             className={cn(
               'flex h-6 w-6 shrink-0 items-center justify-center rounded-lg transition-colors',
-              panelOpen ? 'bg-foreground/[0.07] text-foreground' : 'text-muted-foreground/70 hover:bg-foreground/[0.06] hover:text-foreground',
+              panel === 'settings' ? 'bg-foreground/[0.07] text-foreground' : 'text-muted-foreground/70 hover:bg-foreground/[0.06] hover:text-foreground',
             )}
           >
             <Settings2 className="h-3.5 w-3.5" />
@@ -227,11 +261,16 @@ function LeadRow({
         </div>
       </PopoverAnchor>
       <PopoverContent
-        side="right"
+        // Top-left corner on the row's: the card grows right and down out of it.
+        side="bottom"
         align="start"
-        sideOffset={10}
+        sideOffset={-(rowRef.current?.offsetHeight ?? 36)}
         collisionPadding={12}
-        className="max-h-[var(--radix-popover-content-available-height)] w-[22rem] overflow-y-auto rounded-xl border-border/50 bg-popover p-0 shadow-dialog"
+        style={{ width: Math.max(352, rowRef.current?.offsetWidth ?? 0) }}
+        className={cn(
+          'max-h-[var(--radix-popover-content-available-height)] overflow-y-auto rounded-xl border-border/50 bg-popover p-0 shadow-dialog',
+          POPOVER_MOTION,
+        )}
         // Autofocus would leave the restart button one Enter away.
         onOpenAutoFocus={(event) => event.preventDefault()}
         // The row's own controls toggle the panel; outside-click dismissal must not race them.
@@ -239,16 +278,31 @@ function LeadRow({
           if (rowRef.current?.contains(event.target as Node)) event.preventDefault();
         }}
       >
-        <LeadPanel
-          leadId={lead.id}
-          canRemove={canRemove}
-          startNaming={startNaming}
-          onShowLead={onShowLead}
-          onOpenSessionLink={(target) => {
-            onPanelOpenChange(false);
-            onOpenSessionLink(target);
-          }}
-        />
+        <LeadHeroStage rowRef={rowRef} sources={heroSources} view={shown}>
+          {shown === 'asks' ? (
+            <LeadAsksPanel
+              leadId={lead.id}
+              preview={{ name, avatar: lead.avatar }}
+              onDone={() => onPanelChange(null)}
+              onOpenSessionLink={(target) => {
+                onPanelChange(null);
+                onOpenSessionLink(target);
+              }}
+            />
+          ) : (
+            <LeadPanel
+              leadId={lead.id}
+              canRemove={canRemove}
+              startNaming={startNaming}
+              onShowLead={onShowLead}
+              preview={{ name, avatar: lead.avatar }}
+              onOpenSessionLink={(target) => {
+                onPanelChange(null);
+                onOpenSessionLink(target);
+              }}
+            />
+          )}
+        </LeadHeroStage>
       </PopoverContent>
     </Popover>
   );

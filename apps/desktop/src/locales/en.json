@@ -1784,6 +1784,8 @@
     "started": "{name} is on",
     "startedWithHandover": "{name} restarted; {count} running sessions now report to the new session",
     "asks": "Needs you",
+    "asksTitle": "Follow-ups",
+    "asksDone": "All caught up",
     "reply": "Reply",
     "replyPlaceholder": "Write a reply, ⌘↩ to send",
     "replyLabel": "Reply to \"{title}\"",

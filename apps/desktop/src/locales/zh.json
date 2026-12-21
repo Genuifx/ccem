@@ -1784,6 +1784,8 @@
     "started": "{name} 已开工",
     "startedWithHandover": "{name} 换了新会话接班，{count} 个在办会话的回执改投给它",
     "asks": "找你",
+    "asksTitle": "待跟进",
+    "asksDone": "都处理完了",
     "reply": "回复",
     "replyPlaceholder": "写回复，⌘↩ 发送",
     "replyLabel": "回复「{title}」",

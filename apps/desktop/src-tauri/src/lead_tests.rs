@@ -632,3 +632,25 @@ fn a_single_lead_state_file_becomes_the_first_lead() {
     assert_eq!(fresh.leads.len(), 1, "there is always a first lead");
     assert_eq!(fresh.leads[0].settings, LeadSettings::default());
 }
+
+#[test]
+fn replying_in_the_asking_session_settles_only_its_open_asks() {
+    let mut state = LeadState {
+        asks: vec![
+            ask("a1", "worker", AskStatus::Open),
+            ask("a2", "worker", AskStatus::Dismissed),
+            ask("a3", "other", AskStatus::Open),
+        ],
+        ..LeadState::default()
+    };
+    let now = Utc::now();
+    assert!(asks::settle_asks_replied_in(&mut state, "worker", "  直接合入 main ", now));
+    assert_eq!(state.asks[0].status, AskStatus::Answered);
+    assert_eq!(state.asks[0].answer.as_deref(), Some("直接合入 main"));
+    assert_eq!(state.asks[0].closed_at, Some(now));
+    assert_eq!(state.asks[1].status, AskStatus::Dismissed);
+    assert_eq!(state.asks[1].answer, None);
+    assert_eq!(state.asks[2].status, AskStatus::Open);
+    // Nothing left open in that session: a second reply changes nothing.
+    assert!(!asks::settle_asks_replied_in(&mut state, "worker", "again", now));
+}
