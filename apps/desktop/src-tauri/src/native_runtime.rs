@@ -392,6 +392,10 @@ pub struct NativeSessionRecord {
     /// settles. Set at creation; only a lead handover moves it (`report_back.rs`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub report_to: Option<String>,
+    /// The user wrote to this session directly and follows it up themselves:
+    /// receipts pause until its report target sends it work again.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub user_following: bool,
 }
 
 /// True while this app still owns the runtime's helper child process.
@@ -2647,6 +2651,7 @@ impl NativeRuntimeManager {
             last_error: None,
             router: options.router_record.clone(),
             report_to: options.report_to.clone(),
+            user_following: false,
         };
         self.launch_session_record_with_spawner(runtime_id, record, &options, |runtime_id, handle| {
             self.spawn_helper(app, runtime_id, &options, handle)
@@ -12500,6 +12505,7 @@ mod tests {
             last_error: None,
             router: None,
             report_to: None,
+            user_following: false,
         };
         let handle = native_session_handle(record.clone());
         let manager = NativeRuntimeManager {
@@ -12813,6 +12819,7 @@ mod tests {
             last_error: None,
             router: None,
             report_to: None,
+            user_following: false,
         }
     }
 

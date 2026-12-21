@@ -1731,18 +1731,22 @@ async fn send_native_session_input(
     let native_state = Arc::clone(native_state.inner());
     let environment_mutations = Arc::clone(environment_mutations.inner());
     tauri::async_runtime::spawn_blocking(move || {
-        let _mutation_guard = environment_mutations.lock()?;
-        native_state.send_user_message(
-            &app,
-            &runtime_id,
-            &text,
-            display_text.as_deref(),
-            images.as_ref(),
-            annotations.as_ref(),
-            client_message_id.as_deref(),
-        )?;
+        {
+            let _mutation_guard = environment_mutations.lock()?;
+            native_state.send_user_message(
+                &app,
+                &runtime_id,
+                &text,
+                display_text.as_deref(),
+                images.as_ref(),
+                annotations.as_ref(),
+                client_message_id.as_deref(),
+            )?;
+        }
         // Replying in the session that asked settles its open asks.
         lead::settle_asks_on_user_reply(&app, &runtime_id, display_text.as_deref().unwrap_or(&text));
+        // Writing to a lead's worker yourself takes its follow-up off the lead.
+        native_state.note_user_followup(&app, &runtime_id);
         Ok(())
     })
     .await
