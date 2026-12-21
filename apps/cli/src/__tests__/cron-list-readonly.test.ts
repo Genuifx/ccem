@@ -54,6 +54,24 @@ describe('ccem cron list --json', () => {
     expect(fs.readFileSync(path.join(dir, 'config.json'), 'utf8')).toBe('invalid JSON');
   });
 
+  it('matches literal name fragments ignoring case and respecting status offline', async () => {
+    fs.mkdirSync(dir);
+    const tasks = [
+      { name: '周报 [CCEM] Monday', enabled: true },
+      { name: '[ccem] Tuesday', enabled: false },
+      { name: '周报 CCEM', enabled: true },
+      { id: '[ccem]', enabled: true },
+      { name: '[ccem] 周五', enabled: true },
+    ];
+    const store = path.join(dir, 'cron-tasks.json');
+    const original = JSON.stringify({ tasks });
+    fs.writeFileSync(store, original);
+    process.argv.push('--name', '[ccem]', '--status', 'enabled');
+
+    expect(await list()).toEqual([tasks[0], tasks[4]]);
+    expect(fs.readFileSync(store, 'utf8')).toBe(original);
+  });
+
   it.each(['enabled', 'disabled'])('filters %s tasks offline without rewriting the store', async status => {
     fs.mkdirSync(dir);
     const tasks = [

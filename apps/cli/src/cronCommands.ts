@@ -22,13 +22,16 @@ export function registerCronCommands(program: Command): void {
     .command('list')
     .description('List CCEM cron tasks')
     .addOption(new Option('--status <status>', 'Filter by scheduling status').choices(['enabled', 'disabled']))
+    .option('--name <text>', 'Match part of a task name (case-insensitive)')
     .option('--json', 'Output as JSON')
     .action(async (options) => {
       try {
         const allTasks = await listCronTasksViaDesktop();
-        const tasks = options.status
-          ? allTasks.filter(task => task.enabled === (options.status === 'enabled'))
-          : allTasks;
+        const name = options.name?.toLowerCase();
+        const tasks = allTasks.filter(task =>
+          (!options.status || task.enabled === (options.status === 'enabled')) &&
+          (!name || task.name?.toLowerCase().includes(name))
+        );
         if (options.json) {
           console.log(JSON.stringify(tasks, null, 2));
           return;
