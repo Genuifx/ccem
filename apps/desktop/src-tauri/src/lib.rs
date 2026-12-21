@@ -1740,7 +1740,10 @@ async fn send_native_session_input(
             images.as_ref(),
             annotations.as_ref(),
             client_message_id.as_deref(),
-        )
+        )?;
+        // Replying in the session that asked settles its open asks.
+        lead::settle_asks_on_user_reply(&app, &runtime_id, display_text.as_deref().unwrap_or(&text));
+        Ok(())
     })
     .await
     .map_err(|error| format!("Native send task failed: {error}"))?

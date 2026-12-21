@@ -2,8 +2,8 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { listen } from '@tauri-apps/api/event';
 import { toast } from 'sonner';
 import { AgentChoiceEditor } from '@/components/lead/AgentChoiceEditor';
-import { LeadAskCard } from '@/components/lead/LeadAskCard';
 import { LeadAvatar } from '@/components/lead/LeadAvatar';
+import { useLeadHero } from '@/components/lead/leadHero';
 import {
   avatarNameKey,
   LEAD_AVATARS,
@@ -30,9 +30,7 @@ import { Button } from '@/components/ui/button';
 import { listAgyModels, type AgyModelCatalogItem } from '@/lib/agy-runtime';
 import { filterRuntimeEnvironments } from '@/lib/enabledEnvironments';
 import {
-  answerLeadAsk,
   createLead,
-  dismissLeadAsk,
   getLeadOverview,
   listCodexModels,
   removeLead,
@@ -92,11 +90,15 @@ interface LeadPanelProps {
   onShowLead: (leadId: string | null, options?: ShowLeadOptions) => void;
   /** Opens a session: the lead after a start, or the session an ask came from. */
   onOpenSessionLink: (link: string) => void;
+  /** The row's name and avatar: the header shows them while the overview loads. */
+  preview?: { name: string; avatar: string };
 }
 
-/** Popover body of a lead's row: who it is, what waits for the user, and who does which job. */
-export function LeadPanel({ leadId, canRemove, startNaming = false, onShowLead, onOpenSessionLink }: LeadPanelProps) {
+/** Popover body of a lead's row: who it is and who does which job. Its asks have their own popover. */
+export function LeadPanel({ leadId, canRemove, startNaming = false, onShowLead, onOpenSessionLink, preview }: LeadPanelProps) {
   const { t } = useLocale();
+  const avatarHero = useLeadHero('avatar');
+  const nameHero = useLeadHero('name');
   const environments = useAppStore((state) => state.environments);
   const enabledEnvironments = useAppStore((state) => state.enabledEnvironments);
   const setLeads = useAppStore((state) => state.setLeads);
@@ -188,7 +190,22 @@ export function LeadPanel({ leadId, canRemove, startNaming = false, onShowLead, 
   const view = overview?.leads.find((lead) => lead.id === leadId) ?? null;
   if (!overview || !view) {
     return (
-      <div className="px-4 py-3.5 text-xs text-muted-foreground" data-testid="lead-panel">
+      <div data-testid="lead-panel">
+        {preview && (
+          // The real header's layout, so the hero lands where it will stay.
+          <header className="flex items-center gap-3 px-4 pb-3.5 pt-4">
+            <span ref={avatarHero} className="flex shrink-0">
+              <LeadAvatar avatar={preview.avatar} className="h-11 w-11" />
+            </span>
+            <div className="min-w-0 flex-1">
+              <div className="-ml-1.5 flex h-7 items-center px-1.5 text-[15px] font-semibold text-foreground">
+                <span ref={nameHero} className="truncate">{preview.name}</span>
+              </div>
+              <div className="mt-0.5 h-[17px]" />
+            </div>
+          </header>
+        )}
+        <div className="border-t border-border/40 px-4 py-3.5 text-xs text-muted-foreground">
         {loadError ? (
           <div className="flex items-center gap-2">
             <span className="min-w-0 flex-1 text-destructive">{loadError}</span>
@@ -197,6 +214,7 @@ export function LeadPanel({ leadId, canRemove, startNaming = false, onShowLead, 
             </Button>
           </div>
         ) : t('common.loading')}
+        </div>
       </div>
     );
   }
@@ -287,24 +305,6 @@ export function LeadPanel({ leadId, canRemove, startNaming = false, onShowLead, 
     await refresh();
   });
 
-  const handleAnswer = async (id: string, text: string) => {
-    try {
-      await answerLeadAsk(id, text);
-      await refresh();
-    } catch (error) {
-      toast.error(errorText(error));
-    }
-  };
-
-  const handleDismiss = async (id: string) => {
-    try {
-      await dismissLeadAsk(id);
-      await refresh();
-    } catch (error) {
-      toast.error(errorText(error));
-    }
-  };
-
   return (
     <div data-testid="lead-panel" data-lead-id={leadId}>
       <header className="flex items-center gap-3 px-4 pb-3.5 pt-4">
@@ -321,7 +321,9 @@ export function LeadPanel({ leadId, canRemove, startNaming = false, onShowLead, 
             pickingAvatar ? 'ring-2 ring-primary/50' : 'hover:scale-[1.04] hover:ring-2 hover:ring-border/70',
           )}
         >
-          <LeadAvatar avatar={view.avatar} className="h-11 w-11" />
+          <span ref={avatarHero} className="flex">
+            <LeadAvatar avatar={view.avatar} className="h-11 w-11" />
+          </span>
         </button>
         <div className="min-w-0 flex-1">
           {nameDraft !== null ? (
@@ -356,7 +358,7 @@ export function LeadPanel({ leadId, canRemove, startNaming = false, onShowLead, 
               onClick={() => setNameDraft(view.name)}
               className="group/name -ml-1.5 flex h-7 max-w-full items-center gap-1.5 rounded-lg px-1.5 text-[15px] font-semibold text-foreground outline-none transition-colors hover:bg-foreground/[0.05] focus-visible:ring-2 focus-visible:ring-primary/40"
             >
-              <span className="truncate">{name}</span>
+              <span ref={nameHero} className="truncate">{name}</span>
               <Pencil className="h-3 w-3 shrink-0 text-muted-foreground/60 transition-colors group-hover/name:text-foreground" />
             </button>
           )}
@@ -425,22 +427,7 @@ export function LeadPanel({ leadId, canRemove, startNaming = false, onShowLead, 
         </div>
       )}
 
-      <div className="space-y-4 border-t border-border/40 px-4 pb-4 pt-3.5">
-        {view.asks.length > 0 && (
-          <section aria-label={t('lead.asks')} className="space-y-2">
-            {view.asks.map((ask) => (
-              <LeadAskCard
-                key={ask.id}
-                ask={ask}
-                leadName={name}
-                onAnswer={handleAnswer}
-                onDismiss={handleDismiss}
-                onOpenSource={onOpenSessionLink}
-              />
-            ))}
-          </section>
-        )}
-
+      <div className="space-y-4 border-t border-border/40 px-4 pb-4 pt-3.5 animate-in fade-in-0 duration-300 motion-reduce:animate-none">
         <LeadProjectList
           projects={settings.projects ?? []}
           onChange={(projects) => setDraft({ ...settings, projects })}
