@@ -1,5 +1,11 @@
 # ccem
 
+## 2.128.0
+
+### Minor Changes
+
+- fix(cli): normalize token counts in Claude usage logs and cached history
+
 ## 2.127.0
 
 ### Minor Changes
