@@ -1,5 +1,14 @@
 # ccem
 
+## 2.129.0
+
+### Minor Changes
+
+- feat(desktop): pick the Codex model and per-model effort from the composer, and give lead follow-ups their own popover that a direct reply can settle
+- feat(cli): filter cron tasks by partial name
+- fix(desktop): harden desktop-pet rendering, click-through, recovery epochs and drag/resize handling
+- fix(deps): move hast-util-raw and hast-util-from-html onto parse5 8.1.1 (GHSA-wp8c-jm64-5g84)
+
 ## 2.128.0
 
 ### Minor Changes
