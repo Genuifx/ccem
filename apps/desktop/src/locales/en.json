@@ -685,6 +685,8 @@
     "effortMax": "Max",
     "effortLabel": "Effort",
     "environmentLabel": "Environment",
+    "environmentSearch": "Search models or environments",
+    "environmentSearchEmpty": "No matching environments",
     "modelLabel": "Model",
     "agyModelsLoading": "Loading available models…",
     "agyModelsEmpty": "No models available. Check your Antigravity sign-in.",

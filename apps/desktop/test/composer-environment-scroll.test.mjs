@@ -100,8 +100,13 @@ test('composer keeps the environment overflow affordance visible', async () => {
     'utf8',
   );
 
+  const picker = await fs.readFile(
+    path.join(desktopDir, 'src', 'components', 'workspace', 'EnvironmentPicker.tsx'),
+    'utf8',
+  );
+
   const scrollAreas = extractOpeningTags(component, 'ScrollArea');
-  const environmentScrollArea = scrollAreas.find((tag) =>
+  const environmentScrollArea = extractOpeningTags(picker, 'ScrollArea').find((tag) =>
     /data-ccem-composer-environment-scroll\b/.test(tag),
   );
   assert.ok(environmentScrollArea, 'composer environment ScrollArea should exist');
