@@ -242,9 +242,9 @@ function shouldShowNotification(
 }
 
 function defaultMessage(session: PetNotificationSourceSession, tone: PetNotificationTone): string {
-  void tone;
   const latestOutput = sessionLatestModelOutput(session);
-  return latestOutput ? previewText(latestOutput) : THINKING_MESSAGE;
+  if (latestOutput) return previewText(latestOutput);
+  return tone === 'running' ? THINKING_MESSAGE : labelForTone(tone);
 }
 
 export function buildPetNotifications(

@@ -3423,7 +3423,7 @@ div[data-tauri-decorum-tb] {
 }
 
 .pet-overlay-cat[data-fur-raised='true'] .pet-overlay-cat__hover-frame-puffed {
-  animation: pet-cat-hover-fur-puffed 360ms step-end forwards, pet-cat-hover-angry-twitch 180ms 360ms infinite;
+  animation: pet-cat-hover-fur-puffed 360ms step-end forwards, pet-cat-hover-angry-twitch 180ms 360ms 3;
 }
 
 @keyframes pet-cat-canvas-idle {

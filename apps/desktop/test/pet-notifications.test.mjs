@@ -484,7 +484,8 @@ test('uses concise Chinese status labels for different session states', async ()
     notifications.map((item) => item.statusLabel),
     ['需要处理', '失败', '已中断'],
   );
-  assert.equal(notifications[1].message, '正在思考');
+  // Status label, never the raw last_error.
+  assert.equal(notifications[1].message, '失败');
 });
 
 test('labels closed idle native sessions as completed notifications', async () => {

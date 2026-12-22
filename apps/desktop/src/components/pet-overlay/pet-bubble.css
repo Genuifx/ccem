@@ -1,0 +1,171 @@
+/* Session bubbles beside the desktop pet. The window floats over arbitrary
+ * wallpapers, so surfaces stay opaque and edges are drawn, not shadowed. */
+.pet-bubble {
+  --pet-bubble-bg: #1d1d20;
+  --pet-bubble-bg-hover: #27272b;
+  --pet-bubble-edge: rgba(255, 255, 255, 0.16);
+  --pet-bubble-title: rgba(255, 255, 255, 0.94);
+  --pet-bubble-message: rgba(255, 255, 255, 0.64);
+  --pet-bubble-control: rgba(255, 255, 255, 0.12);
+  --pet-bubble-tone: #60a5fa;
+  position: relative;
+  flex: none;
+  width: 208px;
+  height: 44px;
+  pointer-events: auto;
+}
+
+.light .pet-bubble {
+  --pet-bubble-bg: #ffffff;
+  --pet-bubble-bg-hover: #f5f5f4;
+  --pet-bubble-edge: rgba(28, 25, 23, 0.16);
+  --pet-bubble-title: #1c1917;
+  --pet-bubble-message: #57534e;
+  --pet-bubble-control: rgba(28, 25, 23, 0.08);
+  --pet-bubble-tone: #2563eb;
+}
+
+.pet-bubble[data-tone='attention'] { --pet-bubble-tone: #fbbf24; }
+.pet-bubble[data-tone='failed'] { --pet-bubble-tone: #f87171; }
+.pet-bubble[data-tone='interrupted'] { --pet-bubble-tone: #a1a1aa; }
+.pet-bubble[data-tone='done'] { --pet-bubble-tone: #34d399; }
+.light .pet-bubble[data-tone='attention'] { --pet-bubble-tone: #b45309; }
+.light .pet-bubble[data-tone='failed'] { --pet-bubble-tone: #dc2626; }
+.light .pet-bubble[data-tone='interrupted'] { --pet-bubble-tone: #71717a; }
+.light .pet-bubble[data-tone='done'] { --pet-bubble-tone: #047857; }
+
+.pet-bubble__surface {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  border: 1px solid var(--pet-bubble-edge);
+  border-radius: 12px;
+  background: var(--pet-bubble-bg);
+  transform-origin: 100% 50%;
+  animation: pet-bubble-in 220ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* Only the bubble waiting on the user gets a colored edge. */
+.pet-bubble[data-tone='attention'] .pet-bubble__surface {
+  border-color: var(--pet-bubble-tone);
+}
+
+.pet-bubble:hover .pet-bubble__surface {
+  background: var(--pet-bubble-bg-hover);
+}
+
+.pet-bubble__open {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  height: 100%;
+  padding: 0 10px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.pet-bubble:hover .pet-bubble__open,
+.pet-bubble:focus-within .pet-bubble__open {
+  padding-right: 34px;
+}
+
+.pet-bubble__status {
+  display: grid;
+  flex: none;
+  width: 14px;
+  height: 14px;
+  place-items: center;
+  color: var(--pet-bubble-tone);
+}
+
+.pet-bubble__pulse {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: currentColor;
+  animation: pet-bubble-pulse 2s ease-in-out infinite;
+}
+
+.pet-bubble__text {
+  min-width: 0;
+  flex: 1;
+}
+
+.pet-bubble__title,
+.pet-bubble__message {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pet-bubble__title {
+  color: var(--pet-bubble-title);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 16px;
+}
+
+.pet-bubble__message {
+  color: var(--pet-bubble-message);
+  font-size: 11px;
+  line-height: 15px;
+}
+
+.pet-bubble__dismiss {
+  position: absolute;
+  top: 50%;
+  right: 8px;
+  display: grid;
+  width: 20px;
+  height: 20px;
+  margin-top: -10px;
+  place-items: center;
+  border-radius: 50%;
+  color: var(--pet-bubble-message);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 150ms ease-out, background-color 150ms ease-out;
+}
+
+.pet-bubble:hover .pet-bubble__dismiss,
+.pet-bubble:focus-within .pet-bubble__dismiss {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.pet-bubble__dismiss:hover {
+  color: var(--pet-bubble-title);
+  background: var(--pet-bubble-control);
+}
+
+.pet-bubble__open:focus-visible,
+.pet-bubble__dismiss:focus-visible {
+  outline: 2px solid var(--pet-bubble-tone);
+  outline-offset: -2px;
+}
+
+.pet-bubble__open:focus-visible {
+  border-radius: 11px;
+}
+
+@keyframes pet-bubble-in {
+  from {
+    opacity: 0;
+    transform: translateX(8px) scale(0.96);
+  }
+}
+
+@keyframes pet-bubble-pulse {
+  50% {
+    opacity: 0.4;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pet-bubble__surface,
+  .pet-bubble__pulse {
+    animation: none;
+  }
+}
