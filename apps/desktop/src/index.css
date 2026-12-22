@@ -958,6 +958,43 @@
   background-color: hsl(var(--border));
 }
 
+/* Marks the environment in use: a small echo of the effort waveform. */
+.ccem-mini-wave {
+  display: inline-flex;
+  align-items: center;
+  gap: 1.5px;
+  height: 11px;
+  flex-shrink: 0;
+}
+
+.ccem-mini-wave i {
+  width: 2px;
+  height: 100%;
+  border-radius: 1px;
+  background: hsl(var(--primary));
+  transform: scaleY(0.4);
+  animation: ccem-mini-wave 1.1s ease-in-out infinite alternate;
+}
+
+.ccem-mini-wave i:nth-child(2) {
+  transform: scaleY(0.9);
+  animation-delay: -0.7s;
+}
+
+.ccem-mini-wave i:nth-child(3) {
+  transform: scaleY(0.6);
+  animation-delay: -1.5s;
+}
+
+@keyframes ccem-mini-wave {
+  from { transform: scaleY(0.3); }
+  to { transform: scaleY(1); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ccem-mini-wave i { animation: none; }
+}
+
 /* BrowserPanel reserves an AppKit/Win32 child-view rectangle from its DOMRect. The workspace's
    entry transforms otherwise move and scale that rectangle without changing the native parent
    view, so opening Mode 2 during the animation can place CEF outside the host window. */

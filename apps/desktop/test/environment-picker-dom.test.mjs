@@ -37,7 +37,7 @@ const environments = [
 ];
 
 const source = await bundle(`export * from './src/components/workspace/environmentGroups';`, 'esm');
-const { filterEnvironments, groupEnvironments } = await import(
+const { filterEnvironments, groupEnvironments, modelDisplayName } = await import(
   `data:text/javascript;base64,${Buffer.from(source).toString('base64')}`
 );
 
@@ -46,10 +46,25 @@ test('model families sit together, in configured order', () => {
   assert.deepEqual(groups.map((group) => group.model), [
     'gpt-6', 'gpt-5.6', 'claude-opus-5', 'claude-fable-5', 'glm-5.3', 'kimi-k3', 'k3',
   ]);
-  assert.deepEqual(
-    groups.filter((group) => group.startsFamily).map((group) => group.model),
-    ['claude-opus-5', 'glm-5.3', 'kimi-k3'],
-  );
+  assert.deepEqual(groups.map((group) => group.family), [
+    'gpt', 'gpt', 'claude', 'claude', 'glm', 'kimi', 'kimi',
+  ]);
+});
+
+test('model IDs read as names, qualifiers become tags', () => {
+  const shown = (model) => {
+    const { name, tags } = modelDisplayName(model);
+    return [name, ...tags].join(' | ');
+  };
+  assert.equal(shown('claude-opus-4-6-thinking'), 'Opus 4.6 Thinking');
+  assert.equal(shown('claude-sonnet-4-5-20250929'), 'Sonnet 4.5 | 20250929');
+  assert.equal(shown('gpt-5.6-sol(xhigh)'), 'GPT 5.6 Sol | xhigh');
+  assert.equal(shown('deepseek-v4-pro[1m]'), 'DeepSeek V4 Pro | 1M');
+  assert.equal(shown('gemma4:26b'), 'Gemma 4 | 26B');
+  assert.equal(shown('vendor/glm-5.3'), 'GLM 5.3');
+  assert.equal(shown('k3'), 'K3');
+  assert.equal(shown('claude'), 'Claude');
+  assert.equal(shown('[1m]'), '[1m]', 'never blank');
 });
 
 test('search matches env names and every model tier, all words required', () => {
@@ -58,6 +73,7 @@ test('search matches env names and every model tier, all words required', () => 
   assert.deepEqual(names('mini'), ['Copilot']);
   assert.deepEqual(names('fable west'), ['Fable West']);
   assert.deepEqual(names('gpt'), ['relay', 'CPA'], 'a hidden tier never joins visible matches');
+  assert.deepEqual(names('opus 5'), ['Copilot'], 'the shown name is searchable too');
   assert.deepEqual(names('nope'), []);
   assert.equal(names('  ').length, environments.length);
 });
@@ -132,6 +148,19 @@ test('picking, previewing and searching in the real composer menu', async () => 
   await open();
   assert.equal(document.activeElement, field(), 'ready to type on open');
   assert.equal(panel(), null);
+
+  // One mark per family; travelling lights that family without stealing focus.
+  const marks = () => [...document.querySelectorAll('[data-dock-family]')];
+  assert.deepEqual(marks().map((mark) => mark.dataset.dockFamily), ['gpt', 'claude', 'glm', 'kimi']);
+  const dimmed = () => [...document.querySelectorAll('[data-env-family]')]
+    .filter((section) => /opacity-25/.test(section.className)).map((section) => section.dataset.envFamily);
+  await act(async () => marks()[2].click());
+  assert.deepEqual(dimmed(), ['gpt', 'claude', 'kimi']);
+  assert.equal(document.activeElement, field());
+  await key(field(), 'ArrowRight');
+  assert.deepEqual(dimmed(), ['gpt', 'claude', 'glm'], 'arrows step through families');
+  await settle(1000);
+  assert.deepEqual(dimmed(), []);
 
   // Hovering keeps one panel node and swaps its content.
   await act(async () => row('claude-opus-5').focus());

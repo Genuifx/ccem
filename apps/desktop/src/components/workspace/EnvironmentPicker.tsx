@@ -1,14 +1,22 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { Check, ChevronRight, Lock, Search } from '@/lib/lucide-react';
-import { ModelIcon } from '@/components/history/ModelIcon';
+import { Check, Lock, Search, X } from '@/lib/lucide-react';
 import { DropdownMenuItem } from '@/components/ui/dropdown-menu';
+import { resolveIcon } from '@/components/history/ModelIcon';
 import { ScrollArea } from '@/components/ui/scroll-area';
+import {
+  BrandMark,
+  EnvironmentDock,
+  type EnvironmentDockHandle,
+} from '@/components/workspace/EnvironmentDock';
 import { resolveEnvironmentIconHint } from '@/components/workspace/sessionTreeIcons';
 import {
   environmentModelLineup,
   environmentOpusModelLabel,
+  familyDisplayName,
   filterEnvironments,
   groupEnvironments,
+  modelDisplayName,
+  type EnvironmentGroup,
 } from '@/components/workspace/environmentGroups';
 import { cn } from '@/lib/utils';
 import { useLocale } from '@/locales';
@@ -18,6 +26,10 @@ import type { Environment } from '@/store';
 const SEARCH_THRESHOLD = 8;
 const GLIDE = '220ms cubic-bezier(0.22, 1, 0.36, 1)';
 const EDGE_FADE = 18;
+/** Half the distance over which the dock needle crosses between families. */
+const SEAM = 20;
+const prefersReducedMotion = () =>
+  !!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
 
 /** Emphasizes the parts of `text` that matched the search. */
 function Matched({ text, query }: { text: string; query: string }) {
@@ -28,7 +40,7 @@ function Matched({ text, query }: { text: string; query: string }) {
     <>
       {text.split(new RegExp(`(${words.join('|')})`, 'gi')).map((part, index) => (
         index % 2 === 1
-          ? <span key={index} className="font-semibold text-primary">{part}</span>
+          ? <span key={index} className="font-semibold">{part}</span>
           : part
       ))}
     </>
@@ -36,8 +48,8 @@ function Matched({ text, query }: { text: string; query: string }) {
 }
 
 /**
- * Environment half of the composer menu: a searchable list of main models,
- * plus one shared side panel that slides to the hovered model and swaps its
+ * Environment half of the composer menu: a dock of brand marks that travels a
+ * list of main models (type anywhere to turn it into a search field), plus one shared side panel that slides to the hovered model and swaps its
  * environments. A model with a single environment is picked straight from the
  * list; the panel then only previews its lineup.
  *
@@ -71,6 +83,19 @@ export function EnvironmentPicker({
     () => groupEnvironments(filterEnvironments(environments, query)),
     [environments, query],
   );
+  const sections = useMemo(() => {
+    const byFamily = new Map<string, EnvironmentGroup[]>();
+    for (const group of groups) {
+      byFamily.set(group.family, [...(byFamily.get(group.family) ?? []), group]);
+    }
+    return [...byFamily].map(([family, models]) => ({
+      family,
+      models,
+      // A model of no known brand can still be recognized by its environment.
+      hint: [resolveEnvironmentIconHint(models[0].envs[0]), models[0].envs[0].name]
+        .find((hint) => resolveIcon(hint)),
+    }));
+  }, [groups]);
   const currentEnvironment = environments.find((environment) => environment.name === envName);
   const currentModel = currentEnvironment && environmentOpusModelLabel(currentEnvironment);
 
@@ -152,6 +177,104 @@ export function EnvironmentPicker({
   };
   const hideGlow = () => setGlow((previous) => ({ ...previous, visible: false }));
 
+  // --- Travelling between families --------------------------------------------
+  const [searchOpen, setSearchOpen] = useState(false);
+  const hasDock = canSearch && (sections.length >= 3 || !!query);
+  const isSearching = !hasDock || searchOpen || !!query;
+  const dockRef = useRef<EnvironmentDockHandle>(null);
+  const glideRef = useRef(0);
+  /** Family just travelled to; the others step back until the pointer returns. */
+  const [spotlight, setSpotlight] = useState<string | null>(null);
+  const spotlightTimerRef = useRef<number | null>(null);
+
+  // The reading line moves from the top of the viewport to its bottom as the
+  // list scrolls, so even the last short families get their turn on it.
+  const measureTravel = () => {
+    const viewport = scrollRef.current;
+    if (!viewport) return null;
+    const range = viewport.scrollHeight - viewport.clientHeight;
+    const spans = Array.from(
+      listRef.current?.querySelectorAll<HTMLElement>('[data-env-family]') ?? [],
+      (section) => ({ top: section.offsetTop, bottom: section.offsetTop + section.offsetHeight }),
+    );
+    return { viewport, range, spans, pace: range > 0 ? 1 + viewport.clientHeight / range : 1 };
+  };
+  /** Rests on a family while the line is inside it, crosses over at the seams. */
+  const dockPosition = () => {
+    const travel = measureTravel();
+    if (!travel || travel.range <= 0) return null;
+    const line = travel.viewport.scrollTop * travel.pace;
+    return travel.spans.slice(1).reduce((position, span, index) => {
+      const seam = (travel.spans[index].bottom + span.top) / 2;
+      const crossed = Math.max(0, Math.min(1, (line - seam) / (2 * SEAM) + 0.5));
+      return position + crossed * crossed * (3 - 2 * crossed);
+    }, 0);
+  };
+  const syncDock = () => {
+    const position = dockPosition();
+    if (position !== null) dockRef.current?.setPosition(position);
+  };
+  const stopGlide = () => {
+    cancelAnimationFrame(glideRef.current);
+    glideRef.current = 0;
+  };
+  const releaseSpotlight = (delay: number) => {
+    if (spotlightTimerRef.current !== null) window.clearTimeout(spotlightTimerRef.current);
+    spotlightTimerRef.current = window.setTimeout(() => setSpotlight(null), delay);
+  };
+  const travelTo = (family: string) => {
+    const travel = measureTravel();
+    const index = sections.findIndex((section) => section.family === family);
+    if (!travel || index < 0) return;
+    const { viewport, range, spans, pace } = travel;
+    if (spotlightTimerRef.current !== null) window.clearTimeout(spotlightTimerRef.current);
+    closePanel();
+    hideGlow();
+    setSpotlight(family);
+    stopGlide();
+    if (range <= 0) {
+      dockRef.current?.setPosition(index);
+      return;
+    }
+    // Family's first model on top, nudged as needed to keep the line inside it.
+    const { top, bottom } = spans[index];
+    const inset = Math.min(SEAM, (bottom - top) / 2);
+    const nudged = Math.max((top + inset) / pace, Math.min((bottom - inset) / pace, top - 8));
+    const target = index === 0
+      ? 0
+      : index === spans.length - 1 ? range : Math.max(0, Math.min(range, nudged));
+    if (prefersReducedMotion()) {
+      viewport.scrollTop = target;
+      return;
+    }
+    // Critically damped spring: leaves at once, lands without a bounce.
+    let position = viewport.scrollTop;
+    let velocity = 0;
+    let last = performance.now();
+    const step = (now: number) => {
+      const elapsed = Math.min(0.032, Math.max(0.001, (now - last) / 1000));
+      last = now;
+      const stiffness = 17;
+      velocity += ((target - position) * stiffness * stiffness - 2 * stiffness * velocity) * elapsed;
+      position += velocity * elapsed;
+      const settled = Math.abs(target - position) < 0.4 && Math.abs(velocity) < 8;
+      viewport.scrollTop = settled ? target : position;
+      glideRef.current = settled ? 0 : requestAnimationFrame(step);
+    };
+    glideRef.current = requestAnimationFrame(step);
+  };
+  const travelBy = (direction: number) => {
+    const from = spotlight
+      ? sections.findIndex((section) => section.family === spotlight)
+      : Math.round(dockPosition() ?? 0);
+    travelTo(sections[Math.max(0, Math.min(sections.length - 1, from + direction))].family);
+    releaseSpotlight(900);
+  };
+  useEffect(() => () => {
+    cancelAnimationFrame(glideRef.current);
+    if (spotlightTimerRef.current !== null) window.clearTimeout(spotlightTimerRef.current);
+  }, []);
+
   // --- Scroll edges ----------------------------------------------------------
   const [edges, setEdges] = useState({ top: false, bottom: false });
   const measureEdges = () => {
@@ -171,6 +294,8 @@ export function EnvironmentPicker({
     if (!query && next) setHeldHeight(scrollRef.current?.offsetHeight);
     if (!next) setHeldHeight(undefined);
     closePanel();
+    stopGlide();
+    setSpotlight(null);
     setQuery(next);
   };
 
@@ -188,7 +313,7 @@ export function EnvironmentPicker({
       else hideGlow();
     }
     const animate = queryChanged
-      && !window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+      && !prefersReducedMotion();
     const tops = new Map<string, number>();
     listRef.current?.querySelectorAll<HTMLElement>('[data-env-group-row]').forEach((row) => {
       const model = row.dataset.envGroupRow!;
@@ -208,6 +333,7 @@ export function EnvironmentPicker({
     });
     rowTopsRef.current = tops;
     measureEdges();
+    syncDock();
   }, [groups, query]);
 
   // The menu is ready to type into as soon as it opens, and stays so while the
@@ -243,6 +369,10 @@ export function EnvironmentPicker({
     if (event.key === 'Escape') {
       event.preventDefault();
       search('');
+      setSearchOpen(false);
+    } else if (!query && (event.key === 'ArrowLeft' || event.key === 'ArrowRight')) {
+      event.preventDefault();
+      if (hasDock) travelBy(event.key === 'ArrowRight' ? 1 : -1);
     } else if (event.key === 'ArrowDown') {
       event.preventDefault();
       const current = !query && rows().find((row) => row.dataset.currentEnvGroup);
@@ -256,10 +386,43 @@ export function EnvironmentPicker({
   return (
     <>
       {canSearch ? (
-        <label className="flex h-8 shrink-0 cursor-text items-center gap-2.5 px-3.5">
-          <span className="flex w-5 shrink-0 justify-center text-muted-foreground/60">
-            <Search className="h-3.5 w-3.5" />
-          </span>
+        <div className="relative flex h-11 shrink-0 items-center pl-1.5 pr-3">
+          <button
+            type="button"
+            tabIndex={-1}
+            aria-label={t('workspace.environmentSearch')}
+            onPointerDown={(event) => event.preventDefault()}
+            onClick={() => {
+              if (query) search('');
+              setSearchOpen(hasDock && !isSearching);
+              inputRef.current?.focus({ preventScroll: true });
+            }}
+            className="group/search flex h-8 w-9 shrink-0 cursor-pointer items-center justify-center text-muted-foreground/70 outline-none transition-colors duration-150 hover:text-foreground"
+          >
+            <span key={String(hasDock && isSearching)} className="animate-in fade-in-0 zoom-in-50 duration-200">
+              {hasDock && isSearching ? <X className="h-3.5 w-3.5" /> : <Search className="h-3.5 w-3.5" />}
+            </span>
+          </button>
+          <div
+            className={cn(
+              'flex h-full min-w-0 flex-1 transition-[opacity,transform] duration-200 ease-out',
+              isSearching && 'pointer-events-none -translate-y-2 opacity-0',
+            )}
+          >
+            {hasDock && (
+              <EnvironmentDock
+                ref={dockRef}
+                families={sections.map((section) => ({
+                  key: section.family,
+                  label: familyDisplayName(section.family),
+                  hint: section.hint,
+                }))}
+                onTravel={travelTo}
+                onRelease={() => releaseSpotlight(900)}
+              />
+            )}
+          </div>
+          {/* Always focusable, so typing works while the dock is showing. */}
           <input
             ref={inputRef}
             type="text"
@@ -272,9 +435,12 @@ export function EnvironmentPicker({
             autoComplete="off"
             autoCorrect="off"
             spellCheck={false}
-            className="h-full min-w-0 flex-1 border-0 bg-transparent p-0 text-[12.5px] text-foreground caret-primary outline-none placeholder:text-muted-foreground/60"
+            className={cn(
+              'absolute inset-y-0 left-[50px] right-3 border-0 bg-transparent p-0 text-[13px] text-foreground caret-primary outline-none transition-[opacity,transform] duration-200 ease-out placeholder:text-muted-foreground/60',
+              !isSearching && 'pointer-events-none translate-y-2 opacity-0',
+            )}
           />
-        </label>
+        </div>
       ) : (
         <div className="flex shrink-0 items-center justify-between gap-3 px-3 py-1.5 text-2xs font-medium uppercase tracking-wider text-muted-foreground/70">
           <span>{t('workspace.environmentLabel')}</span>
@@ -298,7 +464,8 @@ export function EnvironmentPicker({
         // whatever height the effort header leaves, then scroll.
         className={cn(
           'ccem-overlay-scroll flex min-h-0 max-h-[320px] flex-1 flex-col',
-          !edges.top && !edges.bottom && '[&_.ccem-scroll-area-thumb]:opacity-0',
+          // The dock already shows, and moves, the scroll position.
+          (hasDock || (!edges.top && !edges.bottom)) && '[&_.ccem-scroll-area-thumb]:opacity-0',
         )}
         viewportClassName="min-h-0 flex-1"
         viewportRef={scrollRef}
@@ -306,16 +473,24 @@ export function EnvironmentPicker({
           minHeight: heldHeight,
           maskImage: `linear-gradient(to bottom, transparent, #000 ${edges.top ? EDGE_FADE : 0}px, #000 calc(100% - ${edges.bottom ? EDGE_FADE : 0}px), transparent)`,
         }}
+        onWheelCapture={() => {
+          stopGlide();
+          setSpotlight(null);
+        }}
+        onPointerMoveCapture={() => {
+          if (spotlight && !glideRef.current) setSpotlight(null);
+        }}
         onScrollCapture={() => {
           measureEdges();
+          syncDock();
           // The anchored panel can't follow a scrolling row; drop it instead.
           if (panel) closePanel();
         }}
       >
-        <div ref={listRef} className="relative px-1.5 pb-1.5">
+        <div ref={listRef} className="relative px-1.5 pb-2 pt-2">
           <div
             aria-hidden
-            className="pointer-events-none absolute inset-x-1.5 top-0 rounded-lg bg-foreground/[0.055]"
+            className="pointer-events-none absolute left-[42px] right-1.5 top-0 rounded-lg bg-foreground/[0.055]"
             style={{
               height: glow.height,
               opacity: glow.visible ? 1 : 0,
@@ -323,95 +498,109 @@ export function EnvironmentPicker({
               transition: glow.glide ? `transform ${GLIDE}, opacity 120ms ease` : 'opacity 120ms ease',
             }}
           />
-          {groups.map((group, index) => {
-            const isCurrent = currentModel === group.model;
-            const active = group.envs.find((environment) => environment.name === envName);
-            const only = group.envs.length === 1 ? group.envs[0] : null;
-            const shownName = (only ?? active)?.name;
-            // "deepseek-flash · DeepSeek-Flash" says the same thing twice.
-            const isEcho = !!shownName && group.model.toLowerCase().startsWith(shownName.toLowerCase());
-            const isPanelOpen = panel?.model === group.model;
-            return (
-              <DropdownMenuItem
-                key={group.model}
-                data-current-env-group={isCurrent || undefined}
-                data-env-group-row={group.model}
-                aria-haspopup={only ? undefined : 'menu'}
-                aria-expanded={only ? undefined : isPanelOpen}
-                onFocus={(event) => {
-                  moveGlow(event.currentTarget);
-                  schedulePanel({ model: group.model, row: event.currentTarget });
-                }}
-                onBlur={(event) => {
-                  // Keep the origin row lit while the pointer is in its panel.
-                  const next = event.relatedTarget as HTMLElement | null;
-                  if (!next?.closest('[data-env-panel]')) hideGlow();
-                }}
-                onKeyDown={(event) => {
-                  if (event.key === 'ArrowRight') {
-                    event.preventDefault();
-                    enterPanel({ model: group.model, row: event.currentTarget });
-                  } else if (event.key === 'ArrowUp' && index === 0 && canSearch) {
-                    event.preventDefault();
-                    event.stopPropagation();
-                    inputRef.current?.focus();
-                  }
-                }}
-                onSelect={(event) => {
-                  if (only && !isLocked) {
-                    onEnvChange(only.name);
-                    return;
-                  }
-                  event.preventDefault();
-                  enterPanel({ model: group.model, row: event.currentTarget as HTMLElement });
-                }}
-                className={cn(
-                  'h-8 gap-2.5 px-2 text-[12.5px] leading-none text-foreground/85',
-                  'hover:bg-transparent focus:bg-transparent',
-                  isCurrent && 'bg-primary/[0.07] hover:bg-primary/[0.07] focus:bg-primary/[0.07]',
-                  group.startsFamily && 'mt-2',
-                  isLocked && 'opacity-70',
-                )}
-              >
-                <span className="flex h-5 w-5 shrink-0 items-center justify-center">
-                  <ModelIcon
-                    model={resolveEnvironmentIconHint(active ?? group.envs[0])}
-                    size={16}
-                    className="shrink-0"
-                    disableContrastBg
-                  />
+          {sections.map((section, index) => (
+            <div
+              key={section.family}
+              data-env-family={section.family}
+              className={cn(
+                'flex transition-opacity duration-200',
+                index > 0 && 'mt-2',
+                spotlight && spotlight !== section.family && 'opacity-25',
+              )}
+            >
+              <div className="w-9 shrink-0">
+                {/* One mark per family, riding along while its models scroll by. */}
+                <span className="sticky top-2 flex h-8 items-center justify-center text-foreground">
+                  <BrandMark hint={section.hint} />
                 </span>
-                <span className={cn('min-w-0 flex-1 truncate leading-5', isCurrent && 'font-medium text-primary')}>
-                  <Matched text={group.model} query={query} />
-                </span>
-                {shownName && !isEcho && (
-                  <span
-                    className={cn(
-                      'max-w-[112px] shrink-0 truncate text-[11px] leading-5',
-                      active ? 'text-primary/70' : 'text-muted-foreground/70',
-                    )}
-                  >
-                    <Matched text={shownName} query={query} />
-                  </span>
-                )}
-                {!only && (
-                  <span className="flex h-4 min-w-4 shrink-0 items-center justify-center rounded-full bg-foreground/[0.06] px-1 text-[10px] font-medium tabular-nums text-muted-foreground">
-                    {group.envs.length}
-                  </span>
-                )}
-                <span className="flex w-3.5 shrink-0 justify-center">
-                  {!only ? (
-                    <ChevronRight
+              </div>
+              <div className="min-w-0 flex-1">
+                {section.models.map((group) => {
+                  const isCurrent = currentModel === group.model;
+                  const active = group.envs.find((environment) => environment.name === envName);
+                  const only = group.envs.length === 1 ? group.envs[0] : null;
+                  const { name, tags } = modelDisplayName(group.model);
+                  const shownName = (active ?? group.envs[0]).name;
+                  // "deepseek-flash · DeepSeek-Flash" says the same thing twice.
+                  const isEcho = !!only && group.model.toLowerCase().startsWith(shownName.toLowerCase());
+                  const isPanelOpen = panel?.model === group.model;
+                  return (
+                    <DropdownMenuItem
+                      key={group.model}
+                      data-current-env-group={isCurrent || undefined}
+                      data-env-group-row={group.model}
+                      aria-haspopup={only ? undefined : 'menu'}
+                      aria-expanded={only ? undefined : isPanelOpen}
+                      onFocus={(event) => {
+                        moveGlow(event.currentTarget);
+                        schedulePanel({ model: group.model, row: event.currentTarget });
+                      }}
+                      onBlur={(event) => {
+                        // Keep the origin row lit while the pointer is in its panel.
+                        const next = event.relatedTarget as HTMLElement | null;
+                        if (!next?.closest('[data-env-panel]')) hideGlow();
+                      }}
+                      onKeyDown={(event) => {
+                        if (event.key === 'ArrowRight') {
+                          event.preventDefault();
+                          enterPanel({ model: group.model, row: event.currentTarget });
+                        } else if (event.key === 'ArrowUp' && group === groups[0] && canSearch) {
+                          event.preventDefault();
+                          event.stopPropagation();
+                          inputRef.current?.focus();
+                        }
+                      }}
+                      onSelect={(event) => {
+                        if (only && !isLocked) {
+                          onEnvChange(only.name);
+                          return;
+                        }
+                        event.preventDefault();
+                        enterPanel({ model: group.model, row: event.currentTarget as HTMLElement });
+                      }}
                       className={cn(
-                        'h-3.5 w-3.5 transition-[transform,color] duration-200',
-                        isPanelOpen ? 'translate-x-0.5 text-foreground/70' : 'text-muted-foreground/40',
+                        'h-8 gap-1.5 px-2 text-[13px] leading-none text-foreground/90',
+                        'hover:bg-transparent focus:bg-transparent',
+                        isCurrent && 'bg-primary/[0.07] hover:bg-primary/[0.07] focus:bg-primary/[0.07]',
+                        isLocked && 'opacity-70',
                       )}
-                    />
-                  ) : active && <Check className="h-3.5 w-3.5 text-primary" />}
-                </span>
-              </DropdownMenuItem>
-            );
-          })}
+                    >
+                      <span className={cn('min-w-0 truncate leading-5', isCurrent && 'font-medium text-primary')}>
+                        <Matched text={name} query={query} />
+                      </span>
+                      {tags.map((tag) => (
+                        <span
+                          key={tag}
+                          className={cn(
+                            'shrink-0 text-[10px] font-medium leading-5 tracking-wide',
+                            isCurrent ? 'text-primary/60' : 'text-muted-foreground/60',
+                          )}
+                        >
+                          {tag}
+                        </span>
+                      ))}
+                      {isCurrent && (
+                        <span aria-hidden className="ccem-mini-wave ml-0.5"><i /><i /><i /></span>
+                      )}
+                      {!isEcho && (
+                        <span
+                          className={cn(
+                            'ml-auto flex max-w-[128px] shrink-0 pl-3 text-[11px] leading-5',
+                            active ? 'text-primary/70' : 'text-muted-foreground/75',
+                          )}
+                        >
+                          <span className="truncate"><Matched text={shownName} query={query} /></span>
+                        {!only && (
+                          <span className="shrink-0 pl-1.5 tabular-nums opacity-70">+{group.envs.length - 1}</span>
+                        )}
+                        </span>
+                      )}
+                    </DropdownMenuItem>
+                  );
+                })}
+              </div>
+            </div>
+          ))}
           {groups.length === 0 && (
             <p className="px-2 py-8 text-center text-[12px] text-muted-foreground">
               {t('workspace.environmentSearchEmpty')}
@@ -453,8 +642,11 @@ export function EnvironmentPicker({
         >
           <div ref={panelInnerRef}>
             <div key={panelGroup.model} className="animate-in fade-in-0 duration-200">
+              <p className="truncate px-2 pb-1 pt-1 font-mono text-[10px] leading-4 text-muted-foreground/70">
+                {panelGroup.model}
+              </p>
               {panelGroup.envs.map((environment) => {
-                const lineup = environmentModelLineup(environment);
+                const lineup = environmentModelLineup(environment, panelGroup.model);
                 const isActive = environment.name === envName;
                 return (
                   <DropdownMenuItem
