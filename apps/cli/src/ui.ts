@@ -6,7 +6,7 @@ import chalk from 'chalk';
 import Table from 'cli-table3';
 import type { EnvConfig, PermissionModeName, UsageStats, TokenUsageWithCost } from '@ccem/core';
 import { PERMISSION_PRESETS, resolveEnvConfigForRuntime } from '@ccem/core';
-import { formatTokens, formatCost, getTotalTokens, localDateKey } from './usage.js';
+import { type DailyModelUsage, formatTokens, formatCost, getTotalTokens, localDateKey } from './usage.js';
 import { LOGO_FULL, LOGO_COMPACT, LOGO_MINIMAL, type LogoVariant } from './logo-generated.js';
 
 // 颜色主题 - 柔和但有对比度
@@ -538,6 +538,15 @@ const renderCalendarHeatmap = (stats: UsageStats, months: number = 6): string =>
     theme.dim(' More'));
 
   return lines.join('\n');
+};
+
+export const renderDailyModelUsage = (rows: DailyModelUsage[]): string => {
+  if (!rows.length) return chalk.yellow('No usage data available');
+  const table = new Table({ head: ['Local Date', 'Model', 'Tokens', 'Est. Cost'] });
+  for (const row of rows) {
+    table.push([row.date, row.model, formatTokens(getTotalTokens(row)), formatCost(row.cost)]);
+  }
+  return table.toString();
 };
 
 // Usage 详细统计页面

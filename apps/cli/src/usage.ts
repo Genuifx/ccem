@@ -468,7 +468,7 @@ async function parseJSONLFileAsync(filePath: string, prices: Record<string, Mode
 }
 
 // 获取使用统计（带增量缓存）- 完全 Async
-export async function getUsageStats(signal?: AbortSignal): Promise<UsageStats> {
+async function loadUsageEntries(signal?: AbortSignal): Promise<FileStatsEntry[]> {
   if (signal?.aborted) throw new Error('Aborted');
 
   const prices = await loadPrices();
@@ -552,7 +552,27 @@ export async function getUsageStats(signal?: AbortSignal): Promise<UsageStats> {
     saveCacheAsync(newCache).catch(() => {});
   }
 
-  // 聚合统计
+  return mergeClaudeUsage(newCache.files, CLAUDE_PROJECTS_DIRS);
+}
+
+export type DailyModelUsage = TokenUsageWithCost & { date: string; model: string };
+
+export async function getDailyModelUsage(): Promise<DailyModelUsage[]> {
+  const groups = new Map<string, DailyModelUsage>();
+  for (const entry of await loadUsageEntries()) {
+    const time = new Date(entry.timestamp);
+    const date = Number.isFinite(time.getTime()) ? localDateKey(time) : 'unknown';
+    const model = normalizeModelName(entry.model);
+    const key = date + '/' + model;
+    groups.set(key, { date, model, ...mergeUsage(groups.get(key) ?? emptyUsage(), entry.usage) });
+  }
+  return [...groups.values()].sort((a, b) =>
+    b.date.localeCompare(a.date) || b.cost - a.cost || a.model.localeCompare(b.model)
+  );
+}
+
+export async function getUsageStats(signal?: AbortSignal): Promise<UsageStats> {
+  const entries = await loadUsageEntries(signal);
   const now = new Date();
   const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate());
   const weekStart = new Date(todayStart);
@@ -567,7 +587,7 @@ export async function getUsageStats(signal?: AbortSignal): Promise<UsageStats> {
     lastUpdated: now.toISOString(),
   };
 
-  for (const entry of mergeClaudeUsage(newCache.files, CLAUDE_PROJECTS_DIRS)) {
+  for (const entry of entries) {
     const entryTime = new Date(entry.timestamp);
     const dateKey = localDateKey(entryTime);
 
