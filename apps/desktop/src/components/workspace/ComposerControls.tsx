@@ -12,7 +12,6 @@ import {
   ShieldCheck,
   ShieldOff,
   Sparkles,
-  Zap,
 } from '@/lib/lucide-react';
 import { Antigravity } from '@/lib/providerIcons';
 import { ModelIcon } from '@/components/history/ModelIcon';
@@ -44,6 +43,7 @@ import {
   type AgyModelCatalogItem,
 } from '@/lib/agy-runtime';
 import type { RuntimeConfigOptionsState } from '@/lib/tauri-ipc';
+import { EffortSlider } from '@/components/workspace/EffortSlider';
 import { clampEffortToSupportedLevels } from '@/components/workspace/workspaceSessionPreferences';
 import {
   getWorkspacePermissionModeDisplayName,
@@ -86,207 +86,6 @@ function isRiskyPermissionMode(mode: WorkspacePermissionModeName) {
 /** Aggregated main model behind the environment's "opus" tier — the card's primary line. */
 function environmentOpusModelLabel(environment: Environment): string {
   return environment.defaultOpusModel || environment.runtimeModel || 'opus';
-}
-
-const EFFORT_THUMB_SIZE = 26;
-const EFFORT_THUMB_HALF = EFFORT_THUMB_SIZE / 2;
-/** Springy ease with slight overshoot — the "silky snap" feel of the reference. */
-const EFFORT_SPRING = 'cubic-bezier(0.34, 1.56, 0.64, 1)';
-
-/**
- * Discrete effort slider mixing the white-balance and brightness-slider
- * idioms: a full-range primary gradient pill where the adjusted portion
- * (left of the thumb) renders at full strength and the remainder is washed
- * out, a hollow white ring thumb that lets the bright→dim transition show
- * through, semantic end icons (Zap = fast/shallow, Brain = deep reasoning),
- * and per-stop labels below (active stop highlighted, click to jump). Drag
- * follows the pointer with zero latency; release / click / keyboard moves
- * animate with a springy transition. Transitions live in inline styles so
- * twMerge can't collapse competing `transition-*` classes.
- */
-function EffortSlider({
-  levels,
-  labels,
-  value,
-  onChange,
-  ariaLabel,
-}: {
-  levels: EffortLevel[];
-  /** Translated short label per level, aligned with `levels`. */
-  labels: string[];
-  value: EffortLevel;
-  onChange: (level: EffortLevel) => void;
-  ariaLabel: string;
-}) {
-  const lastIndex = levels.length - 1;
-  const activeIndex = Math.max(0, levels.indexOf(value));
-  /** Pinned at the ceiling — drives the restrained sheen sweep + glow boost. */
-  const atMax = lastIndex > 0 && activeIndex === lastIndex;
-  const trackRef = useRef<HTMLDivElement>(null);
-  const [dragFraction, setDragFraction] = useState<number | null>(null);
-  const isDragging = dragFraction !== null;
-  const thumbFraction = isDragging
-    ? dragFraction!
-    : lastIndex === 0 ? 0 : activeIndex / lastIndex;
-  const pct = `${thumbFraction * 100}%`;
-
-  const fractionFromPointer = (clientX: number): number => {
-    const el = trackRef.current;
-    if (!el) return 0;
-    const rect = el.getBoundingClientRect();
-    const travel = Math.max(1, rect.width - EFFORT_THUMB_SIZE);
-    return Math.min(1, Math.max(0, (clientX - rect.left - EFFORT_THUMB_HALF) / travel));
-  };
-
-  const commitFraction = (fraction: number) => {
-    const index = Math.round(fraction * lastIndex);
-    if (levels[index] !== value) {
-      onChange(levels[index]);
-    }
-  };
-
-  const handlePointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
-    event.preventDefault();
-    event.currentTarget.setPointerCapture(event.pointerId);
-    setDragFraction(fractionFromPointer(event.clientX));
-  };
-
-  const handlePointerMove = (event: React.PointerEvent<HTMLDivElement>) => {
-    if (!isDragging) return;
-    const fraction = fractionFromPointer(event.clientX);
-    setDragFraction(fraction);
-    commitFraction(fraction);
-  };
-
-  const endDrag = () => {
-    if (!isDragging) return;
-    commitFraction(dragFraction!);
-    setDragFraction(null);
-  };
-
-  const handleKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
-    // Keep the surrounding dropdown menu from hijacking arrow-key navigation.
-    event.stopPropagation();
-    let next: number | null = null;
-    if (event.key === 'ArrowLeft' || event.key === 'ArrowDown') next = activeIndex - 1;
-    if (event.key === 'ArrowRight' || event.key === 'ArrowUp') next = activeIndex + 1;
-    if (event.key === 'Home') next = 0;
-    if (event.key === 'End') next = lastIndex;
-    if (next === null) return;
-    event.preventDefault();
-    const clamped = Math.min(lastIndex, Math.max(0, next));
-    if (clamped !== activeIndex) onChange(levels[clamped]);
-  };
-
-  return (
-    <div
-      role="slider"
-      tabIndex={0}
-      aria-label={ariaLabel}
-      aria-valuemin={0}
-      aria-valuemax={lastIndex}
-      aria-valuenow={activeIndex}
-      aria-valuetext={labels[activeIndex] ?? levels[activeIndex]}
-      onPointerDown={handlePointerDown}
-      onPointerMove={handlePointerMove}
-      onPointerUp={endDrag}
-      onPointerCancel={endDrag}
-      onKeyDown={handleKeyDown}
-      className={cn(
-        'relative flex w-full touch-none select-none items-start gap-1 outline-none',
-        'cursor-grab active:cursor-grabbing',
-        'focus-visible:ring-2 focus-visible:ring-primary/30 rounded-lg',
-      )}
-    >
-      {/* Semantic end icons (brightness-slider style): fast/shallow → deep
-          reasoning. Pointer math clamps out-of-track clicks, so tapping an
-          icon jumps straight to that extreme. */}
-      <span className="flex h-7 w-4 shrink-0 items-center justify-center text-muted-foreground/55">
-        <Zap className="h-3 w-3" />
-      </span>
-      <div ref={trackRef} className="relative flex min-w-0 flex-1 flex-col">
-        <div className="relative flex h-7 items-center">
-          {/* Unadjusted remainder: the same primary ramp, washed out. */}
-          <div
-            className="pointer-events-none absolute inset-x-[13px] h-3 rounded-full"
-            style={{
-              backgroundImage: [
-                'linear-gradient(180deg, rgba(255,255,255,0.18), rgba(255,255,255,0) 55%)',
-                'linear-gradient(90deg, hsl(var(--primary) / 0.10), hsl(var(--primary) / 0.16) 55%, hsl(var(--primary) / 0.26))',
-              ].join(', '),
-              boxShadow: 'inset 0 1px 2px rgba(0,0,0,0.08)',
-            }}
-          />
-          {/* Adjusted portion: full-strength gradient clipped at the thumb
-              center — the straight cut edge shows through the hollow ring and
-              reads as the position marker. The element's own rounded-full
-              keeps the left end capped. */}
-          <div
-            className="pointer-events-none absolute inset-x-[13px] h-3 rounded-full"
-            style={{
-              backgroundImage: [
-                'linear-gradient(180deg, rgba(255,255,255,0.30), rgba(255,255,255,0) 55%)',
-                'linear-gradient(90deg, hsl(var(--primary) / 0.35), hsl(var(--primary) / 0.7) 55%, hsl(var(--primary)))',
-              ].join(', '),
-              clipPath: `inset(0 ${(1 - thumbFraction) * 100}% 0 0)`,
-              boxShadow: isDragging || atMax
-                ? '0 0 12px hsl(var(--primary-glow) / 0.5), 0 0 3px hsl(var(--primary-glow) / 0.35)'
-                : '0 0 8px hsl(var(--primary-glow) / 0.35), 0 0 2px hsl(var(--primary-glow) / 0.25)',
-              transition: isDragging
-                ? 'box-shadow 150ms ease'
-                : `clip-path 260ms ${EFFORT_SPRING}, box-shadow 150ms ease`,
-            }}
-          />
-          {/* Max-level sheen: one slow highlight sweep across the gradient,
-              then a rest. Rendered only while pinned at the top level. */}
-          {atMax && (
-            <div className="pointer-events-none absolute inset-x-[13px] h-3 overflow-hidden rounded-full">
-              <div className="effort-sheen absolute inset-y-0 w-1/3" />
-            </div>
-          )}
-          {/* Hollow ring thumb: the bright→dim transition shows through the
-              ring; white stroke plus a hairline dark edge keeps it readable on
-              the washed-out end. */}
-          <div className="pointer-events-none absolute inset-x-[13px] top-1/2">
-            <div
-              className={cn(
-                'absolute top-1/2 h-[26px] w-[26px] -translate-x-1/2 -translate-y-1/2 rounded-full',
-                'border-[3px] border-white',
-                isDragging ? 'scale-110 bg-white/20' : 'hover:scale-105',
-              )}
-              style={{
-                left: pct,
-                boxShadow: isDragging
-                  ? '0 2px 8px rgba(0,0,0,0.3), 0 0 0 0.5px rgba(0,0,0,0.12), inset 0 0 0 0.5px rgba(0,0,0,0.15)'
-                  : '0 1px 4px rgba(0,0,0,0.25), 0 0 0 0.5px rgba(0,0,0,0.1), inset 0 0 0 0.5px rgba(0,0,0,0.12)',
-                transition: isDragging
-                  ? 'transform 150ms ease, box-shadow 150ms ease, background-color 150ms ease'
-                  : `left 260ms ${EFFORT_SPRING}, transform 260ms ${EFFORT_SPRING}, box-shadow 150ms ease, background-color 150ms ease`,
-              }}
-            />
-          </div>
-        </div>
-        {/* Stop labels — clicking one jumps via the root pointer handler. */}
-        <div className="relative mx-[13px] mt-0.5 h-4">
-          {levels.map((level, index) => (
-            <span
-              key={level}
-              className={cn(
-                'absolute top-0 -translate-x-1/2 whitespace-nowrap text-[10px] leading-4 tabular-nums transition-colors duration-150',
-                index === activeIndex ? 'font-medium text-primary' : 'text-muted-foreground/60',
-              )}
-              style={{ left: `${(lastIndex === 0 ? 0 : index / lastIndex) * 100}%` }}
-            >
-              {labels[index] ?? level}
-            </span>
-          ))}
-        </div>
-      </div>
-      <span className="flex h-7 w-4 shrink-0 items-center justify-center text-muted-foreground/55">
-        <Brain className="h-3 w-3" />
-      </span>
-    </div>
-  );
 }
 
 export function providerDisplayName(client: string) {
@@ -611,7 +410,7 @@ function ComposerControlsView({
         >
           {showEffortControl && (
             <div className="shrink-0 px-3 pt-2.5 pb-1">
-              <div className="px-0.5 leading-4 text-2xs uppercase tracking-wider font-medium text-muted-foreground/70">
+              <div className="leading-4 text-2xs uppercase tracking-wider font-medium text-muted-foreground/70">
                 {t('workspace.effortLabel')}
               </div>
               <EffortSlider
@@ -625,7 +424,7 @@ function ComposerControlsView({
           )}
           {isAgyProvider && (
             <>
-              {showEffortControl && <DropdownMenuSeparator className="my-1 shrink-0" />}
+              {showEffortControl && <DropdownMenuSeparator className="mx-3 my-1 shrink-0" />}
               <div
                 className={cn(
                   'flex shrink-0 items-center justify-between gap-3 px-3 text-2xs uppercase tracking-wider font-medium text-muted-foreground/70',
@@ -701,7 +500,7 @@ function ComposerControlsView({
           )}
           {!isAgyProvider && (
             <>
-              <DropdownMenuSeparator className="my-1 shrink-0" />
+              <DropdownMenuSeparator className="mx-3 my-1 shrink-0" />
               <div className="flex shrink-0 items-center justify-between gap-3 px-3 py-1.5 text-2xs uppercase tracking-wider font-medium text-muted-foreground/70">
                 <span>{t('workspace.environmentLabel')}</span>
                 {isEnvironmentLocked && (
