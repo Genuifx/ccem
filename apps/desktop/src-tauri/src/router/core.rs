@@ -59,6 +59,7 @@ pub struct RouterEnvironmentDescriptor {
 #[derive(Clone)]
 struct RouterEnvironment {
     name: String,
+    bypass_proxy: bool,
     base_url: String,
     auth: EnvironmentAuth,
     pins: RouterModelPins,
@@ -79,6 +80,7 @@ pub struct RouteDecision {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PreparedRouterRequest {
+    pub bypass_proxy: bool,
     pub upstream_url: String,
     pub headers: HashMap<String, String>,
     pub body: Vec<u8>,
@@ -423,6 +425,7 @@ pub fn prepare_router_request(
     let upstream_url = compose_upstream_url(&target.base_url, upstream_path, query)?;
 
     Ok(PreparedRouterRequest {
+        bypass_proxy: target.bypass_proxy,
         upstream_url,
         headers: output_headers,
         body: output_body,
@@ -717,6 +720,7 @@ fn environment_from_config(name: &str, env: &EnvConfig) -> Result<RouterEnvironm
 
     Ok(RouterEnvironment {
         name: name.to_string(),
+        bypass_proxy: env.bypass_proxy,
         base_url,
         auth,
         pins: RouterModelPins {

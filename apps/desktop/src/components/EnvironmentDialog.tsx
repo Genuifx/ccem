@@ -129,6 +129,7 @@ export function EnvironmentDialog({
   const [defaultHaikuModel, setDefaultHaikuModel] = React.useState("");
   const [runtimeModel, setRuntimeModel] = React.useState("opus");
   const [subagentModel, setSubagentModel] = React.useState("");
+  const [bypassProxy, setBypassProxy] = React.useState(false);
   const [limitWriteTools, setLimitWriteTools] = React.useState(false);
   const [serverUrl, setServerUrl] = React.useState("");
   const [serverKey, setServerKey] = React.useState("");
@@ -160,6 +161,7 @@ export function EnvironmentDialog({
       setDefaultHaikuModel(environment.defaultHaikuModel || "");
       setRuntimeModel(environment.runtimeModel || "opus");
       setSubagentModel(environment.subagentModel || "");
+      setBypassProxy(mode === "edit" && Boolean(environment.bypassProxy));
       setLimitWriteTools(Boolean(environment.limitWriteTools));
       setSelectedPreset(null);
       setActiveTab("manual");
@@ -170,6 +172,7 @@ export function EnvironmentDialog({
               environment.runtimeModel !== "opus") ||
             (environment.defaultSonnetModel &&
               environment.defaultSonnetModel !== environment.defaultOpusModel) ||
+            (mode === "edit" && environment.bypassProxy) ||
             environment.limitWriteTools
         )
       );
@@ -184,6 +187,7 @@ export function EnvironmentDialog({
     setDefaultHaikuModel("");
     setRuntimeModel("opus");
     setSubagentModel("");
+    setBypassProxy(false);
     setLimitWriteTools(false);
     setActiveTab("manual");
     setServerUrl("");
@@ -284,6 +288,7 @@ export function EnvironmentDialog({
         defaultHaikuModel: defaultHaikuModel.trim(),
       }),
       ...(subagentModel.trim() && { subagentModel: subagentModel.trim() }),
+      bypassProxy,
       limitWriteTools,
     };
 
@@ -472,6 +477,13 @@ export function EnvironmentDialog({
                 onChange={(e) => setSubagentModel(e.target.value)}
                 placeholder={t("environmentDialog.subagentModelPlaceholder")}
               />
+            </div>
+
+            <div className="flex items-center justify-between gap-4 rounded-lg border border-border/60 bg-background/45 px-3 py-2.5">
+              <Label htmlFor="bypassProxy" className="text-sm">
+                {t("environmentDialog.bypassProxy")}
+              </Label>
+              <Switch id="bypassProxy" checked={bypassProxy} onCheckedChange={setBypassProxy} />
             </div>
 
             <div className="flex items-start justify-between gap-4 rounded-lg border border-border/60 bg-background/45 px-3 py-2.5">

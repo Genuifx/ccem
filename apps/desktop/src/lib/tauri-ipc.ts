@@ -60,6 +60,7 @@ export interface TauriCommands extends RelayCommands {
       defaultHaikuModel?: string;
       runtimeModel?: string;
       subagentModel?: string;
+      bypassProxy?: boolean;
       limitWriteTools: boolean;
     },
     void
@@ -75,6 +76,7 @@ export interface TauriCommands extends RelayCommands {
       defaultHaikuModel?: string;
       runtimeModel?: string;
       subagentModel?: string;
+      bypassProxy?: boolean;
       limitWriteTools: boolean;
     },
     void

@@ -13012,6 +13012,7 @@ mod tests {
                 default_haiku_model: None,
                 model: None,
                 subagent_model: None,
+                bypass_proxy: false,
                 limit_write_tools: false,
             },
         );
@@ -13077,6 +13078,7 @@ mod tests {
                 default_haiku_model: None,
                 model: None,
                 subagent_model: None,
+                bypass_proxy: false,
                 limit_write_tools: false,
             },
         );
@@ -13134,6 +13136,7 @@ mod tests {
                 default_haiku_model: None,
                 model: None,
                 subagent_model: None,
+                bypass_proxy: false,
                 limit_write_tools: false,
             },
         );
@@ -13350,6 +13353,7 @@ mod tests {
                 default_haiku_model: None,
                 model: None,
                 subagent_model: None,
+                bypass_proxy: false,
                 limit_write_tools: false,
             },
         );

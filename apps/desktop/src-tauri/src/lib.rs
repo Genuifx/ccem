@@ -365,6 +365,7 @@ fn add_environment(
     default_haiku_model: Option<String>,
     runtime_model: Option<String>,
     subagent_model: Option<String>,
+    bypass_proxy: Option<bool>,
     limit_write_tools: Option<bool>,
     environment_mutations: State<'_, Arc<config::EnvironmentMutationCoordinator>>,
 ) -> Result<(), String> {
@@ -384,6 +385,7 @@ fn add_environment(
         runtime_model,
         subagent_model,
     )?;
+    env_config.bypass_proxy = bypass_proxy.unwrap_or(false);
     env_config.limit_write_tools = limit_write_tools.unwrap_or(false);
 
     cfg.registries.insert(name.clone(), env_config);
@@ -402,6 +404,7 @@ fn update_environment(
     default_haiku_model: Option<String>,
     runtime_model: Option<String>,
     subagent_model: Option<String>,
+    bypass_proxy: Option<bool>,
     limit_write_tools: Option<bool>,
     native_state: State<'_, Arc<NativeRuntimeManager>>,
     environment_mutations: State<'_, Arc<config::EnvironmentMutationCoordinator>>,
@@ -424,6 +427,7 @@ fn update_environment(
                 runtime_model,
                 subagent_model,
             )?;
+            env_config.bypass_proxy = bypass_proxy.unwrap_or(cfg.registries[&old_name].bypass_proxy);
             env_config.limit_write_tools = limit_write_tools.unwrap_or(previous_limit_write_tools);
             cfg.registries.insert(name, env_config);
             Ok(())
@@ -454,6 +458,7 @@ fn update_environment(
                 runtime_model,
                 subagent_model,
             )?;
+            env_config.bypass_proxy = bypass_proxy.unwrap_or(cfg.registries[&old_name].bypass_proxy);
             env_config.limit_write_tools = limit_write_tools.unwrap_or(previous_limit_write_tools);
             cfg.registries.remove(&old_name);
             if cfg.current.as_ref() == Some(&old_name) {
@@ -648,11 +653,13 @@ async fn launch_claude_code(
 
     // Build environment variables map
     let mut env_vars: HashMap<String, String> = HashMap::new();
+    let mut bypass_proxy = false;
     let mut claude_upstream_base_url: Option<String> = None;
     let mut resolved_env_name = env_name.clone();
     let mut config_source = Some(DEFAULT_CONFIG_SOURCE.to_string());
     if client_name == "claude" {
         let resolved = resolve_claude_env(&env_name)?;
+        bypass_proxy = resolved.bypass_proxy;
         claude_upstream_base_url = resolved.upstream_base_url;
         env_vars = resolved.env_vars;
     } else if client_name == "codex" {
@@ -696,6 +703,7 @@ async fn launch_claude_code(
                     session_id: session_id.clone(),
                     client: client_name.clone(),
                     env_name: resolved_env_name.clone(),
+                    bypass_proxy,
                     upstream_base_url,
                 })
                 .await?;
@@ -2415,6 +2423,7 @@ async fn create_interactive_session(
                     session_id: session_id.clone(),
                     client: client_name.clone(),
                     env_name: env_name.clone(),
+                    bypass_proxy: false,
                     upstream_base_url: proxy_state.codex_upstream_base_url(),
                 })
                 .await?;
@@ -2626,6 +2635,7 @@ async fn create_interactive_session(
             .register_route(RegisterRouteRequest {
                 session_id: session_id.clone(),
                 client: client_name.clone(),
+                bypass_proxy: resolved.bypass_proxy,
                 env_name: resolved.env_name.clone(),
                 upstream_base_url,
             })

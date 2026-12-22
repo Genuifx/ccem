@@ -201,6 +201,7 @@ fn model_mapping_preserves_launch_env_and_maps_cross_env() {
     let glm = RouterEnvironment {
         name: "glm".into(),
         base_url: "https://example.invalid".into(),
+        bypass_proxy: false,
         auth: EnvironmentAuth::Token("secret".into()),
         pins: RouterModelPins {
             default_opus_model: Some("glm-opus".into()),
@@ -228,6 +229,7 @@ fn cross_env_without_compatible_pin_fails_closed() {
     let target = RouterEnvironment {
         name: "official".into(),
         base_url: OFFICIAL_BASE_URL.into(),
+        bypass_proxy: false,
         auth: EnvironmentAuth::Token("secret".into()),
         pins: RouterModelPins::default(),
     };
@@ -250,6 +252,7 @@ fn background_uses_haiku_pin() {
     let target = RouterEnvironment {
         name: "glm".into(),
         base_url: "https://example.invalid".into(),
+        bypass_proxy: false,
         auth: EnvironmentAuth::Token("secret".into()),
         pins: RouterModelPins {
             default_haiku_model: Some("glm-air".into()),
@@ -279,6 +282,7 @@ fn auth_classifier_trims_token_and_restricts_oauth_origin() {
         default_haiku_model: None,
         model: None,
         subagent_model: None,
+        bypass_proxy: false,
         limit_write_tools: false,
     };
     assert!(matches!(

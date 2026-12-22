@@ -66,7 +66,7 @@ import {
   listAvailableModes,
   runWithTempPermissions
 } from './permissions.js';
-import { isTrustedDesktopProxyBaseUrl, launchAgentAuth, launchClaude } from './launcher.js';
+import { buildEnvVars, isTrustedDesktopProxyBaseUrl, launchAgentAuth, launchClaude } from './launcher.js';
 import {
   deleteEnvironmentWithAuthority,
   renameEnvironmentWithAuthority,
@@ -1025,7 +1025,7 @@ program
 
     ensureCcemAgentHome('claude');
     ensureCcemAgentHome('codex');
-    const env = buildIsolatedAgentEnv(process.env, buildResolvedEnvVars(current, envConfig));
+    const env = buildIsolatedAgentEnv(process.env, { ...getCcemAgentEnv(), ...buildEnvVars(current, envConfig) });
 
     const [cmd, ...args] = command;
     const child = spawn(cmd, args, {

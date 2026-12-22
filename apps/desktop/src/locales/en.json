@@ -1179,6 +1179,7 @@
     "runtimeModel": "Runtime Model",
     "subagentModel": "Subagent Model",
     "advancedSettings": "Advanced Settings",
+    "bypassProxy": "Bypass proxy",
     "limitWriteTools": "Limit write tools",
     "limitWriteToolsDescription": "Remind the model to write in chunks when a Workspace session starts",
     "namePlaceholder": "my-environment",

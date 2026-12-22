@@ -143,6 +143,7 @@ export function normalizeEnvConfig(
     ...(envConfig.CLAUDE_CODE_SUBAGENT_MODEL && {
       CLAUDE_CODE_SUBAGENT_MODEL: envConfig.CLAUDE_CODE_SUBAGENT_MODEL,
     }),
+    ...(envConfig.CCEM_BYPASS_PROXY === true && { CCEM_BYPASS_PROXY: true }),
     ...(typeof envConfig.CCEM_LIMIT_WRITE_TOOLS === 'boolean' && {
       CCEM_LIMIT_WRITE_TOOLS: envConfig.CCEM_LIMIT_WRITE_TOOLS,
     }),

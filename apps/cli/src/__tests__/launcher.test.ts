@@ -25,6 +25,19 @@ describe('launcher', () => {
   });
 
   describe('buildEnvVars', () => {
+    it('isolates proxy bypass between environments on the same IP', () => {
+      const env = {
+        ANTHROPIC_BASE_URL: 'http://192.0.2.1:8080/api',
+        ANTHROPIC_AUTH_TOKEN: 'plain-test-token',
+      };
+      const direct = buildEnvVars('direct', { ...env, CCEM_BYPASS_PROXY: true });
+      expect(direct.NO_PROXY.split(',')).toContain('192.0.2.1');
+      expect(direct.no_proxy).toBe(direct.NO_PROXY);
+      const normal = buildEnvVars('normal', env);
+      expect(normal).not.toHaveProperty('NO_PROXY');
+      expect(normal).not.toHaveProperty('no_proxy');
+    });
+
     it('omits untouched legacy official tier pins while keeping the opus alias', () => {
       expect(
         buildEnvVars('official', {

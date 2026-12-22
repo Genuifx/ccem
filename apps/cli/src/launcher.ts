@@ -64,6 +64,11 @@ export function buildEnvVars(
   if (runtimeEnv.ANTHROPIC_DEFAULT_HAIKU_MODEL) vars.ANTHROPIC_DEFAULT_HAIKU_MODEL = runtimeEnv.ANTHROPIC_DEFAULT_HAIKU_MODEL;
   if (runtimeEnv.ANTHROPIC_MODEL) vars.ANTHROPIC_MODEL = runtimeEnv.ANTHROPIC_MODEL;
   if (runtimeEnv.CLAUDE_CODE_SUBAGENT_MODEL) vars.CLAUDE_CODE_SUBAGENT_MODEL = runtimeEnv.CLAUDE_CODE_SUBAGENT_MODEL;
+  if (runtimeEnv.CCEM_BYPASS_PROXY && runtimeEnv.ANTHROPIC_BASE_URL) {
+    const host = new URL(runtimeEnv.ANTHROPIC_BASE_URL).hostname;
+    const inherited = process.env.no_proxy || process.env.NO_PROXY;
+    vars.NO_PROXY = vars.no_proxy = [inherited, host].filter(Boolean).join(',');
+  }
   return vars;
 }
 
