@@ -133,9 +133,10 @@ test('workspace selection marks live pet bubbles as read without external Codex 
 });
 
 test('desktop pet keeps the three-bubble stack close to the cat without clipping', async () => {
-  const [overlaySource, bubbleSource, petWindowSource, petWindowStateSource] = await Promise.all([
+  const [overlaySource, bubbleSource, bubbleCss, petWindowSource, petWindowStateSource] = await Promise.all([
     fs.readFile(path.join(desktopDir, 'src', 'pages', 'PetOverlay.tsx'), 'utf8'),
     fs.readFile(path.join(desktopDir, 'src', 'components', 'pet-overlay', 'PetBubble.tsx'), 'utf8'),
+    fs.readFile(path.join(desktopDir, 'src', 'components', 'pet-overlay', 'pet-bubble.css'), 'utf8'),
     fs.readFile(path.join(desktopDir, 'src-tauri', 'src', 'pet_window.rs'), 'utf8'),
     fs.readFile(path.join(desktopDir, 'src-tauri', 'src', 'pet_window_state.rs'), 'utf8'),
   ]);
@@ -144,23 +145,19 @@ test('desktop pet keeps the three-bubble stack close to the cat without clipping
   assert.doesNotMatch(overlaySource, /max-h-\[/);
   assert.doesNotMatch(overlaySource, /overflow-hidden/);
   assert.match(overlaySource, /gap-0/);
-  assert.match(overlaySource, /h-\[136px\] flex-col gap-1/);
+  assert.match(overlaySource, /min-h-\[136px\] flex-col gap-1\.5/);
   assert.doesNotMatch(overlaySource, /flex-col-reverse/);
   assert.match(overlaySource, /pb-5/);
 
-  assert.match(bubbleSource, /bg-white\/95/);
-  assert.match(bubbleSource, /border-amber-300\/80/);
-  assert.match(bubbleSource, /h-\[36px\] w-\[184px\]/);
-  assert.match(bubbleSource, /px-1\.5 py-1/);
-  assert.match(bubbleSource, /text-\[10\.5px\] leading-3/);
   assert.match(bubbleSource, /aria-label="关闭气泡"/);
   assert.match(bubbleSource, /onDismiss\(item\)/);
-  assert.match(bubbleSource, /absolute -left-1\.5 -top-1\.5/);
-  assert.match(bubbleSource, /absolute right-1\.5 top-1\.5/);
-  assert.doesNotMatch(bubbleSource, /pl-7/);
   assert.doesNotMatch(bubbleSource, /item\.statusLabel/);
-  assert.doesNotMatch(bubbleSource, /shadow-\[|shadow-|backdrop-blur/);
-  assert.doesNotMatch(bubbleSource, /bg-\[rgba/);
+  assert.doesNotMatch(bubbleSource, /animate-spin/);
+  assert.match(bubbleCss, /\.pet-bubble \{[^}]*width: 208px;\s*height: 44px;/);
+  assert.match(bubbleCss, /\.light \.pet-bubble \{/);
+  assert.doesNotMatch(bubbleCss, /box-shadow|backdrop-filter|drop-shadow/);
+  // Rust hit-tests the outer box, so only the inner surface may be transformed.
+  assert.doesNotMatch(bubbleCss.match(/\.pet-bubble \{[^}]*\}/)[0], /transform|animation|overflow/);
 
   assert.match(combinedPetRust, /PET_WINDOW_INITIAL_WIDTH: f64 = 72\.0/);
   assert.match(combinedPetRust, /PET_WINDOW_INITIAL_HEIGHT: f64 = 72\.0/);
@@ -315,4 +312,13 @@ test('desktop pet cat starts native window dragging', async () => {
   assert.match(overlaySource, /handlePetDragEnd/);
   assert.match(overlaySource, /pet-window-user-moved/);
   assert.match(overlaySource, /<PetOverlayCat[\s\S]*onDragStart=\{handlePetDragStart\}[\s\S]*onDragEnd=\{handlePetDragEnd\}/);
+});
+
+test('desktop pet window never paints the shared boot splash', async () => {
+  const html = await fs.readFile(path.join(desktopDir, 'index.html'), 'utf8');
+  const head = html.slice(0, html.indexOf('</head>'));
+
+  assert.match(head, /get\('window'\) === 'desktop-pet'/);
+  assert.match(head, /html\[data-window='desktop-pet'\] body \{\s*background: transparent;/);
+  assert.match(head, /html\[data-window='desktop-pet'\] \.ccem-boot \{\s*display: none;/);
 });

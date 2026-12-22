@@ -6,6 +6,13 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>CCEM Desktop</title>
     <script>
+      // The pet window is a transparent overlay shown before React mounts, so
+      // tag it before the first paint to keep the boot splash out of it.
+      if (new URLSearchParams(location.search).get('window') === 'desktop-pet') {
+        document.documentElement.dataset.window = 'desktop-pet';
+      }
+    </script>
+    <script>
       // Sync theme before the first paint so the static boot splash matches React.
       (function() {
         try {
@@ -43,6 +50,13 @@
       }
       .light body {
         background: hsl(40 20% 98%);
+      }
+      html[data-window='desktop-pet'],
+      html[data-window='desktop-pet'] body {
+        background: transparent;
+      }
+      html[data-window='desktop-pet'] .ccem-boot {
+        display: none;
       }
       .ccem-boot {
         position: relative;

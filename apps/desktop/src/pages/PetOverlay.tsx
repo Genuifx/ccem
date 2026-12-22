@@ -3,6 +3,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { PetBubble } from '@/components/pet-overlay/PetBubble';
 import { PetOverlayCat } from '@/components/pet-overlay/PetOverlayCat';
+import { usePetTheme } from '@/components/pet-overlay/usePetTheme';
 import {
   applyPetEnabledTransition,
   collectVisibleInteractiveRect,
@@ -62,6 +63,7 @@ function pruneDisplayCache(
 }
 
 export function PetOverlay() {
+  usePetTheme();
   const [petEnabled, setPetEnabled] = useState(false);
   const [listenersReady, setListenersReady] = useState(false);
   const [isHoveringCat, setIsHoveringCat] = useState(false);
@@ -579,7 +581,7 @@ export function PetOverlay() {
           className="absolute bottom-2 right-2 flex items-end gap-0"
         >
           {hasNotifications ? (
-            <div className="relative z-10 flex h-[136px] flex-col gap-1 pb-5">
+            <div className="relative z-10 flex min-h-[136px] flex-col gap-1.5 pb-5">
               {notifications.map((item) => (
                 <PetBubble
                   key={item.id}
