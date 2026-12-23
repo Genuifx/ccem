@@ -1,5 +1,17 @@
 # ccem
 
+## 2.130.0
+
+### Minor Changes
+
+- feat(desktop): redraw the effort slider as a living thought waveform
+- feat(desktop): make the environment list searchable and pick an environment in one click
+- feat(desktop): travel the environment list with a brand dock
+- feat(desktop): polish desktop pet bubbles and drop its boot splash
+- feat(cli): report daily usage by model
+- feat(cli): show one cron task by exact name or id
+- fix(deps): move es-toolkit onto 1.53.1 (GHSA-mc5p-3gj7-h877)
+
 ## 2.129.0
 
 ### Minor Changes
