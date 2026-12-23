@@ -107,6 +107,7 @@ interface TauriEnvConfig {
   ANTHROPIC_DEFAULT_HAIKU_MODEL?: string;
   ANTHROPIC_MODEL?: string;
   CLAUDE_CODE_SUBAGENT_MODEL?: string;
+  CCEM_BYPASS_PROXY?: boolean;
   CCEM_LIMIT_WRITE_TOOLS?: boolean;
 }
 
@@ -316,6 +317,7 @@ export function useTauriCommands() {
           defaultHaikuModel: displayConfig.ANTHROPIC_DEFAULT_HAIKU_MODEL,
           runtimeModel: displayConfig.ANTHROPIC_MODEL || 'opus',
           subagentModel: displayConfig.CLAUDE_CODE_SUBAGENT_MODEL,
+          bypassProxy: Boolean(displayConfig.CCEM_BYPASS_PROXY),
           limitWriteTools: Boolean(displayConfig.CCEM_LIMIT_WRITE_TOOLS),
         };
       });
@@ -368,6 +370,7 @@ export function useTauriCommands() {
         defaultHaikuModel: env.defaultHaikuModel,
         runtimeModel: env.runtimeModel,
         subagentModel: env.subagentModel,
+        bypassProxy: env.bypassProxy,
         limitWriteTools: env.limitWriteTools,
       });
       await loadEnvironments();
@@ -400,6 +403,7 @@ export function useTauriCommands() {
         defaultHaikuModel: env.defaultHaikuModel,
         runtimeModel: env.runtimeModel,
         subagentModel: env.subagentModel,
+        bypassProxy: env.bypassProxy,
         limitWriteTools: env.limitWriteTools,
       });
       await loadEnvironments();

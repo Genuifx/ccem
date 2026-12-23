@@ -64,6 +64,8 @@ pub struct EnvConfig {
         skip_serializing_if = "Option::is_none"
     )]
     pub subagent_model: Option<String>,
+    #[serde(rename = "CCEM_BYPASS_PROXY", default, skip_serializing_if = "is_false")]
+    pub bypass_proxy: bool,
     #[serde(
         rename = "CCEM_LIMIT_WRITE_TOOLS",
         default,
@@ -92,6 +94,8 @@ struct RawEnvConfig {
     small_fast_model: Option<String>,
     #[serde(rename = "CLAUDE_CODE_SUBAGENT_MODEL", default)]
     subagent_model: Option<String>,
+    #[serde(rename = "CCEM_BYPASS_PROXY", default)]
+    bypass_proxy: bool,
     #[serde(rename = "CCEM_LIMIT_WRITE_TOOLS", default)]
     limit_write_tools: bool,
 }
@@ -100,6 +104,7 @@ struct RawEnvConfig {
 pub struct ResolvedClaudeEnv {
     pub env_name: String,
     pub env_vars: HashMap<String, String>,
+    pub bypass_proxy: bool,
     pub upstream_base_url: Option<String>,
     pub limit_write_tools: bool,
 }
@@ -160,6 +165,7 @@ fn default_official_env() -> EnvConfig {
         default_haiku_model: Some("claude-3-5-haiku-20241022".to_string()),
         model: Some("opus".to_string()),
         subagent_model: None,
+        bypass_proxy: false,
         limit_write_tools: false,
     }
 }
@@ -217,6 +223,7 @@ fn normalize_env_config(raw: RawEnvConfig) -> EnvConfig {
             "opus".to_string()
         }),
         subagent_model: raw.subagent_model,
+        bypass_proxy: raw.bypass_proxy,
         limit_write_tools: raw.limit_write_tools,
     }
 }
@@ -958,8 +965,25 @@ pub fn get_env_with_decrypted_key(env: &EnvConfig) -> Result<EnvConfig, String> 
         default_haiku_model: env.default_haiku_model.clone(),
         model: env.model.clone(),
         subagent_model: env.subagent_model.clone(),
+        bypass_proxy: env.bypass_proxy,
         limit_write_tools: env.limit_write_tools,
     })
+}
+
+fn apply_proxy_bypass(env: &EnvConfig, vars: &mut HashMap<String, String>) {
+    if !env.bypass_proxy {
+        return;
+    }
+    let Some(url) = env.base_url.as_deref().and_then(|s| reqwest::Url::parse(s).ok()) else {
+        return;
+    };
+    let Some(host) = url.host_str() else { return };
+    let inherited = std::env::var("no_proxy").ok().filter(|v| !v.is_empty())
+        .or_else(|| std::env::var("NO_PROXY").ok()).unwrap_or_default();
+    let value = if inherited.is_empty() { host.to_owned() } else { format!("{inherited},{host}") };
+    for key in ["NO_PROXY", "no_proxy"] {
+        vars.insert(key.to_string(), value.clone());
+    }
 }
 
 pub fn build_claude_env_vars(env: &EnvConfig) -> HashMap<String, String> {
@@ -987,6 +1011,7 @@ pub fn build_claude_env_vars(env: &EnvConfig) -> HashMap<String, String> {
         env_vars.insert("CLAUDE_CODE_SUBAGENT_MODEL".to_string(), model.clone());
     }
 
+    apply_proxy_bypass(env, &mut env_vars);
     crate::agent_profile::apply_env("claude", &mut env_vars);
     // Keep omitted model pins absent in the resolved config. Launch boundaries
     // explicitly unset inherited values before applying this selected config.
@@ -1015,6 +1040,7 @@ pub fn resolve_claude_env(env_name: &str) -> Result<ResolvedClaudeEnv, String> {
     Ok(ResolvedClaudeEnv {
         env_name: env_name.to_string(),
         env_vars,
+        bypass_proxy: env_config.bypass_proxy,
         upstream_base_url,
         limit_write_tools: env_config.limit_write_tools,
     })
@@ -1039,6 +1065,7 @@ pub fn resolve_opencode_runtime(env_name: &str) -> Result<ResolvedOpenCodeRuntim
 
     if let Some(config_content) = build_opencode_config_content(&env) {
         let mut env_vars = HashMap::new();
+        apply_proxy_bypass(&env, &mut env_vars);
         env_vars.insert("OPENCODE_CONFIG_CONTENT".to_string(), config_content);
         return Ok(ResolvedOpenCodeRuntime {
             env_name: env_name.to_string(),
@@ -1437,6 +1464,7 @@ pub fn create_env_with_encrypted_key(
         default_haiku_model,
         model: runtime_model.or_else(|| Some("opus".to_string())),
         subagent_model,
+        bypass_proxy: false,
         limit_write_tools: false,
     })
 }
@@ -1473,6 +1501,7 @@ mod tests {
             default_haiku_model: Some("claude-3-5-haiku-20241022".to_string()),
             model: Some("opus".to_string()),
             subagent_model: None,
+            bypass_proxy: false,
             limit_write_tools: false,
         }
     }
@@ -1796,6 +1825,7 @@ mod tests {
             default_haiku_model: Some("claude-haiku-test".to_string()),
             model: Some("claude-sonnet-test".to_string()),
             subagent_model: Some("claude-subagent-test".to_string()),
+            bypass_proxy: false,
             limit_write_tools: false,
         };
 
@@ -1832,6 +1862,19 @@ mod tests {
                 .map(String::as_str),
             Some("claude-subagent-test")
         );
+    }
+
+    #[test]
+    fn proxy_bypass_only_changes_the_selected_environment() {
+        let mut env = default_official_env();
+        env.base_url = Some("http://192.0.2.1:8000/api".into());
+        assert!(!build_claude_env_vars(&env).contains_key("NO_PROXY"));
+        assert!(serde_json::to_value(&env).unwrap().get("CCEM_BYPASS_PROXY").is_none());
+        env.bypass_proxy = true;
+        let raw = serde_json::from_value(serde_json::to_value(env).unwrap()).unwrap();
+        let vars = build_claude_env_vars(&normalize_env_config(raw));
+        assert_eq!(vars["NO_PROXY"], vars["no_proxy"]);
+        assert!(vars["NO_PROXY"].split(',').any(|host| host == "192.0.2.1"));
     }
 
     #[test]
@@ -1956,6 +1999,7 @@ mod tests {
             default_haiku_model: None,
             model: Some("opus".to_string()),
             subagent_model: None,
+            bypass_proxy: false,
             limit_write_tools: false,
         };
 
@@ -1981,6 +2025,7 @@ mod tests {
                 default_haiku_model: None,
                 model: Some("opus".to_string()),
                 subagent_model: None,
+                bypass_proxy: false,
                 limit_write_tools: false,
             },
         );
@@ -2019,6 +2064,7 @@ mod tests {
                 default_haiku_model: None,
                 model: Some("opus".to_string()),
                 subagent_model: None,
+                bypass_proxy: false,
                 limit_write_tools: false,
             },
         );
@@ -2040,6 +2086,7 @@ mod tests {
                 default_haiku_model: Some("glm-4.5-air".to_string()),
                 model: Some("opus".to_string()),
                 subagent_model: None,
+                bypass_proxy: false,
                 limit_write_tools: false,
             },
         );
@@ -2073,6 +2120,7 @@ mod tests {
             default_haiku_model: Some("claude-haiku-test".to_string()),
             model: Some("sonnet".to_string()),
             subagent_model: None,
+            bypass_proxy: false,
             limit_write_tools: false,
         };
 
@@ -2123,6 +2171,7 @@ mod tests {
             default_haiku_model: Some("claude-haiku-test".to_string()),
             model: Some("haiku".to_string()),
             subagent_model: None,
+            bypass_proxy: false,
             limit_write_tools: false,
         };
 

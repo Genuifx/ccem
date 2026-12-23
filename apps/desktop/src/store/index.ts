@@ -25,6 +25,7 @@ export interface Environment {
   defaultHaikuModel?: string;
   runtimeModel?: string;
   subagentModel?: string;
+  bypassProxy?: boolean;
   limitWriteTools: boolean;
 }
 
@@ -364,6 +365,7 @@ function areEnvironmentsEqual(left: Environment[], right: Environment[]) {
       && candidate.defaultHaikuModel === env.defaultHaikuModel
       && candidate.runtimeModel === env.runtimeModel
       && candidate.subagentModel === env.subagentModel
+      && candidate.bypassProxy === env.bypassProxy
       && candidate.limitWriteTools === env.limitWriteTools;
   });
 }

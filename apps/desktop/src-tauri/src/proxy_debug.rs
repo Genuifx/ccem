@@ -218,6 +218,7 @@ pub struct RegisterRouteRequest {
     pub session_id: String,
     pub client: String,
     pub env_name: String,
+    pub bypass_proxy: bool,
     pub upstream_base_url: String,
 }
 
@@ -226,6 +227,7 @@ struct RouteBinding {
     session_id: String,
     client: String,
     env_name: String,
+    bypass_proxy: bool,
     upstream_base_url: String,
 }
 
@@ -440,6 +442,8 @@ pub struct ProxyDebugManager {
     routes: RwLock<HashMap<String, RouteBinding>>,
     metrics: Mutex<MetricsState>,
     client: Client,
+    direct_client: Client,
+    direct_router_client: reqwest::Client,
     router_client: reqwest::Client,
     /// Optional sink receiving per-request routed usage events (runtime_id,
     /// payload). Wired to the native runtime event bus in main.rs to avoid a
@@ -472,18 +476,22 @@ impl ProxyDebugManager {
         let runtime_config = RuntimeConfig::from_settings(&settings);
         ensure_proxy_debug_dirs()?;
 
-        let client = Client::builder()
+        let build_client = || Client::builder()
             .connect_timeout(Duration::from_secs(10))
             .pool_idle_timeout(Duration::from_secs(90))
-            .redirect(reqwest::redirect::Policy::none())
-            .build()
+            .redirect(reqwest::redirect::Policy::none());
+        let client = build_client().build()
             .map_err(|e| format!("Failed to build proxy client: {}", e))?;
-        let router_client = reqwest::Client::builder()
+        let direct_client = build_client().no_proxy().build()
+            .map_err(|e| format!("Failed to build proxy client: {}", e))?;
+        let build_router_client = || reqwest::Client::builder()
             .connect_timeout(Duration::from_secs(10))
             .read_timeout(Duration::from_secs(60))
             .pool_idle_timeout(Duration::from_secs(90))
-            .redirect(reqwest::redirect::Policy::none())
-            .build()
+            .redirect(reqwest::redirect::Policy::none());
+        let router_client = build_router_client().build()
+            .map_err(|e| format!("Failed to build router client: {}", e))?;
+        let direct_router_client = build_router_client().no_proxy().build()
             .map_err(|e| format!("Failed to build router client: {}", e))?;
 
         Ok(Arc::new(Self {
@@ -496,6 +504,8 @@ impl ProxyDebugManager {
             routes: RwLock::new(HashMap::new()),
             metrics: Mutex::new(MetricsState::default()),
             client,
+            direct_client,
+            direct_router_client,
             router_client,
             routed_usage_sink: Mutex::new(None),
         }))
@@ -708,6 +718,7 @@ impl ProxyDebugManager {
             session_id: req.session_id,
             client: req.client.clone(),
             env_name: req.env_name,
+            bypass_proxy: req.bypass_proxy,
             upstream_base_url: req.upstream_base_url,
         };
 
@@ -1123,7 +1134,8 @@ impl ProxyDebugManager {
             }
         };
 
-        let mut upstream_builder = self.client.request(method, upstream_url.clone());
+        let client = if route.bypass_proxy { &self.direct_client } else { &self.client };
+        let mut upstream_builder = client.request(method, upstream_url.clone());
         for (name, value) in &req.headers {
             if should_skip_request_header(name) {
                 continue;
@@ -1281,9 +1293,12 @@ impl ProxyDebugManager {
             None
         };
 
-        let mut upstream_builder = self
-            .router_client
-            .request(method, prepared.upstream_url.clone());
+        let client = if prepared.bypass_proxy {
+            &self.direct_router_client
+        } else {
+            &self.router_client
+        };
+        let mut upstream_builder = client.request(method, prepared.upstream_url.clone());
         for (name, value) in &prepared.headers {
             if should_skip_request_header(name) {
                 continue;
@@ -3374,6 +3389,7 @@ mod tests {
                 default_haiku_model: None,
                 model: Some(sonnet_model.to_string()),
                 subagent_model: None,
+                bypass_proxy: false,
                 limit_write_tools: false,
             },
         )
@@ -4188,6 +4204,7 @@ mod tests {
                         session_id: format!("legacy-session-{index}"),
                         client: "claude".to_string(),
                         env_name: "legacy-env".to_string(),
+                        bypass_proxy: false,
                         upstream_base_url: "http://127.0.0.1:1".to_string(),
                     }))
                     .expect("register legacy route")
@@ -4235,6 +4252,46 @@ mod tests {
                 .expect("retry listener start after the port is released");
             assert_eq!(retried, port);
             tauri::async_runtime::block_on(manager.shutdown());
+        });
+    }
+
+    #[test]
+    fn proxy_bypass_uses_the_target_environment_even_on_the_same_endpoint() {
+        with_temp_proxy_dir(|| {
+            let (address, _direct_rx, direct) = spawn_json_upstream(b"direct");
+            let (proxy_address, _proxy_rx, proxy) = spawn_json_upstream(b"proxied");
+            let normal = unique_router_fixture_name("normal");
+            let bypass = unique_router_fixture_name("bypass");
+            let _normal = test_router_env(&normal, address, "token", "fixture-sonnet");
+            let _bypass = crate::router::register_test_router_environment(
+                &bypass,
+                serde_json::from_value(serde_json::json!({
+                    "ANTHROPIC_BASE_URL": format!("http://{address}"),
+                    "ANTHROPIC_AUTH_TOKEN": "token",
+                    "ANTHROPIC_DEFAULT_SONNET_MODEL": "fixture-sonnet",
+                    "CCEM_BYPASS_PROXY": true,
+                })).unwrap(),
+            );
+            let mut manager = test_manager_with_shared_listener();
+            Arc::get_mut(&mut manager).unwrap().router_client = reqwest::Client::builder()
+                .proxy(reqwest::Proxy::all(format!("http://{proxy_address}")).unwrap())
+                .build().unwrap();
+            let running = RunningProxy::start(Arc::clone(&manager));
+            for (key, env, expected) in [
+                ("session-direct", &bypass, "direct"),
+                ("session-normal", &normal, "proxied"),
+            ] {
+                manager.router_manager.register(key, 1, token_router_record(key, "nonce", env)).unwrap();
+                let wire = read_complete_http_response(open_http_client(
+                    running.port,
+                    &format!("/s/{key}/v1/messages"),
+                    br#"{"model":"launch-sonnet","messages":[]}"#,
+                ));
+                assert!(wire.starts_with(b"HTTP/1.1 200"), "{}", String::from_utf8_lossy(&wire));
+                assert_eq!(decode_chunked_response(&wire).1, expected.as_bytes());
+            }
+            direct.join().unwrap();
+            proxy.join().unwrap();
         });
     }
 
@@ -4352,6 +4409,7 @@ mod tests {
                     session_id: "legacy-runtime".to_string(),
                     client: "claude".to_string(),
                     env_name: "legacy-fixture".to_string(),
+                    bypass_proxy: false,
                     upstream_base_url: format!("http://{upstream_address}"),
                 },
             );

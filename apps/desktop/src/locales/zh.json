@@ -1180,6 +1180,7 @@
     "runtimeModel": "运行时模型",
     "subagentModel": "子代理模型",
     "advancedSettings": "高级配置",
+    "bypassProxy": "绕过代理",
     "limitWriteTools": "限制写入工具",
     "limitWriteToolsDescription": "Workspace 会话启动时提醒模型分片写入",
     "namePlaceholder": "my-environment",
