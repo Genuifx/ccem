@@ -134,6 +134,11 @@ Only the two transcript views use the guard; other scrollers that cross
 expand history and switch sessions repeatedly. The window must stay visible:
 WebKit pauses frames in a covered one, which invalidates the numbers.
 
+The history view uses the same pause (`pauseNativeScroll`) around every scrollTop
+correction: during a wheel or trackpad gesture, WebKit's scrolling thread would
+otherwise overwrite the correction with its own old position and throw the
+reader thousands of pixels away. Scripted scrolling does not show this.
+
 ## Animation retention
 
 Long-lived GSAP effects with changing dependencies use `revertOnUpdate: true`.
