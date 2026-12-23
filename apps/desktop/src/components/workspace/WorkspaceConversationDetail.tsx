@@ -2,6 +2,7 @@ import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useStat
 import { Layers3 } from '@/lib/lucide-react';
 import { WorkspaceQuotaResumeCard } from './WorkspaceQuotaResumeCard';
 import { WorkspaceTranscriptList } from './WorkspaceTranscriptList';
+import { useScrollLayerSwapGuard } from './useScrollLayerSwapGuard';
 import { buildWorkspaceTodos } from './workspaceTodos';
 import { cn } from '@/lib/utils';
 import { ScrollArea } from '@/components/ui/scroll-area';
@@ -87,6 +88,7 @@ function WorkspaceConversationDetail({
   const [, startTransition] = useTransition();
   const messagesContainerRef = useRef<HTMLDivElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
+  useScrollLayerSwapGuard(messagesContainerRef, contentRef);
   const loadMoreSentinelRef = useRef<HTMLDivElement>(null);
   const initialScrollKeyRef = useRef<string | null>(null);
   const lastVisibleMessageCountRef = useRef(0);

@@ -118,6 +118,22 @@ Scripted scrolling and trackpad gestures cannot reproduce the leak. Test with
 real phase-less `scrollWheel` events and compare the graphics footprint after
 switching sessions repeatedly.
 
+## Layer swap at 2048 px
+
+WebKit backs a layer up to 2048 CSS px tall with one surface and a taller one
+with tiles. When a scroller's content crosses that height, in either direction,
+the layer is swapped in place and the old full-size surface leaks (about 31 MB
+in a 1600x950 window). Expanding earlier history does this once per visit, with
+any input method. `useScrollLayerSwapGuard` drops native scrolling for the one
+frame that crosses the threshold, so the old layer is torn down first. A scroll
+gesture in progress continues, minus one or two wheel events.
+
+Only the two transcript views use the guard; other scrollers that cross
+2048 px still leak. To compare on one build, override the
+`[data-scroll-layer-swap]` rule in `index.css` with `overflow-y: scroll`, then
+expand history and switch sessions repeatedly. The window must stay visible:
+WebKit pauses frames in a covered one, which invalidates the numbers.
+
 ## Animation retention
 
 Long-lived GSAP effects with changing dependencies use `revertOnUpdate: true`.

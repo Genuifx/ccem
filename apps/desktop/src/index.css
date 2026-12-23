@@ -3054,6 +3054,14 @@ html[data-native-browser-hole='true'] [data-ccem-native-browser-viewport]::befor
   }
 }
 
+/* Set for one frame by useScrollLayerSwapGuard so WebKit drops the scroller's
+   old backing layer instead of leaking it. Radix sets overflow inline. */
+@supports (font: -apple-system-body) {
+  .workspace-transcript-scroll [data-scroll-layer-swap] {
+    overflow-y: hidden !important;
+  }
+}
+
 /* Pele Mermaid SVG surface refinements */
 .pele-diagram-host > svg {
   display: block;
