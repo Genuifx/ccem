@@ -175,10 +175,10 @@ const openConfig = () => new Conf({
   }
 });
 
-// 定时任务列表不使用环境配置。等 Commander 解析完命令再决定是否创建配置或修改目录权限。
+// 只读定时任务查询不使用环境配置。等 Commander 解析完命令再决定是否创建配置或修改目录权限。
 let config: ReturnType<typeof openConfig>;
 program.hook('preAction', (_, action) => {
-  if (action.parent?.name() === 'cron' && action.name() === 'list') return;
+  if (action.parent?.name() === 'cron' && ['list', 'show'].includes(action.name())) return;
   config = openConfig();
 });
 

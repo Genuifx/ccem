@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-describe('ccem cron list --json', () => {
+describe('read-only cron queries', () => {
   const argv = process.argv;
   let home: string;
   let dir: string;
@@ -32,6 +32,37 @@ describe('ccem cron list --json', () => {
     expect(log).toHaveBeenCalledOnce();
     return JSON.parse(log.mock.calls[0][0]);
   }
+
+  it.each(['cron-2', '每周总结'])('shows one complete task by exact selector %s offline', async selector => {
+    fs.mkdirSync(dir);
+    const task = { id: 'cron-2', name: '每周总结', enabled: false, prompt: '摘要\n检查' };
+    const store = JSON.stringify({ tasks: [{ name: '每周总结副本' }, task] });
+    fs.writeFileSync(path.join(dir, 'cron-tasks.json'), store);
+    process.argv.splice(3, 1, 'show', selector);
+
+    expect(await list()).toEqual(task);
+    expect(fs.readdirSync(dir)).toEqual(['cron-tasks.json']);
+    expect(fs.readFileSync(path.join(dir, 'cron-tasks.json'), 'utf8')).toBe(store);
+  });
+
+  it('rejects ambiguous names without printing either task', async () => {
+    fs.mkdirSync(dir);
+    fs.writeFileSync(path.join(dir, 'cron-tasks.json'), JSON.stringify({
+      tasks: [{ id: 'a', name: 'same' }, { id: 'b', name: 'same' }],
+    }));
+    process.argv.splice(3, 1, 'show', 'same');
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const previous = process.exitCode;
+    try {
+      await import('../index.js');
+      expect(process.exitCode).toBe(1);
+      expect(error).toHaveBeenCalledWith(expect.stringContaining('ambiguous'));
+      expect(log).not.toHaveBeenCalled();
+    } finally {
+      process.exitCode = previous;
+    }
+  });
 
   it('returns an empty list without initializing a profile', async () => {
     expect(await list()).toEqual([]);

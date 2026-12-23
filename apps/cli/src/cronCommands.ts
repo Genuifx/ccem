@@ -9,6 +9,7 @@ import {
   listCronTasksViaDesktop,
   parseCronCreateJson,
   parseStringList,
+  resolveCronTaskSelector,
   triggerCronTask,
 } from './cron.js';
 
@@ -47,6 +48,34 @@ export function registerCronCommands(program: Command): void {
         });
         table.push(...formatCronTaskTableRows(tasks));
         console.log(table.toString());
+      } catch (err) {
+        console.error(chalk.red(`✗ ${err instanceof Error ? err.message : String(err)}`));
+        process.exitCode = 1;
+      }
+    });
+
+  cronCmd
+    .command('show <selector>')
+    .description('Show a cron task by exact id or name')
+    .option('--json', 'Output the complete task as JSON')
+    .action(async (selector, options) => {
+      try {
+        const task = resolveCronTaskSelector(await listCronTasksViaDesktop(), selector);
+        if (options.json) {
+          console.log(JSON.stringify(task, null, 2));
+          return;
+        }
+
+        console.log([
+          `Name: ${task.name}`,
+          `ID: ${task.id}`,
+          `Schedule: ${task.cronExpression} (${task.enabled ? 'enabled' : 'disabled'})`,
+          `Working dir: ${task.workingDir}`,
+          `Env: ${task.envName ?? '-'}`,
+          `Profile: ${task.executionProfile}`,
+          `Timeout: ${task.timeoutSecs}s`,
+          `Prompt:\n${task.prompt}`,
+        ].join('\n'));
       } catch (err) {
         console.error(chalk.red(`✗ ${err instanceof Error ? err.message : String(err)}`));
         process.exitCode = 1;
