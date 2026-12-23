@@ -186,11 +186,12 @@ Use the installed `ccem cron` contract and structured output for scheduled work:
 ```bash
 ccem cron --help
 ccem cron list --json
+ccem cron show "<taskIdOrName>" --json
 ```
 
-The current agent-facing CLI supports `list`, `notification-targets`, `create`, `trigger`, and `delete`. It does not expose an `update`, `edit`, or `runs` command.
+The current agent-facing CLI supports `list`, `show`, `notification-targets`, `create`, `trigger`, and `delete`. It does not expose an `update`, `edit`, or `runs` command.
 
-Read task IDs and complete task configuration from the array returned by `ccem cron list --json`. Resolve an exact task ID before changing an existing task.
+Read task IDs and complete task configuration from the array returned by `ccem cron list --json`. Resolve an exact task ID before changing an existing task. To read one task, use `ccem cron show "<taskIdOrName>" --json`: it matches the exact ID or full name, and fails instead of guessing when several tasks share that name.
 
 For creation, run `ccem cron create --help`, resolve natural-language schedules to explicit five-field cron expressions, and use the supported options or JSON input:
 
