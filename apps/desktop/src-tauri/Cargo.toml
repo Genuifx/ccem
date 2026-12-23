@@ -73,8 +73,10 @@ shared_child = "1.1"
 [target.'cfg(target_os = "macos")'.dependencies]
 cef = { version = "=150.0.0", default-features = false, features = ["sandbox", "build-util"] }
 cef-objc2 = { package = "objc2", version = "0.6" }
-cef-objc2-app-kit = { package = "objc2-app-kit", version = "0.3", default-features = false, features = ["libc", "NSApplication", "NSEvent", "NSResponder", "NSRunningApplication", "NSView", "NSWindow"] }
-cef-objc2-foundation = { package = "objc2-foundation", version = "0.3", default-features = false, features = ["NSGeometry", "NSObject", "NSValue", "NSProcessInfo", "NSRunLoop", "NSThread", "NSTimer"] }
+cef-objc2-app-kit = { package = "objc2-app-kit", version = "0.3", default-features = false, features = ["block2", "libc", "objc2-core-graphics", "NSApplication", "NSEvent", "NSResponder", "NSRunningApplication", "NSView", "NSWindow"] }
+cef-objc2-foundation = { package = "objc2-foundation", version = "0.3", default-features = false, features = ["block2", "NSGeometry", "NSObject", "NSValue", "NSProcessInfo", "NSRunLoop", "NSThread", "NSTimer"] }
+cef-block2 = { package = "block2", version = "0.6" }
+objc2-core-graphics = { version = "0.3", default-features = false, features = ["CGEvent", "CGEventTypes"] }
 objc2 = { version = "0.5.2", default-features = false }
 block2 = { version = "0.5.1" }
 objc2-foundation = { version = "0.2.2", default-features = false, features = ["NSArray", "NSData", "NSDictionary", "NSError", "NSJSONSerialization", "NSObject", "NSString"] }

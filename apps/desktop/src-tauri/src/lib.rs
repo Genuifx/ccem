@@ -23,6 +23,8 @@ mod desktop_instance_lock;
 mod dev_instance;
 mod diagnostic_log;
 mod webcontent_recovery;
+#[cfg(target_os = "macos")]
+mod wheel_phase;
 mod doctor;
 mod dsh_history;
 mod event_bus;
@@ -6754,6 +6756,7 @@ pub fn run_desktop_app() -> i32 {
             // Keep decorum's macOS delegate out of the process so resize does not repaint controls.
             #[cfg(target_os = "macos")]
             {
+                wheel_phase::install();
                 let main_window = app.get_webview_window("main").unwrap();
                 if let Err(error) = sync_macos_window_appearance(&main_window, &startup_settings) {
                     eprintln!("Window appearance warning: {}", error);

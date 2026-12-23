@@ -61,7 +61,16 @@ uncertain-submission counts, and persistence failure count. They contain no
 prompt text, event bodies, API keys, attachment payloads, URLs or workspace paths.
 JavaScriptCore normally does not expose `performance.memory`; `heapUsedBytes`
 is therefore `null`, not zero. These counters help correlate growth but do not
-replace a heap snapshot or process-footprint measurement.
+replace a heap snapshot.
+
+On macOS each sample also records `lastSampleFootprintBytes`: the physical
+footprint of the main WebContent process, the total that `footprint <pid>` and
+Activity Monitor show. It includes graphics memory, which none of the counters
+above can see. The native side reads it with `proc_pid_rusage`, in release builds
+too. It is `null` when WebKit or the kernel does not provide it, on other
+platforms, and before the first sample. Growth while `mountedSessionCount` and
+`domNodeCount` stay flat points at retained layers; confirm with the
+`(unmapped) (graphics)` line of `footprint`.
 
 The termination callback does **not** reveal its cause. `terminationReason` is
 `unknown`; an OOM conclusion requires the corresponding macOS/WebKit system log
@@ -81,8 +90,9 @@ CCEM_WEBCONTENT_RECOVERY_SMOKE=1 pnpm tauri:dev
 Connect Tauri MCP to the manifest's exact port. The debug-only
 `webcontent_debug_main_process_id` command returns the current main WKWebView's
 process ID; it requires the explicit environment flag, main WebView identity,
-and a named development bundle. It does not terminate anything. The command and
-private WebKit process-ID probe are absent in release builds.
+and a named development bundle. It does not terminate anything. The command is
+absent in release builds, where the same process ID is only used internally to
+read the footprint.
 
 Before terminating that exact renderer, verify its process identity and save
 unsent fixture text plus a small image. After termination, verify the native log
@@ -92,6 +102,21 @@ session test use only an owned QA task, and compare runtime identity, event
 sequence, prompt count, and completion. Exercise repeated failures separately to
 prove the retry limit and explicit manual recovery. Never kill by an unscoped
 process name or disturb another development/release instance.
+
+## Mouse-wheel layer retention
+
+WebKit keeps a scroller's node and layers (about 43 MB per session at full
+window size) when it is scrolled by wheel events without a phase and then
+removed: its `scrollend` timer and the scrolling node own each other. Trackpads
+send phases and do not trigger it. `wheel_phase.rs` therefore tags plain wheel
+events over a WKWebView as began/changed, and sends a zero-delta ended after
+100 ms of silence. Events that already carry a phase, and events over embedded
+Chromium, are left alone. Side effect: a wheel now rubber-bands slightly at the
+ends of a scroller.
+
+Scripted scrolling and trackpad gestures cannot reproduce the leak. Test with
+real phase-less `scrollWheel` events and compare the graphics footprint after
+switching sessions repeatedly.
 
 ## Animation retention
 
