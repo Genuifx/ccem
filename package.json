@@ -52,6 +52,8 @@
       "decode-uri-component@<=0.5.0": "0.5.1",
       "dompurify": "3.5.1",
       "fast-uri": "3.1.7",
+      "hast-util-from-html@>=2.0.0 <2.1.0": "2.1.0",
+      "hast-util-raw@>=9.0.0 <9.2.0": "9.2.2",
       "hono": "4.12.27",
       "ip-address": "10.3.1",
       "js-cookie": "3.0.8",

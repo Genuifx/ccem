@@ -52,6 +52,7 @@ import {
   getEnvChoices,
   msg,
   renderStarting,
+  renderDailyModelUsage,
   renderUsageDetail,
   renderLogoWithEnvPanel,
   renderUsageLine,
@@ -71,7 +72,7 @@ import {
   deleteEnvironmentWithAuthority,
   renameEnvironmentWithAuthority,
 } from './environmentMutations.js';
-import { getUsageStats, getUsageStatsFromCache } from './usage.js';
+import { getDailyModelUsage, getUsageStats, getUsageStatsFromCache } from './usage.js';
 import { runSetupInit } from './setup.js';
 import type { UsageStats } from '@ccem/core';
 import {
@@ -1622,9 +1623,15 @@ desktopCmd
 program
   .command('usage')
   .description('显示使用统计并刷新缓存')
+  .option('--daily-models', '按本地日期和模型列出用量及估算费用')
   .option('--json', '以 JSON 格式输出')
   .action(async function(this: any) {
     const opts = this.opts();
+    if (opts.dailyModels) {
+      const rows = await getDailyModelUsage();
+      console.log(opts.json ? JSON.stringify(rows, null, 2) : renderDailyModelUsage(rows));
+      return;
+    }
     const stats = await getUsageStats();
     if (opts.json) {
       console.log(JSON.stringify(stats, null, 2));

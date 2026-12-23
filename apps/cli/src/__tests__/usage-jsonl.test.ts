@@ -72,6 +72,27 @@ describe('JSONL usage accounting', () => {
     return result;
   }
 
+  it('groups deduplicated responses by local day and normalized model', async () => {
+    const row = (id: string, hour: number, name: string) => ({
+      ...message(id), timestamp: new Date(2026, 11, 21, hour, 30).toISOString(),
+      message: { ...message(id).message, model: name },
+    });
+    const opus = 'claude-opus-5-6';
+    await writeSession([
+      row('a', 23, model), row('b', 24, model), row('b', 24, model),
+      row('c', 24, model + '-20261221'), row('d', 24, opus),
+    ]);
+    const stats = await readStats();
+    const rows = await usage.getDailyModelUsage();
+    await Promise.all(vi.mocked(fsPromises.writeFile).mock.results.map(result => result.value));
+    expect(rows).toHaveLength(3);
+    expect(rows[0].date).toBe('2026-12-22');
+    expect(rows).toContainEqual(expect.objectContaining({ date: '2026-12-22', model, inputTokens: 200 }));
+    expect(rows).toContainEqual(expect.objectContaining({ date: '2026-12-22', model: opus, ...tokens }));
+    expect(rows[2]).toMatchObject({ date: '2026-12-21', model, ...tokens });
+    expect(rows.reduce((sum, row) => sum + row.cost, 0)).toBeCloseTo(stats.total.cost, 9);
+  });
+
   it('adds decimal strings numerically and isolates invalid counters in fresh and legacy data', async () => {
     const mixed = { input_tokens: '100', output_tokens: 'oops', cache_read_input_tokens: -2, cache_creation_input_tokens: '4' };
     await writeSession([

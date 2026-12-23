@@ -45,6 +45,7 @@ import type { RuntimeConfigOptionsState } from '@/lib/tauri-ipc';
 import { EffortSlider } from '@/components/workspace/EffortSlider';
 import { EnvironmentPicker } from '@/components/workspace/EnvironmentPicker';
 import { clampEffortToSupportedLevels } from '@/components/workspace/workspaceSessionPreferences';
+import { resolveCodexEffortLevels, useCodexModels } from '@/hooks/useCodexModels';
 import {
   getWorkspacePermissionModeDisplayName,
   normalizeWorkspacePermissionModeName,
@@ -104,8 +105,10 @@ export interface ComposerControlsProps {
   enabledEnvironments?: string[] | null;
   /** Exact routed-history resumes keep their frozen main environment. */
   environmentLocked?: boolean;
-  /** Selected model id for direct-model providers (e.g. agy). */
+  /** Selected model id for direct-model providers (agy, codex). Codex: null = Codex's own default. */
   model?: string | null;
+  /** Codex only: offer the "Codex default model" row (a live session cannot unset its model). */
+  allowDefaultModel?: boolean;
   /** Catalog of available Antigravity models. */
   agyModels?: AgyModelCatalogItem[];
   /** Whether the Antigravity model catalog is currently loading. */
@@ -132,6 +135,7 @@ function ComposerControlsView({
   enabledEnvironments = null,
   environmentLocked = false,
   model = null,
+  allowDefaultModel = true,
   agyModels,
   agyModelsLoading = false,
   liveConfigOptions = null,
@@ -182,13 +186,16 @@ function ComposerControlsView({
   const currentEnvironmentIconHint = resolveEnvironmentIconHint(currentEnvironment);
   const isCodexProvider = provider === 'codex';
   const isAgyProvider = provider === 'agy';
-  const isEnvironmentLocked = isCodexProvider || environmentLocked;
-  const environmentLockedBadge = isCodexProvider
-    ? t('workspace.codexModelSelectorDisabledBadge')
-    : t('workspace.historyRouterEnvLockedBadge');
-  const environmentLockedHint = isCodexProvider
-    ? t('workspace.codexModelSelectorDisabledHint')
-    : t('workspace.historyRouterEnvLockedHint');
+  // Agy and Codex pick a model directly; Claude picks an environment.
+  const isModelProvider = isAgyProvider || isCodexProvider;
+  const isEnvironmentLocked = environmentLocked;
+  const environmentLockedBadge = t('workspace.historyRouterEnvLockedBadge');
+  const environmentLockedHint = t('workspace.historyRouterEnvLockedHint');
+  const {
+    models: codexModels,
+    loading: codexModelsLoading,
+    refresh: refreshCodexModels,
+  } = useCodexModels(isCodexProvider);
   const permissionPreview = {
     desc: t(`environments.permMode_${permissionPreviewMode}_desc`),
     detail: t(`environments.permMode_${permissionPreviewMode}_detail`),
@@ -211,8 +218,29 @@ function ComposerControlsView({
     return resolveAgyEffortLevels(selectedAgyModelId, effectiveAgyModels, liveConfigOptions) as EffortLevel[];
   }, [effectiveAgyModels, isAgyProvider, liveConfigOptions, selectedAgyModelId]);
 
+  const selectedCodexModelId = isCodexProvider ? (model?.trim() || null) : null;
+  const selectedCodexModel = selectedCodexModelId
+    ? codexModels.find((item) => item.id === selectedCodexModelId) ?? null
+    : null;
+  const codexEffortLevels = useMemo<EffortLevel[]>(() => (
+    isCodexProvider
+      ? resolveCodexEffortLevels(selectedCodexModelId, codexModels) as EffortLevel[]
+      : CODEX_EFFORT_LEVELS
+  ), [codexModels, isCodexProvider, selectedCodexModelId]);
+  const codexDefaultLabel = t('workspace.codexDefaultModel');
+  // A live session keeps a model once picked, but still shows "default" while it has none.
+  const showCodexDefaultRow = isCodexProvider && (allowDefaultModel || !selectedCodexModelId);
+  const modelItems = isAgyProvider ? effectiveAgyModels : isCodexProvider ? codexModels : [];
+  const selectedModelId = isAgyProvider ? selectedAgyModelId : selectedCodexModelId;
+  const modelsLoading = isAgyProvider ? agyModelsLoading : codexModelsLoading;
+  const handleRefreshModels = isAgyProvider
+    ? onRefreshAgyModels
+    : isCodexProvider
+      ? () => void refreshCodexModels(true)
+      : undefined;
+
   const effortLevels = isCodexProvider
-    ? CODEX_EFFORT_LEVELS
+    ? codexEffortLevels
     : isAgyProvider
       ? agyEffortLevels
       : CLAUDE_EFFORT_LEVELS;
@@ -221,7 +249,12 @@ function ComposerControlsView({
     ? clampEffortToSupportedLevels(effort, effortLevels)
     : effort;
   const agyTriggerLabel = selectedAgyModel?.name ?? selectedAgyModelId ?? 'Antigravity';
-  const primaryTriggerLabel = isAgyProvider ? agyTriggerLabel : envName;
+  const codexTriggerLabel = selectedCodexModel?.name ?? selectedCodexModelId ?? codexDefaultLabel;
+  const primaryTriggerLabel = isAgyProvider
+    ? agyTriggerLabel
+    : isCodexProvider
+      ? codexTriggerLabel
+      : envName;
   const effortLabel = showEffortControl ? t(EFFORT_I18N_KEYS[displayEffort]) : null;
   const modelTriggerSummary = effortLabel
     ? `${primaryTriggerLabel} · ${effortLabel}`
@@ -257,27 +290,29 @@ function ComposerControlsView({
                 <span
                   className={cn(
                     'flex min-w-0 items-center gap-1.5',
-                    !isAgyProvider && isEnvironmentLocked && 'text-muted-foreground/65',
+                    !isModelProvider && isEnvironmentLocked && 'text-muted-foreground/65',
                   )}
                 >
-                  <span className={cn('flex shrink-0', !isAgyProvider && isEnvironmentLocked && 'opacity-45 grayscale')}>
+                  <span className={cn('flex shrink-0', !isModelProvider && isEnvironmentLocked && 'opacity-45 grayscale')}>
                     {isAgyProvider
                       ? (selectedAgyModelId
                         ? <EnvironmentLobeIcon hint={selectedAgyModelId} />
                         : <Antigravity size="0.875rem" className="shrink-0" />)
-                      : <EnvironmentLobeIcon hint={currentEnvironmentIconHint} />}
+                      : isCodexProvider
+                        ? <EnvironmentLobeIcon hint={selectedCodexModelId ?? 'codex'} />
+                        : <EnvironmentLobeIcon hint={currentEnvironmentIconHint} />}
                   </span>
                   <span
                     className={cn(
                       'min-w-0 truncate group-data-[compact]/composer-footer:hidden',
-                      isAgyProvider
+                      isModelProvider
                         ? 'max-w-[148px] group-data-[narrow]/composer-footer:max-w-[112px]'
                         : 'max-w-[112px] group-data-[narrow]/composer-footer:max-w-[92px]',
                     )}
                   >
                     {primaryTriggerLabel}
                   </span>
-                  {!isAgyProvider && isEnvironmentLocked && (
+                  {!isModelProvider && isEnvironmentLocked && (
                     <span className="inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-muted/50 text-muted-foreground group-data-[compact]/composer-footer:hidden">
                       <Lock className="h-2.5 w-2.5" />
                     </span>
@@ -303,7 +338,7 @@ function ComposerControlsView({
           {!envEffortOpen && (
             <TooltipContent side="top" className="max-w-[260px] text-[12px] leading-5">
               <div>{modelTriggerSummary}</div>
-              {!isAgyProvider && isEnvironmentLocked && (
+              {!isModelProvider && isEnvironmentLocked && (
                 <div className="mt-0.5 text-[11px] text-muted-foreground">
                   {environmentLockedHint}
                 </div>
@@ -340,7 +375,7 @@ function ComposerControlsView({
               />
             </div>
           )}
-          {isAgyProvider && (
+          {isModelProvider && (
             <>
               {showEffortControl && <DropdownMenuSeparator className="mx-3 my-1 shrink-0" />}
               <div
@@ -350,26 +385,26 @@ function ComposerControlsView({
                 )}
               >
                 <span>{t('workspace.modelLabel')}</span>
-                {onRefreshAgyModels && (
+                {handleRefreshModels && (
                   <button
                     type="button"
                     aria-label={t('workspace.agyModelsRefresh')}
                     title={t('workspace.agyModelsRefresh')}
-                    disabled={agyModelsLoading}
+                    disabled={modelsLoading}
                     onClick={(event) => {
                       event.preventDefault();
                       event.stopPropagation();
-                      onRefreshAgyModels();
+                      handleRefreshModels();
                     }}
                     className="inline-flex h-5 w-5 items-center justify-center rounded-md text-muted-foreground/70 transition-colors hover:bg-foreground/[0.06] hover:text-foreground disabled:opacity-50"
                   >
-                    <RefreshCw className={cn('h-3 w-3', agyModelsLoading && 'animate-spin')} />
+                    <RefreshCw className={cn('h-3 w-3', modelsLoading && 'animate-spin')} />
                   </button>
                 )}
               </div>
-              {effectiveAgyModels.length === 0 ? (
+              {modelItems.length === 0 && !showCodexDefaultRow ? (
                 <p className="mx-2.5 mb-2.5 rounded-lg border border-border/60 bg-muted/25 px-2.5 py-2 text-[11px] leading-4 text-muted-foreground">
-                  {t(agyModelsLoading ? 'workspace.agyModelsLoading' : 'workspace.agyModelsEmpty')}
+                  {t(modelsLoading ? 'workspace.agyModelsLoading' : 'workspace.agyModelsEmpty')}
                 </p>
               ) : (
                 <ScrollArea
@@ -379,8 +414,29 @@ function ComposerControlsView({
                   viewportClassName="min-h-0 flex-1"
                 >
                   <div className="px-1.5 pb-1.5">
-                    {effectiveAgyModels.map((item) => {
-                      const isSelected = selectedAgyModelId === item.id;
+                    {showCodexDefaultRow && (
+                      <DropdownMenuItem
+                        data-agy-model-option=""
+                        data-current-agy-model={!selectedCodexModelId || undefined}
+                        onSelect={() => onModelChange?.('')}
+                        className={cn(
+                          'h-8 cursor-pointer gap-2.5 rounded-lg px-2 text-[12.5px] leading-none',
+                          'text-foreground/85 transition-colors',
+                          'hover:bg-foreground/[0.05] focus:bg-foreground/[0.05] data-[highlighted]:bg-foreground/[0.05]',
+                          !selectedCodexModelId && 'bg-primary/[0.07] hover:bg-primary/[0.1] focus:bg-primary/[0.1] data-[highlighted]:bg-primary/[0.1]',
+                        )}
+                      >
+                        <span className="flex h-5 w-5 shrink-0 items-center justify-center">
+                          <EnvironmentLobeIcon hint="codex" size={16} />
+                        </span>
+                        <span className={cn('min-w-0 flex-1 truncate', !selectedCodexModelId && 'font-medium text-primary')}>
+                          {codexDefaultLabel}
+                        </span>
+                        {!selectedCodexModelId && <Check className="h-3.5 w-3.5 shrink-0 text-primary" />}
+                      </DropdownMenuItem>
+                    )}
+                    {modelItems.map((item) => {
+                      const isSelected = selectedModelId === item.id;
                       return (
                         <DropdownMenuItem
                           key={item.id}
@@ -416,7 +472,7 @@ function ComposerControlsView({
               )}
             </>
           )}
-          {!isAgyProvider && (
+          {!isModelProvider && (
             <>
               <DropdownMenuSeparator className="mx-3 my-1 shrink-0" />
               <EnvironmentPicker
