@@ -472,6 +472,12 @@ fn login_shell_paths() -> &'static [PathBuf] {
     })
 }
 
+/// Fill the login-shell PATH cache off the main thread, so no synchronous
+/// command becomes the first caller and freezes the window while it waits.
+pub fn prewarm_login_shell_paths() {
+    std::thread::spawn(login_shell_paths);
+}
+
 fn push_unique_path(paths: &mut Vec<PathBuf>, seen: &mut HashSet<PathBuf>, path: PathBuf) {
     if !path.as_os_str().is_empty() && seen.insert(path.clone()) {
         paths.push(path);
@@ -625,11 +631,34 @@ fn collect_binary_candidates(binary: &str, candidates: &[String]) -> Vec<String>
     paths
 }
 
-/// Resolve a CLI binary path from shell + common fallback locations.
+/// Resolve a CLI binary path: known locations, current PATH, then login shell.
+///
+/// Returns the same path as the first entry of [`collect_binary_candidates`],
+/// but only pays for the login shell (over a second with a heavy profile) when
+/// nothing cheaper matched.
 fn resolve_binary_path(binary: &str, candidates: &[String]) -> Option<String> {
-    collect_binary_candidates(binary, candidates)
-        .into_iter()
-        .next()
+    resolve_binary_path_from_sources(
+        binary,
+        candidates,
+        std::env::var_os("PATH").as_deref(),
+        login_shell_paths,
+    )
+}
+
+fn resolve_binary_path_from_sources<'a>(
+    binary: &str,
+    candidates: &[String],
+    current_path: Option<&OsStr>,
+    login_paths: impl FnOnce() -> &'a [PathBuf],
+) -> Option<String> {
+    let first_in = |paths: Vec<PathBuf>| find_binaries_in_paths(binary, paths).into_iter().next();
+
+    candidates
+        .iter()
+        .find(|candidate| binary_exists(std::path::Path::new(candidate)))
+        .cloned()
+        .or_else(|| first_in(std::env::split_paths(current_path?).collect()))
+        .or_else(|| first_in(login_paths().to_vec()))
 }
 
 fn parse_semver_triplet(output: &str) -> Option<(u32, u32, u32)> {
@@ -2501,6 +2530,52 @@ mod tests {
             std::time::Duration::from_secs(1),
         ).unwrap();
         assert_eq!(result, vec!["42", "73"]);
+    }
+
+    #[test]
+    fn resolve_binary_path_asks_the_login_shell_only_as_a_last_resort() {
+        let root = temp_test_root("lazy-resolve");
+        let [fixed, current, login] = ["fixed", "current", "login"].map(|name| root.join(name));
+        let [fixed_bin, current_bin, login_bin] =
+            [&fixed, &current, &login].map(|dir| fake_binary_path(dir, "tool"));
+        for binary in [&fixed_bin, &current_bin, &login_bin] {
+            write_fake_binary(binary, "1.0.0");
+        }
+        let candidates = vec![
+            root.join("missing").to_string_lossy().to_string(),
+            fixed_bin.to_string_lossy().to_string(),
+        ];
+        let login_paths = vec![login.clone()];
+        let asked = std::cell::Cell::new(0);
+        let resolve = |candidates: &[String], path: Option<&OsStr>| {
+            resolve_binary_path_from_sources("tool", candidates, path, || {
+                asked.set(asked.get() + 1);
+                login_paths.as_slice()
+            })
+            .map(PathBuf::from)
+        };
+
+        // Known location wins, then PATH: neither may start a shell.
+        assert_eq!(resolve(&candidates, Some(current.as_os_str())), Some(fixed_bin.clone()));
+        assert_eq!(resolve(&[], Some(current.as_os_str())), Some(current_bin));
+        assert_eq!(asked.get(), 0);
+
+        // No cheaper match, with or without PATH: the shell is still consulted.
+        assert_eq!(resolve(&[], Some(root.as_os_str())), Some(login_bin.clone()));
+        assert_eq!(resolve(&[], None), Some(login_bin));
+        assert_eq!(asked.get(), 2);
+
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn lazy_resolution_agrees_with_the_first_collected_candidate() {
+        for candidates in [vec![], vec!["/usr/bin/env".to_string(), "/bin/sh".to_string()]] {
+            assert_eq!(
+                resolve_binary_path("sh", &candidates),
+                collect_binary_candidates("sh", &candidates).into_iter().next()
+            );
+        }
     }
 
     #[test]
