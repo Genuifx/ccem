@@ -245,14 +245,16 @@ import {
   type WorkspaceLiveSessionsByRuntimeId,
 } from '@/components/workspace/workspaceLiveSessions';
 import {
-  BROWSER_PANEL_DEFAULT_WIDTH_PERCENT,
-  BROWSER_PANEL_WIDTH_STORAGE_KEY,
-  calculateBrowserPanelWidthPercent,
-  clampBrowserPanelWidthPercent,
+  SIDE_PANEL_WIDTH_STORAGE_KEY,
+  calculateSidePanelWidth,
+  normalizeSidePanelWidth,
 } from '@/components/workspace/browserPanelLayout';
+import { useSidePanelWindow } from '@/components/workspace/useSidePanelWindow';
+import '@/side-panel.css';
 import {
   isBrowserPanelTargetVisible,
   openDefaultBrowserPanelTarget,
+  renewBrowserPanelTarget,
   matchesBrowserPanelHistorySession,
   rebindBrowserPanelTarget,
   retireBrowserPanelTargetForWorkingDirChange,
@@ -388,14 +390,11 @@ const NATIVE_ACTIVITY_CONFLICT_RETRY_MS = 3000;
 const NATIVE_ACTIVITY_CONFLICT_MAX_RETRIES = 10;
 const NATIVE_ACTIVITY_CONFLICT_MAX_RETRY_MS = 60_000;
 
-function readStoredBrowserPanelWidthPercent(): number {
+function readStoredSidePanelWidth(): number {
   try {
-    return clampBrowserPanelWidthPercent(
-      window.localStorage.getItem(BROWSER_PANEL_WIDTH_STORAGE_KEY)
-        ?? BROWSER_PANEL_DEFAULT_WIDTH_PERCENT,
-    );
+    return normalizeSidePanelWidth(window.localStorage.getItem(SIDE_PANEL_WIDTH_STORAGE_KEY));
   } catch {
-    return BROWSER_PANEL_DEFAULT_WIDTH_PERCENT;
+    return normalizeSidePanelWidth(null);
   }
 }
 
@@ -824,9 +823,7 @@ export function Workspace({
   const browserPresentationRevisionAllocatorRef = useRef(
     createBrowserPresentationRevisionAllocator(),
   );
-  const [browserPanelWidthPercent, setBrowserPanelWidthPercent] = useState(
-    readStoredBrowserPanelWidthPercent,
-  );
+  const [sidePanelWidth, setSidePanelWidth] = useState(readStoredSidePanelWidth);
   const [workspaceSidebarWidth, setWorkspaceSidebarWidth] = useState(readStoredWorkspaceSidebarWidth);
   const [workspaceSidebarCollapsed, setWorkspaceSidebarCollapsed] = useState(readStoredWorkspaceSidebarCollapsed);
   const browserLayoutRef = useRef<HTMLDivElement>(null);
@@ -946,14 +943,11 @@ export function Workspace({
 
   useEffect(() => {
     try {
-      window.localStorage.setItem(
-        BROWSER_PANEL_WIDTH_STORAGE_KEY,
-        String(browserPanelWidthPercent),
-      );
+      window.localStorage.setItem(SIDE_PANEL_WIDTH_STORAGE_KEY, String(sidePanelWidth));
     } catch {
       // Ignore private-mode storage failures; the current session width still works.
     }
-  }, [browserPanelWidthPercent]);
+  }, [sidePanelWidth]);
 
   useEffect(() => {
     try {
@@ -989,8 +983,8 @@ export function Workspace({
 
     const updateWidth = (clientX: number) => {
       const rect = layout.getBoundingClientRect();
-      setBrowserPanelWidthPercent(
-        calculateBrowserPanelWidthPercent({
+      setSidePanelWidth(
+        calculateSidePanelWidth({
           layoutWidth: rect.width,
           layoutRight: rect.right,
           pointerClientX: clientX,
@@ -2055,7 +2049,16 @@ export function Workspace({
   const sidePanelOpen = sidePanel.tab !== null;
   const sidePanelDetailOpen = isActive && (isFileTab(sidePanel.tab) || sidePanel.tab === 'agents');
   const nativeSurfaceModalOccluded = useNativeSurfaceOccluded();
-  const browserSurfaceHidden = !isActive || sidePanel.tab !== 'browser';
+  const { motion: sidePanelMotion, closing: sidePanelClosing, requestClose: requestSidePanelClose } = useSidePanelWindow({
+    layoutRef: browserLayoutRef,
+    open: sidePanelOpen,
+    ownerKey: sidePanel.ownerKey,
+    revision: sidePanel.revision,
+    width: sidePanelWidth,
+    close: sidePanel.close,
+  });
+  // A native browser view cannot follow the moving window frame; show it once the frame rests.
+  const browserSurfaceHidden = !isActive || sidePanel.tab !== 'browser' || sidePanelMotion !== null;
   const browserSurfaceOccluded = browserSurfaceHidden
     || isGlobalSearchOpen
     || nativeSurfaceModalOccluded;
@@ -2107,17 +2110,6 @@ export function Workspace({
     },
   });
 
-  const closeBrowserPanel = useCallback((sessionId: string) => {
-    sidePanel.close();
-    browserActivation.cancel(sessionId, true);
-    updateBrowserPanelTargets((previous) => {
-      if (!previous[sessionId]) return previous;
-      const next = { ...previous };
-      delete next[sessionId];
-      return next;
-    });
-  }, [browserActivation, sidePanel.close, updateBrowserPanelTargets]);
-
   const selectActiveBrowser = useCallback((workingDir: string | null | undefined) => {
     if (!browserWorkspaceReady) return;
     if (!workingDir?.trim()) {
@@ -2132,10 +2124,19 @@ export function Workspace({
       () => browserPanelInstanceSeqRef.current += 1,
     ));
   }, [activeBrowserSessionId, browserActivation, browserWorkspaceReady, sidePanel.open, t, updateBrowserPanelTargets]);
+  /** Ends the page; the panel stays open on its files. */
+  const closeBrowserPage = useCallback((changeCount: number) => {
+    sidePanel.open(changeCount > 0 ? 'changes' : 'browse');
+    browserActivation.cancel(activeBrowserSessionId, true);
+    updateBrowserPanelTargets((previous) => {
+      const { [activeBrowserSessionId]: closed, ...rest } = previous;
+      return closed ? rest : previous;
+    });
+  }, [activeBrowserSessionId, browserActivation, sidePanel.open, updateBrowserPanelTargets]);
   const closeSidePanel = useCallback(() => {
     browserActivation.cancel(activeBrowserSessionId, true);
-    sidePanel.close();
-  }, [activeBrowserSessionId, browserActivation, sidePanel.close]);
+    requestSidePanelClose();
+  }, [activeBrowserSessionId, browserActivation, requestSidePanelClose]);
   const userSidePanel = useMemo(() => ({
     ...sidePanel,
     close: closeSidePanel,
@@ -2153,17 +2154,17 @@ export function Workspace({
   // Opening the panel returns to the tab the user last had. Without one, it
   // lands on files: a browser instance is only created when explicitly chosen.
   const toggleSidePanel = useCallback((workingDir: string | null | undefined, changeCount: number) => {
-    if (sidePanelOpen) {
+    if (sidePanelOpen && !sidePanelClosing) {
       closeSidePanel();
       return;
     }
-    const lastTab = sidePanel.lastTab;
+    const lastTab = sidePanel.tab ?? sidePanel.lastTab;
     if (lastTab === 'browser' && browserTargetBySessionIdRef.current[activeBrowserSessionId]) {
       selectActiveBrowser(workingDir);
       return;
     }
     userSidePanel.open(lastTab && lastTab !== 'browser' ? lastTab : changeCount > 0 ? 'changes' : 'browse');
-  }, [sidePanelOpen, closeSidePanel, sidePanel.lastTab, activeBrowserSessionId, selectActiveBrowser, userSidePanel.open]);
+  }, [sidePanelOpen, sidePanelClosing, closeSidePanel, sidePanel.tab, sidePanel.lastTab, activeBrowserSessionId, selectActiveBrowser, userSidePanel.open]);
 
   const effectiveComposeAgyModel = useMemo(() => {
     if (composeAgyModel && (agyModels.length === 0 || agyModels.some((item) => item.id === composeAgyModel))) {
@@ -6579,17 +6580,13 @@ export function Workspace({
         <div
           ref={workspaceColumnRef}
           data-ccem-workspace-column="true"
-          className={cn(
-            'flex min-h-0 min-w-0 flex-col overflow-hidden',
-            sidePanelOpen
-              ? 'ml-3 mb-3 flex-1'
-              : 'mx-3 mb-3 flex-1',
-          )}
+          className="mx-3 mb-3 flex min-h-0 min-w-0 flex-1 flex-col"
+          style={sidePanelMotion ? { flex: `0 0 ${sidePanelMotion.column}px` } : undefined}
         >
           <WorkspaceStatusStrip
             onNavigate={onNavigate}
             onOpenSearch={handleOpenSearchShortcut}
-            browserOpen={sidePanelOpen}
+            browserOpen={sidePanelOpen && !sidePanelClosing}
             onToggleBrowser={browserWorkspaceReady && !isSplitView ? () => toggleSidePanel(skillsContext.workingDir, workspaceReviewModel?.changedFiles.length ?? 0) : undefined}
             hideReview={isSplitView}
             envContext={statusStripEnvContext}
@@ -6834,9 +6831,11 @@ export function Workspace({
 
         <WorkspaceSidePanel
           controller={userSidePanel}
-          width={browserPanelWidthPercent}
+          width={sidePanelWidth}
+          motion={sidePanelMotion}
           onResizeStart={handleBrowserPanelResizeStart}
           onSelectBrowser={() => selectActiveBrowser(skillsContext.workingDir)}
+          onCloseBrowser={browserPanelOpen ? () => closeBrowserPage(workspaceReviewModel?.changedFiles.length ?? 0) : undefined}
           changeCount={workspaceReviewModel?.changedFiles.length}
         >
         {Object.entries(browserTargetBySessionId).map(([sessionId, target]) => {
@@ -6858,7 +6857,11 @@ export function Workspace({
             className: 'h-full w-full',
             onResizeStart: handleBrowserPanelResizeStart,
             onHostShortcut: handleBrowserSurfaceHostShortcut,
-            onClose: () => closeBrowserPanel(sessionId),
+            onReopen: (url: string | null) => {
+              updateBrowserPanelTargets((previous) => renewBrowserPanelTarget(
+                previous, sessionId, url, () => browserPanelInstanceSeqRef.current += 1,
+              ));
+            },
           };
 
           return (

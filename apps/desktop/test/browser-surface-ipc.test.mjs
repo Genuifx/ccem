@@ -581,23 +581,5 @@ test('panel source exposes only Mode 2 lease commands through one ordering lane'
   );
   assert.ok(replayIndex > acquireIndex, 'pending state must replay by the highest server sequence');
 
-  const closeReleaseIndex = panelSource.indexOf("disposition: 'close'");
-  const closeSucceededIndex = panelSource.indexOf(
-    'surfaceCloseSucceededRef.current = true',
-    closeReleaseIndex,
-  );
-  const closeCallbackIndex = panelSource.indexOf('onClose();', closeSucceededIndex);
-  assert.ok(closeReleaseIndex > 0);
-  assert.ok(closeSucceededIndex > closeReleaseIndex, 'close must finish before marking the lease closed');
-  assert.ok(closeCallbackIndex > closeSucceededIndex, 'panel closes only after native close succeeds');
-  assert.match(
-    panelSource,
-    /catch \(closeError\) \{[\s\S]*showActionError\(String\(closeError\)\);[\s\S]*setIsClosingSurface\(false\);/,
-  );
-  assert.match(
-    panelSource,
-    /if \(lease && !surfaceCloseSucceededRef\.current\) \{[\s\S]*disposition: 'close'/,
-  );
-  assert.match(panelSource, /onClose=\{\(\) => void handleClose\(\)\}/);
-  assert.doesNotMatch(panelSource, /label=\{t\('workspace\.browserClose'\)\}[\s\S]{0,120}onClick=\{onClose\}/);
+  assert.match(panelSource, /if \(lease\) \{[\s\S]*disposition: 'close'/);
 });

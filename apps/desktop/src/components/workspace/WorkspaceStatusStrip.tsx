@@ -211,14 +211,14 @@ function WorkspaceStatusStrip({
         // Fixed h-12 in every mode: the row's center must stay on the macOS
         // traffic lights (trafficLightPosition y=26); only the gaps tighten.
         'h-12',
-        browserOpen && 'pr-1',
       )}
     >
       <div
         ref={stripRef}
         data-tauri-drag-region
         className={cn(
-          'flex min-w-0 flex-1 items-center h-full overflow-x-auto scroll-glass-root [scrollbar-width:none] [&::-webkit-scrollbar]:hidden',
+          // The end padding belongs to the scroller: it clips, and would cut the last chip's shadow.
+          'flex min-w-0 flex-1 items-center h-full pr-4 overflow-x-auto scroll-glass-root [scrollbar-width:none] [&::-webkit-scrollbar]:hidden',
           browserOpen ? 'gap-1' : compact ? 'gap-1.5' : 'gap-2.5',
         )}
       >

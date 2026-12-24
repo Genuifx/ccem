@@ -1,21 +1,23 @@
-export const BROWSER_PANEL_WIDTH_STORAGE_KEY = 'ccem-browser-panel-width-percent';
-export const BROWSER_PANEL_DEFAULT_WIDTH_PERCENT = 50;
-export const BROWSER_PANEL_MIN_WIDTH_PERCENT = 30;
-export const BROWSER_PANEL_MAX_WIDTH_PERCENT = 60;
-export const BROWSER_PANEL_MIN_WIDTH_PX = 360;
+export const SIDE_PANEL_WIDTH_STORAGE_KEY = 'ccem-side-panel-width';
+export const SIDE_PANEL_DEFAULT_WIDTH = 460;
+export const SIDE_PANEL_MIN_WIDTH = 360;
+export const SIDE_PANEL_MAX_SHARE = 0.6;
 
-export function clampBrowserPanelWidthPercent(value: unknown): number {
+/** The width the user asked for, independent of the current window. */
+export function normalizeSidePanelWidth(value: unknown): number {
   const width = typeof value === 'number' ? value : Number.parseFloat(String(value ?? ''));
-  if (!Number.isFinite(width)) {
-    return BROWSER_PANEL_DEFAULT_WIDTH_PERCENT;
-  }
-  return Math.min(
-    BROWSER_PANEL_MAX_WIDTH_PERCENT,
-    Math.max(BROWSER_PANEL_MIN_WIDTH_PERCENT, width),
-  );
+  if (!Number.isFinite(width)) return SIDE_PANEL_DEFAULT_WIDTH;
+  return Math.max(SIDE_PANEL_MIN_WIDTH, Math.round(width));
 }
 
-export function calculateBrowserPanelWidthPercent({
+/** The width that request gets in a layout this wide. */
+export function resolveSidePanelWidth(preferred: number, layoutWidth: number): number {
+  const width = normalizeSidePanelWidth(preferred);
+  if (!Number.isFinite(layoutWidth) || layoutWidth <= 0) return width;
+  return Math.min(width, Math.max(SIDE_PANEL_MIN_WIDTH, Math.round(layoutWidth * SIDE_PANEL_MAX_SHARE)));
+}
+
+export function calculateSidePanelWidth({
   layoutWidth,
   layoutRight,
   pointerClientX,
@@ -24,9 +26,5 @@ export function calculateBrowserPanelWidthPercent({
   layoutRight: number;
   pointerClientX: number;
 }): number {
-  if (!Number.isFinite(layoutWidth) || layoutWidth <= 0) {
-    return BROWSER_PANEL_DEFAULT_WIDTH_PERCENT;
-  }
-  const nextWidth = ((layoutRight - pointerClientX) / layoutWidth) * 100;
-  return clampBrowserPanelWidthPercent(nextWidth);
+  return resolveSidePanelWidth(layoutRight - pointerClientX, layoutWidth);
 }

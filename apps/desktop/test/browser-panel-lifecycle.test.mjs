@@ -819,7 +819,6 @@ test('Login locale changes retain its lease until the panel actually unmounts', 
     surfaceOccluded: false,
     workingDir: '/workspace',
     profileMode: 'default',
-    onClose() {},
   };
   mounted = harness.mountBrowserPanel(container, initialProps);
   await harness.flushEffects();
@@ -894,7 +893,6 @@ test('browser action failures toast without replacing the page with an inline er
     surfaceOccluded: false,
     workingDir: '/workspace',
     profileMode: 'default',
-    onClose() {},
   });
   await harness.flushEffects();
   await harness.flushEffects();
@@ -933,7 +931,6 @@ test('acquire failures stay inline and do not duplicate as a toast', async (t) =
     surfaceOccluded: false,
     workingDir: '',
     profileMode: 'default',
-    onClose() {},
   });
   await harness.flushEffects();
 
@@ -968,7 +965,6 @@ test('a fresh snapshot clears omitted recovery state and its derived inline erro
     surfaceOccluded: false,
     workingDir: '/workspace',
     profileMode: 'default',
-    onClose() {},
   });
   await harness.flushEffects();
   await harness.flushEffects();
@@ -989,6 +985,51 @@ test('a fresh snapshot clears omitted recovery state and its derived inline erro
   assert.doesNotMatch(container.textContent, /zh:workspace\.browserRecoveryRendererStopped/);
   assert.equal(container.querySelector('[data-ccem-browser-recovery-status]'), null,
     'the recovery hint must disappear once no state needs reporting');
+});
+
+test('a stopped page asks for a new instance at its last address and never re-acquires the dead one', async (t) => {
+  const dom = installDom();
+  const bridge = createBridge();
+  const { harness, tempDir } = await importBrowserPanelHarness();
+  const container = document.querySelector('#root');
+  const reopened = [];
+  let mounted;
+  t.after(async () => {
+    mounted?.unmount();
+    dom.window.close();
+    await fs.rm(tempDir, { recursive: true, force: true });
+    await stopEsbuild();
+  });
+  mounted = harness.mountBrowserPanel(container, {
+    locale: 'zh',
+    backend: 'login',
+    sessionId: 'conversation:reopen:browser:1',
+    presentationRevision: 1,
+    isActiveSurface: true,
+    surfaceOccluded: false,
+    workingDir: '/workspace',
+    profileMode: 'default',
+    onReopen: (url) => reopened.push(url),
+  });
+  await harness.flushEffects();
+  await harness.flushEffects();
+  assert.equal(container.querySelector('[data-ccem-browser-retry="true"]'), null);
+
+  harness.emitBrowserState(bridge, 'lease-1', 1, {
+    lifecycle: 'failed',
+    url: 'https://accounts.example.test/last',
+    recovery_states: ['renderer_process_terminated'],
+  });
+  await harness.flushEffects();
+  const reopen = container.querySelector('[data-ccem-browser-retry="true"]');
+  assert.equal(reopen?.textContent, 'zh:workspace.browserReopen');
+  harness.click(reopen);
+  await harness.flushEffects();
+  await harness.flushEffects();
+
+  assert.deepEqual(reopened, ['https://accounts.example.test/last']);
+  assert.equal(callsFor(bridge, 'browser_surface_acquire').length, 1,
+    'the native side forgets a closed surface id and rejects acquiring it again');
 });
 
 test('address bar navigation actions use exact lease state and authoritative capabilities', async (t) => {
@@ -1039,7 +1080,6 @@ test('address bar navigation actions use exact lease state and authoritative cap
     surfaceOccluded: false,
     workingDir: '/workspace',
     profileMode: 'default',
-    onClose() {},
   });
   await harness.flushEffects();
   await harness.flushEffects();
@@ -1055,9 +1095,8 @@ test('address bar navigation actions use exact lease state and authoritative cap
       'zh:workspace.browserOpenExternal',
       'zh:workspace.browserUrl',
       'zh:loginBrowserControl.handoffAgent',
-      'zh:loginBrowserControl.closeBrowser',
     ],
-    'browser navigation controls must precede External, URL, the single Agent toggle, and the surface close',
+    'browser navigation controls must precede External, URL, and the single Agent toggle; the side panel owns closing',
   );
 
   const button = (key) => navigation.querySelector(`button[aria-label="zh:workspace.${key}"]`);
@@ -1217,7 +1256,6 @@ test('a queued navigation action silently supersedes after its surface becomes i
     surfaceOccluded: false,
     workingDir: '/workspace',
     profileMode: 'default',
-    onClose() {},
   };
   mounted = harness.mountBrowserPanel(container, props);
   await harness.flushEffects();
@@ -1279,7 +1317,6 @@ test('a queued navigation action silently supersedes when the page starts loadin
     surfaceOccluded: false,
     workingDir: '/workspace',
     profileMode: 'default',
-    onClose() {},
   });
   await harness.flushEffects();
 
@@ -1337,7 +1374,6 @@ test('a queued Stop silently supersedes after loading has already finished', asy
     surfaceOccluded: false,
     workingDir: '/workspace',
     profileMode: 'default',
-    onClose() {},
   });
   await harness.flushEffects();
 
@@ -1397,7 +1433,6 @@ test('a superseded queued URL keeps the newer authoritative browser URL', async 
     surfaceOccluded: false,
     workingDir: '/workspace',
     profileMode: 'default',
-    onClose() {},
   });
   await harness.flushEffects();
 
@@ -1438,7 +1473,6 @@ test('Login A and B default to their exact Agent once per lease, retain leases a
   containerA.dataset.owner = 'a';
   containerB.dataset.owner = 'b';
   root.append(containerA, containerB);
-  const closed = [];
   let mountedA;
   let mountedB;
 
@@ -1461,7 +1495,6 @@ test('Login A and B default to their exact Agent once per lease, retain leases a
     surfaceOccluded: false,
     workingDir: '/workspace',
     profileMode: 'default',
-    onClose: () => closed.push('a'),
   };
   const propsB = {
     ...propsA,
@@ -1469,7 +1502,6 @@ test('Login A and B default to their exact Agent once per lease, retain leases a
     agentSessionId: undefined,
     defaultUrl: 'https://accounts.example.test/b',
     isActiveSurface: false,
-    onClose: () => closed.push('b'),
   };
 
   mountedA = harness.mountBrowserPanel(containerA, propsA);
@@ -1543,26 +1575,16 @@ test('Login A and B default to their exact Agent once per lease, retain leases a
     'visibility switching must not release either retained Login instance',
   );
 
-  harness.click(containerA.querySelector(
-    'button[aria-label="zh:loginBrowserControl.closeBrowser"]',
-  ));
+  mountedA.unmount();
+  mountedA = null;
   await harness.flushEffects();
-  assert.deepEqual(closed, ['a']);
   assert.deepEqual(
     callsFor(bridge, 'browser_surface_release').map(({ args }) => ({
       leaseId: args.leaseId,
       disposition: args.disposition,
     })),
     [{ leaseId: 'lease-1', disposition: 'close' }],
-    'closing A must release only A while B remains retained',
-  );
-  mountedA.unmount();
-  mountedA = null;
-  await harness.flushEffects();
-  assert.equal(
-    callsFor(bridge, 'browser_surface_release').length,
-    1,
-    'Workspace removal after a successful close must not release A twice',
+    'removing A must release only A while B remains retained',
   );
   assert.ok(containerB.querySelector(
     '[data-ccem-browser-navigation="true"] button[aria-label="zh:loginBrowserControl.takeover"]',
@@ -1600,7 +1622,6 @@ test('Agent control is one address-bar toggle and takeover does not re-handoff t
     surfaceOccluded: false,
     workingDir: '/workspace',
     profileMode: 'default',
-    onClose() {},
   };
   mounted = harness.mountBrowserPanel(container, props);
   await harness.flushEffects();
@@ -1728,7 +1749,6 @@ test('about:blank defaults to the exact Agent as soon as its lease is ready', as
     surfaceOccluded: false,
     workingDir: '/workspace',
     profileMode: 'default',
-    onClose() {},
   });
   await harness.flushEffects();
   await harness.flushEffects();
@@ -1756,7 +1776,6 @@ test('about:blank defaults to the exact Agent as soon as its lease is ready', as
     surfaceOccluded: false,
     workingDir: '/workspace',
     profileMode: 'default',
-    onClose() {},
   });
   await harness.flushEffects();
   assert.equal(
@@ -1793,7 +1812,6 @@ test('a temporary overlay resumes the exact Agent on the same lease after restor
     surfaceOccluded: false,
     workingDir: '/workspace',
     profileMode: 'default',
-    onClose() {},
   });
   await harness.flushEffects();
   await harness.flushEffects();
@@ -1873,7 +1891,6 @@ test('a queued User takeover silently supersedes when an overlay starts before t
     surfaceOccluded: false,
     workingDir: '/workspace',
     profileMode: 'default',
-    onClose() {},
   };
   mounted = harness.mountBrowserPanel(container, props);
   await harness.flushEffects();
@@ -1961,7 +1978,6 @@ test('an in-flight authoritative User takeover is not undone by a later overlay 
     surfaceOccluded: false,
     workingDir: '/workspace',
     profileMode: 'default',
-    onClose() {},
   });
   await harness.flushEffects();
   await harness.flushEffects();
@@ -2030,7 +2046,6 @@ test('an overlay during page loading waits for Ready before restoring automatic 
     surfaceOccluded: false,
     workingDir: '/workspace',
     profileMode: 'default',
-    onClose() {},
   });
   await harness.flushEffects();
   await harness.flushEffects();
@@ -2095,7 +2110,6 @@ test('explicit User takeover stays durable across hide/show and later overlay re
     surfaceOccluded: false,
     workingDir: '/workspace',
     profileMode: 'default',
-    onClose() {},
   };
   mounted = harness.mountBrowserPanel(container, props);
   await harness.flushEffects();
@@ -2173,7 +2187,6 @@ test('authoritative User takeover survives a new component and rotated lease for
     workingDir: '/workspace',
     profileMode: 'default',
     onAgentStatus(status) { agentStatuses.push(status); },
-    onClose() {},
   };
   mounted = harness.mountBrowserPanel(container, {
     ...props,
@@ -2264,7 +2277,6 @@ test('a paused lease stays fail-closed until the single address-bar icon takes o
     surfaceOccluded: false,
     workingDir: '/workspace',
     profileMode: 'default',
-    onClose() {},
   });
   await harness.flushEffects();
   await harness.flushEffects();
@@ -2315,7 +2327,6 @@ test('the same runtime returning converges an auto-handoff paused lease back to 
     surfaceOccluded: false,
     workingDir: '/workspace',
     profileMode: 'default',
-    onClose() {},
   };
   mounted = harness.mountBrowserPanel(container, props);
   await harness.flushEffects();
@@ -2374,7 +2385,6 @@ test('React StrictMode hands off only the final live lease once', async (t) => {
     surfaceOccluded: false,
     workingDir: '/workspace',
     profileMode: 'default',
-    onClose() {},
   }, { strictMode: true });
   await harness.flushEffects();
   await harness.flushEffects();
@@ -2423,7 +2433,6 @@ test('a queued handoff revalidates the current exact Agent before IPC', async (t
     surfaceOccluded: false,
     workingDir: '/workspace',
     profileMode: 'default',
-    onClose() {},
   };
   mounted = harness.mountBrowserPanel(container, props);
   await harness.flushEffects();
@@ -2477,7 +2486,6 @@ test('a same-actor auto-handoff superseded by loading retries once the lease is 
     surfaceOccluded: false,
     workingDir: '/workspace',
     profileMode: 'default',
-    onClose() {},
   });
   await harness.flushEffects();
   assert.ok(callsFor(bridge, 'browser_surface_sync').length >= 1);
@@ -2552,7 +2560,6 @@ test('a real auto-handoff backend failure remains one-shot for the same lease an
     surfaceOccluded: false,
     workingDir: '/workspace',
     profileMode: 'default',
-    onClose() {},
   };
   mounted = harness.mountBrowserPanel(container, props);
   await harness.flushEffects();
@@ -2592,7 +2599,6 @@ test('closing during cold startup unmounts immediately and closes only its late 
   const container = document.querySelector('#root');
   assert.ok(container);
   let mounted;
-  let closeCount = 0;
 
   t.after(async () => {
     releaseAcquire();
@@ -2613,22 +2619,13 @@ test('closing during cold startup unmounts immediately and closes only its late 
     surfaceOccluded: false,
     workingDir: '/workspace',
     profileMode: 'default',
-    onClose() {
-      closeCount += 1;
-      mounted.unmount();
-      mounted = null;
-    },
   });
   await harness.flushEffects();
   assert.equal(callsFor(bridge, 'browser_surface_acquire').length, 1);
   assert.equal(callsFor(bridge, 'browser_surface_control').length, 0);
 
-  const close = container.querySelector('button[aria-label="zh:loginBrowserControl.closeBrowser"]');
-  assert.ok(close);
-  assert.ok(close.closest('[data-ccem-browser-navigation="true"]'),
-    'the surface-close action lives in the address bar after the tab strip removal');
-  harness.click(close);
-  assert.equal(closeCount, 1, 'X must notify the Workspace while startup is still pending');
+  mounted.unmount();
+  mounted = null;
   assert.equal(container.querySelector('[data-ccem-browser-panel="true"]'), null);
   assert.deepEqual(bridge.toasts, []);
   assert.equal(callsFor(bridge, 'browser_surface_release').length, 0);
@@ -2642,9 +2639,9 @@ test('closing during cold startup unmounts immediately and closes only its late 
     disposition: args.disposition,
   })), [{ leaseId: 'lease-1', generation: 1, disposition: 'close' }]);
   assert.equal(callsFor(bridge, 'browser_surface_control').length, 0,
-    'the late lease must never be handed to the Agent after X');
+    'the late lease must never be handed to the Agent after removal');
   assert.equal(callsFor(bridge, 'browser_surface_sync').length, 0,
-    'the late lease must never become visible after X');
+    'the late lease must never become visible after removal');
 });
 
 for (const initiallyHidden of [false, true]) {
@@ -2673,8 +2670,7 @@ for (const initiallyHidden of [false, true]) {
       surfaceOccluded: false,
       workingDir: '/workspace',
       profileMode: 'default',
-      onClose() {},
-    };
+      };
     const hiddenProps = { ...props, isActiveSurface: false, surfaceOccluded: true };
     if (initiallyHidden) mounted = harness.mountBrowserPanel(container, hiddenProps);
     const controller = harness.createBrowserActivationController({
@@ -2756,7 +2752,6 @@ test('Login opens in user control when no exact runtime exists and close uses cl
     surfaceOccluded: false,
     workingDir: '/workspace',
     profileMode: 'default',
-    onClose() {},
   });
   await harness.flushEffects();
   await harness.flushEffects();
@@ -2771,9 +2766,6 @@ test('Login opens in user control when no exact runtime exists and close uses cl
   await harness.flushEffects();
   assert.equal(callsFor(bridge, 'browser_surface_control').length, 0);
 
-  assert.ok(container.querySelector(
-    'button[aria-label="zh:loginBrowserControl.closeBrowser"]',
-  ));
   assert.equal(
     container.querySelector('button[aria-label="zh:workspace.browserClose"]'),
     null,

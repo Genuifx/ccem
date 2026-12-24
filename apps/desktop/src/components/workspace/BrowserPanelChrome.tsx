@@ -9,7 +9,6 @@ import {
   RefreshCw,
   Square,
   UserRound,
-  X,
 } from '@/lib/lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -87,7 +86,6 @@ interface BrowserPanelNavigationProps {
   stopLoadingDisabled: boolean;
   spinnerActive: boolean;
   isPopupCloseBusy: boolean;
-  isClosingSurface: boolean;
   recoveryStates: BrowserSurfaceRecoveryState[];
   lifecycle: BrowserPanelLifecycle;
   t: (key: string) => string;
@@ -99,7 +97,6 @@ interface BrowserPanelNavigationProps {
   onCancelUrlEditing: () => void;
   onStartUrlEditing: () => void;
   onClosePopup: () => void;
-  onClose: () => void;
 }
 
 export function BrowserPanelNavigation({
@@ -121,7 +118,6 @@ export function BrowserPanelNavigation({
   stopLoadingDisabled,
   spinnerActive,
   isPopupCloseBusy,
-  isClosingSurface,
   recoveryStates,
   lifecycle,
   t,
@@ -133,7 +129,6 @@ export function BrowserPanelNavigation({
   onCancelUrlEditing,
   onStartUrlEditing,
   onClosePopup,
-  onClose,
 }: BrowserPanelNavigationProps) {
   const effectiveControl = control === 'agent'
     ? 'agent'
@@ -288,13 +283,6 @@ export function BrowserPanelNavigation({
           <PanelTopClose className="h-4 w-4" />
         </BrowserToolButton>
       ) : null}
-      <BrowserToolButton
-        label={t('loginBrowserControl.closeBrowser')}
-        onClick={onClose}
-        disabled={isClosingSurface}
-      >
-        <X className="h-4 w-4" />
-      </BrowserToolButton>
     </div>
   );
 }
