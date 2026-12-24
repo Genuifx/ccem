@@ -1,31 +1,18 @@
 import { useEffect, useState } from 'react';
-import { toast } from 'sonner';
-import { LeadAvatar } from '@/components/lead/LeadAvatar';
 import { LEAD_QUIET_BUTTON } from '@/components/lead/leadStyles';
+import { TaskDot } from '@/components/team/TaskDot';
+import { TeamActions } from '@/components/team/TeamActions';
 import {
   boardTasks,
   countTasks,
-  isTeamOpen,
+  dotState,
   openInputs,
   sessionActivity,
   taskSession,
-  teamCheers,
 } from '@/components/team/teamModel';
-import { SwarmHive } from '@/components/team/SwarmHive';
-import { TeamBench } from '@/components/team/TeamBench';
-import { TeamCritter } from '@/components/team/TeamCritter';
-import { critterFor } from '@/components/team/critters';
-import { Button } from '@/components/ui/button';
-import {
-  AlertCircle,
-  CheckCircle2,
-  ChevronRight,
-  Circle,
-  Lock,
-  Pause,
-  XCircle,
-} from '@/lib/lucide-react';
-import { closeTeam, forgetTeam, getTeams, resumeSwarm } from '@/lib/team-ipc';
+import { TeamScene } from '@/components/team/TeamScene';
+import { ChevronRight } from '@/lib/lucide-react';
+import { getTeams } from '@/lib/team-ipc';
 import { cn } from '@/lib/utils';
 import { useLocale } from '@/locales';
 import type { TeamTask, TeamView } from '@/types/team';
@@ -101,8 +88,6 @@ function Board({
   onOpenSessionLink: (link: string) => void;
   t: Translate;
 }) {
-  const [over, setOver] = useState<TeamTask | null>(null);
-  const done = countTasks(team, 'done');
   const total = team.tasks.length;
   const facts = [
     t(`team.status_${team.status}`),
@@ -113,30 +98,10 @@ function Board({
   ].join(' · ');
   return (
     <>
-      <header className="team-room relative shrink-0 overflow-hidden" data-mode={team.mode}>
-        <div className="pointer-events-none absolute inset-x-5 top-4 z-10 flex items-start gap-4">
-          <div className="min-w-0 flex-1">
-            <h3 className="truncate text-[15px] font-semibold leading-5 text-foreground" title={team.name}>{team.name}</h3>
-            <p className="truncate text-[12px] leading-5 tabular-nums text-foreground/60">
-              {over ? `${over.title} · ${t(`team.task_${over.status}`)}` : facts}
-            </p>
-          </div>
-          {total > 0 && (
-            <p aria-label={t('team.progress', { done, total })} className="shrink-0 text-[34px] font-semibold leading-none tracking-[-0.04em] tabular-nums text-foreground">
-              {done}<span className="ml-0.5 text-[15px] font-medium tracking-normal text-foreground/45">/{total}</span>
-            </p>
-          )}
-        </div>
-        {team.mode === 'swarm' ? (
-          <SwarmHive
-            tasks={team.tasks}
-            shape="comb"
-            onHover={setOver}
-            canPick={(task) => Boolean(taskSession(team, task)?.link)}
-            onPick={(task) => onOpenSessionLink(taskSession(team, task)!.link)}
-            className="mt-[46px] h-[236px] w-full"
-          />
-        ) : <Room team={team} onOpen={onOpenSessionLink} t={t} />}
+      <header className="shrink-0 border-b border-border/40 px-4 pb-4 pt-3.5">
+        <h3 className="truncate text-[14px] font-medium leading-5 text-foreground" title={team.name}>{team.name}</h3>
+        <p className="mb-4 truncate text-[12px] leading-[18px] tabular-nums text-muted-foreground">{facts}</p>
+        <TeamScene team={team} onOpen={onOpenSessionLink} />
       </header>
       <div className="min-h-0 flex-1 overflow-y-auto px-2 py-2">
         {team.note && <p className="px-2 pb-2 pt-1 text-[12px] leading-snug text-[var(--ccem-sys-approval-text)]">{team.note}</p>}
@@ -147,78 +112,11 @@ function Board({
           <p className="px-2 py-3 text-[12px] text-muted-foreground">{t('team.empty')}</p>
         )}
       </div>
-      <Actions team={team} t={t} />
+      <footer className="flex shrink-0 items-center gap-2 border-t border-border/40 px-3 py-2">
+        <TeamActions team={team} forgettable><span className="flex-1" /></TeamActions>
+      </footer>
     </>
   );
-}
-
-/** Everyone at one desk, as wide as the team is. */
-function Room({ team, onOpen, t }: { team: TeamView; onOpen: (link: string) => void; t: Translate }) {
-  const unit = Math.min(1.42, Math.max(0.5, 400 / (Math.max(1, team.members.length) * 90)));
-  const cheering = teamCheers(team);
-  return (
-    <TeamBench tasks={team.tasks} className="pt-[52px]">
-      <div className="flex h-[116px] items-end justify-center">
-        {team.members.map((member, seat) => {
-          const activity = sessionActivity(member.session);
-          return (
-            <button
-              key={member.name}
-              type="button"
-              data-testid="team-member"
-              data-seat={member.name}
-              title={t('team.openSession', { name: member.name })}
-              aria-label={`${member.name} · ${t(`team.activity_${activity}`)}`}
-              disabled={!member.session.link}
-              onClick={() => onOpen(member.session.link)}
-              className="team-seat relative rounded-t-xl outline-none focus-visible:ring-1 focus-visible:ring-primary/40"
-            >
-              <TeamCritter avatar={critterFor(team.id, seat)} session={member.session} activity={activity} unit={unit} seat={seat} cheering={cheering} className="mx-auto" />
-            </button>
-          );
-        })}
-      </div>
-      <div className="team-desk flex justify-center py-2.5">
-        {team.members.map((member) => {
-          const activity = sessionActivity(member.session);
-          return (
-            <span key={member.name} aria-hidden className="flex flex-col items-center px-1" style={{ width: 84 * unit }}>
-              <span className="max-w-full truncate text-[12px] font-semibold leading-4 text-foreground">{member.name}</span>
-              <span className={cn('max-w-full truncate text-[11px] leading-4', activity === 'approval'
-                ? 'font-medium text-[var(--ccem-sys-approval-text)]' : activity === 'error' ? 'text-destructive' : 'text-foreground/55')}>
-                {t(`team.activity_${activity}`)}
-              </span>
-            </span>
-          );
-        })}
-      </div>
-    </TeamBench>
-  );
-}
-
-function TaskIcon({ task }: { task: TeamTask }) {
-  const size = 'h-4 w-4 shrink-0';
-  switch (task.status) {
-    case 'running':
-      return (
-        <span className={cn(size, 'flex items-center justify-center rounded-full border-[1.5px] border-primary')}>
-          <span className="h-1.5 w-1.5 rounded-full bg-primary" />
-        </span>
-      );
-    case 'done':
-      return <CheckCircle2 className={cn(size, 'text-success')} />;
-    case 'failed':
-      return <AlertCircle className={cn(size, 'text-destructive')} />;
-    case 'interrupted':
-      return <Pause className={cn(size, 'text-warning')} />;
-    case 'skipped':
-    case 'cancelled':
-      return <XCircle className={cn(size, 'text-muted-foreground/60')} />;
-    default:
-      return task.blocked
-        ? <Lock className={cn(size, 'text-muted-foreground/60')} />
-        : <Circle className={cn(size, 'text-muted-foreground/60')} />;
-  }
 }
 
 const waitText = (ids: string[], t: Translate) =>
@@ -237,13 +135,12 @@ function TaskRow({
 }) {
   const [expanded, setExpanded] = useState(false);
   const session = taskSession(team, task);
-  const ownerSeat = team.members.findIndex((member) => member.name === task.owner);
   const waiting = task.worker !== null && sessionActivity(task.worker) === 'approval';
   const hint = waiting
     ? t('team.activity_approval')
     : task.blocked
       ? waitText(openInputs(team, task), t)
-      : ownerSeat < 0 ? task.owner ?? '' : '';
+      : task.owner === 'lead' ? t('team.lead') : task.owner ?? '';
   const settledQuietly = task.status === 'done' || task.status === 'skipped' || task.status === 'cancelled';
   return (
     <div data-testid="team-task" data-task-status={task.status} className="group/task rounded-lg transition-colors hover:bg-foreground/[0.04]">
@@ -255,7 +152,7 @@ function TaskRow({
           className={cn('flex min-w-0 flex-1 items-center gap-2.5 py-1 text-left', !task.result && 'cursor-default')}
         >
           <span role="img" aria-label={t(`team.task_${task.status}`)} title={t(`team.task_${task.status}`)} className="inline-flex">
-            <TaskIcon task={task} />
+            <TaskDot state={dotState(team, task)} className="h-4 w-4" />
           </span>
           <span
             title={task.title}
@@ -272,7 +169,6 @@ function TaskRow({
               {hint}
             </span>
           )}
-          {ownerSeat >= 0 && <LeadAvatar avatar={critterFor(team.id, ownerSeat)} label={task.owner ?? undefined} className="h-5 w-5" />}
         </button>
         {session?.link ? (
           <button
@@ -294,69 +190,5 @@ function TaskRow({
         </p>
       )}
     </div>
-  );
-}
-
-function Actions({ team, t }: { team: TeamView; t: Translate }) {
-  const [confirming, setConfirming] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const run = (action: () => Promise<void>) => {
-    setBusy(true);
-    action()
-      .catch((error: unknown) => {
-        toast.error(error instanceof Error ? error.message : String(error));
-      })
-      .finally(() => {
-        setBusy(false);
-        setConfirming(false);
-      });
-  };
-  const retry = countTasks(team, 'failed', 'skipped');
-  const waiting = countTasks(team, 'pending', 'interrupted');
-  const quiet = cn('h-7 rounded-lg px-2.5 text-[12px]', LEAD_QUIET_BUTTON);
-  const primary = 'h-7 rounded-lg px-3 text-[12px]';
-
-  if (confirming) {
-    return (
-      <footer className="flex shrink-0 items-center gap-2 border-t border-border/40 px-3 py-2">
-        <span className="min-w-0 flex-1 text-[12px] text-foreground">{t('team.stopConfirm')}</span>
-        <Button variant="ghost" size="sm" className={quiet} disabled={busy} onClick={() => setConfirming(false)}>
-          {t('team.keep')}
-        </Button>
-        <Button variant="destructive" size="sm" className={primary} disabled={busy} onClick={() => run(() => closeTeam(team.id))}>
-          {t('team.stop')}
-        </Button>
-      </footer>
-    );
-  }
-  return (
-    <footer className="flex shrink-0 items-center gap-2 border-t border-border/40 px-3 py-2">
-      {isTeamOpen(team) ? (
-        <Button variant="ghost" size="sm" className={quiet} onClick={() => setConfirming(true)}>
-          {t(team.mode === 'swarm' ? 'team.stopSwarm' : 'team.stopTeam')}
-        </Button>
-      ) : (
-        <Button variant="ghost" size="sm" className={quiet} disabled={busy} onClick={() => run(() => forgetTeam(team.id))}>
-          {t('team.forget')}
-        </Button>
-      )}
-      <span className="flex-1" />
-      {team.mode === 'swarm' && retry > 0 && (team.status === 'paused' || team.status === 'finished') && (
-        <Button
-          variant={waiting > 0 ? 'ghost' : 'default'}
-          size="sm"
-          className={waiting > 0 ? quiet : primary}
-          disabled={busy}
-          onClick={() => run(() => resumeSwarm(team.id, true))}
-        >
-          {t('team.retry', { count: retry })}
-        </Button>
-      )}
-      {team.status === 'paused' && waiting > 0 && (
-        <Button size="sm" className={primary} disabled={busy} onClick={() => run(() => resumeSwarm(team.id, false))}>
-          {t('team.resume', { count: waiting })}
-        </Button>
-      )}
-    </footer>
   );
 }

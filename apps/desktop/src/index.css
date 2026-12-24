@@ -197,24 +197,6 @@
     --ccem-sys-success-soft: hsl(146 52% 48% / 0.12);
 
     /* Agent teams: the room, the laptops, the comb. */
-    --critter-edge: rgb(255 236 214 / 0.85);
-    --room: #221C17;
-    --room-lamp: #57391A;
-    --room-desk: #3A2D22;
-    --room-desk-edge: #6A5139;
-    --laptop: #8F96A3;
-    --laptop-lit: #C9CED8;
-    --laptop-edge: #646B78;
-    --laptop-glow: rgb(140 180 255 / 0.55);
-    --hive-wall: #8E6224;
-    --hive-cell: #35291B;
-    --hive-honey: #FFB728;
-    --hive-honey-deep: #DB7C08;
-    --hive-honey-shine: rgb(255 255 255 / 0.55);
-    --hive-lid: #6B5231;
-    --hive-failed: #8F3A29;
-    --hive-ask: #F0803A;
-    --hive-ring: #FFFFFF;
 
     --ccem-sys-approval-dot: hsl(27 88% 60%);
     --ccem-sys-approval-text: hsl(28 84% 72%);
@@ -405,24 +387,6 @@
     --ccem-sys-success-text: hsl(148 48% 31%);
     --ccem-sys-success-soft: hsl(146 48% 40% / 0.08);
 
-    --critter-edge: rgb(60 42 24 / 0.75);
-    --room: #F6EFE3;
-    --room-lamp: #FFE3AE;
-    --room-desk: #E9D9C0;
-    --room-desk-edge: #CDB48E;
-    --laptop: #D3D7DE;
-    --laptop-lit: #F4F6F9;
-    --laptop-edge: #A9AFBA;
-    --laptop-glow: rgb(120 165 255 / 0.35);
-    --hive-wall: #DFA63E;
-    --hive-cell: #FCF0D3;
-    --hive-honey: #FFBE2E;
-    --hive-honey-deep: #EE8E0B;
-    --hive-honey-shine: rgb(255 255 255 / 0.72);
-    --hive-lid: #E9CF97;
-    --hive-failed: #A5432F;
-    --hive-ask: #DE6B1F;
-    --hive-ring: #2E2A28;
 
     --ccem-sys-approval-dot: hsl(26 84% 48%);
     --ccem-sys-approval-text: hsl(24 76% 38%);
@@ -1231,66 +1195,346 @@
   transform-origin: center bottom;
 }
 
-/* The team strip rises from behind the composer and sinks back when it ends. */
-.team-dock {
+/* A team in the conversation: a card whose dots are its tasks. */
+.team-flow {
+  container-type: inline-size;
+  overflow: hidden;
+  border: 1px solid hsl(var(--border) / 0.7);
+  border-radius: 16px;
+  background: hsl(var(--surface-raised));
+}
+
+.team-flow-head {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  gap: 10px;
+  padding: 11px 14px 11px 16px;
+  text-align: left;
+  outline: none;
+}
+
+.team-flow-head:focus-visible {
+  box-shadow: inset 0 0 0 1.5px hsl(var(--primary) / 0.45);
+  border-radius: 15px;
+}
+
+.team-flow-body {
   display: grid;
-  grid-template-columns: minmax(0, 1fr);
   grid-template-rows: 1fr;
-  /* Whoever sits here is cut off by the composer's edge, and free above it. */
-  clip-path: inset(-90px -40px 0 -40px);
-  animation: team-dock-rise 420ms cubic-bezier(0.16, 1, 0.3, 1);
+  transition: grid-template-rows 420ms cubic-bezier(0.2, 0.8, 0.2, 1);
 }
 
-.team-dock[data-leaving] {
+.team-flow[data-open='false'] .team-flow-body {
   grid-template-rows: 0fr;
-  transition: grid-template-rows 260ms cubic-bezier(0.4, 0, 1, 1);
 }
 
-@keyframes team-dock-rise {
-  from {
-    grid-template-rows: 0fr;
+.team-state {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 6px;
+  height: 24px;
+  padding: 0 9px;
+  border-radius: 7px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: hsl(var(--muted-foreground));
+  background: hsl(var(--foreground) / 0.05);
+  transition: background-color 300ms, color 300ms;
+}
+
+.team-state[data-tone='work'] {
+  color: hsl(var(--primary));
+  background: hsl(var(--primary) / 0.1);
+}
+
+.team-state[data-tone='ask'] {
+  color: var(--ccem-sys-approval-text);
+  background: var(--ccem-sys-approval-soft);
+}
+
+.team-state[data-tone='fail'] {
+  color: hsl(var(--destructive));
+  background: hsl(var(--destructive) / 0.1);
+}
+
+.team-scene {
+  display: flex;
+  gap: 24px;
+}
+
+.team-scene-count {
+  flex: none;
+  align-self: flex-end;
+  width: 148px;
+}
+
+.team-numeral {
+  font-size: 104px;
+  line-height: 0.84;
+  letter-spacing: -0.055em;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  color: hsl(var(--foreground));
+}
+
+.team-numeral[data-digits='3'] {
+  font-size: 88px;
+}
+
+@container (max-width: 520px) {
+  .team-scene {
+    gap: 16px;
+  }
+
+  .team-scene-count {
+    width: 84px;
+  }
+
+  .team-numeral,
+  .team-numeral[data-digits='3'] {
+    font-size: 56px;
+  }
+
+  .team-numeral[data-digits='3'] {
+    font-size: 46px;
   }
 }
 
-/* White fur needs an edge on a light page, dark ears on a dark one. */
-.team-critter-head {
-  filter: drop-shadow(0 0 0.7px var(--critter-edge)) drop-shadow(0 1px 1.5px rgb(40 28 16 / 0.16));
-}
-
-.team-critter [data-part] {
-  will-change: transform;
-}
-
-.team-critter-lid {
-  background: linear-gradient(168deg, var(--laptop-lit), var(--laptop));
-  box-shadow: inset 0 0 0 0.75px var(--laptop-edge), 0 -3px 9px -2px var(--laptop-glow);
-}
-
-.team-critter-base {
-  background: var(--laptop-edge);
-}
-
-.team-plane {
-  position: absolute;
-  left: 0;
-  top: 0;
-  z-index: 20;
-  pointer-events: none;
-  filter: drop-shadow(0 3px 3px rgb(40 28 16 / 0.22));
-}
-
-.team-room {
-  background: radial-gradient(120% 90% at 50% 100%, var(--room-lamp), transparent 70%), var(--room);
-}
-
-.team-desk {
+.team-mate {
   position: relative;
-  background: var(--room-desk);
-  box-shadow: inset 0 1.5px 0 var(--room-desk-edge);
+  display: flex;
+  width: 100%;
+  height: 34px;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  text-align: left;
+  white-space: nowrap;
 }
 
-.team-seat .team-critter {
-  clip-path: inset(-90px -40px 0 -40px);
+.team-mate:not([data-lead]) {
+  padding-left: 30px;
+}
+
+.team-mate-mark {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  width: 22px;
+  height: 22px;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid hsl(var(--border));
+  border-radius: 50%;
+  background: hsl(var(--surface-raised));
+  transition: border-color 200ms;
+}
+
+button.team-mate:hover .team-mate-mark,
+button.team-mate:focus-visible .team-mate-mark {
+  border-color: hsl(var(--primary) / 0.7);
+}
+
+/* The line from whoever leads. */
+.team-mate:not([data-lead])::before {
+  content: '';
+  position: absolute;
+  left: 10.5px;
+  top: -17px;
+  width: 14px;
+  height: 34px;
+  border: solid hsl(var(--border));
+  border-width: 0 0 1px 1px;
+  border-bottom-left-radius: 8px;
+  transform-origin: top;
+}
+
+.team-enter {
+  animation: team-focus-in 420ms cubic-bezier(0.2, 0.8, 0.2, 1) var(--enter-lag, 0ms) backwards;
+}
+
+.team-mate.team-enter::before {
+  animation: team-line-down 400ms cubic-bezier(0.2, 0.8, 0.2, 1) var(--enter-lag, 0ms) backwards;
+}
+
+/* A light passes over what is being worked on. Everything else holds still. */
+.team-glint {
+  mask: linear-gradient(100deg, #000 38%, rgb(0 0 0 / 0.35) 50%, #000 62%) 100% 0 / 280% 100%;
+  animation: team-glint 1.9s linear infinite;
+}
+
+.team-matrix {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(20px, 1fr));
+  align-content: center;
+  min-height: 112px;
+}
+
+.team-matrix[data-few] {
+  grid-template-columns: repeat(auto-fill, minmax(34px, 1fr));
+}
+
+.team-matrix-cell {
+  display: flex;
+  height: 20px;
+  align-items: center;
+  justify-content: center;
+  outline: none;
+}
+
+.team-matrix-cell .task-dot {
+  width: 16px;
+  height: 16px;
+}
+
+.team-matrix[data-few] .team-matrix-cell {
+  height: 36px;
+}
+
+.team-matrix[data-few] .task-dot {
+  width: 24px;
+  height: 24px;
+}
+
+.team-matrix-cell:hover .task-dot-track {
+  opacity: 1;
+  transform: scale(1.3);
+}
+
+.task-dot {
+  display: block;
+  flex: none;
+  overflow: visible;
+}
+
+.task-dot > * {
+  fill: none;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  transform-origin: 8px 8px;
+  transition:
+    transform 420ms cubic-bezier(0.3, 1.35, 0.5, 1) var(--dot-lag, 0ms),
+    opacity 250ms var(--dot-lag, 0ms),
+    fill 250ms var(--dot-lag, 0ms),
+    stroke-dashoffset 300ms calc(var(--dot-lag, 0ms) + 160ms);
+}
+
+.task-dot-wait {
+  stroke: hsl(var(--muted-foreground) / 0.75);
+  stroke-width: 1.2;
+  stroke-dasharray: 2.1 2.09;
+  stroke-linecap: butt;
+  opacity: 0;
+}
+
+.task-dot-track {
+  stroke: hsl(var(--foreground) / 0.16);
+  stroke-width: 1.5;
+  opacity: 0;
+}
+
+.task-dot-arc {
+  stroke: hsl(var(--primary));
+  stroke-width: 1.8;
+  stroke-dasharray: 11 40;
+  opacity: 0;
+}
+
+.task-dot-fill {
+  fill: hsl(var(--foreground));
+  transform: scale(0);
+}
+
+.task-dot-tick {
+  stroke: hsl(var(--surface-raised));
+  stroke-width: 1.6;
+  stroke-dasharray: 9;
+  stroke-dashoffset: 9;
+}
+
+.task-dot[data-state='wait'] .task-dot-wait,
+.task-dot[data-state='run'] :is(.task-dot-track, .task-dot-arc) {
+  opacity: 1;
+}
+
+.task-dot[data-state='run'] .task-dot-arc {
+  animation: team-turn 950ms linear infinite;
+}
+
+.task-dot[data-state='done'] .task-dot-fill {
+  transform: none;
+}
+
+.task-dot[data-state='done'] .task-dot-tick {
+  stroke-dashoffset: 0;
+}
+
+.task-dot:is([data-state='ask'], [data-state='fail'], [data-state='hold']) .task-dot-fill {
+  transform: scale(0.62);
+}
+
+.task-dot:is([data-state='ask'], [data-state='hold']) .task-dot-fill {
+  fill: var(--ccem-sys-approval-text);
+}
+
+.task-dot[data-state='ask'] .task-dot-track {
+  stroke: var(--ccem-sys-approval-border);
+  opacity: 1;
+}
+
+.task-dot[data-state='fail'] .task-dot-fill {
+  fill: hsl(var(--destructive));
+}
+
+.task-dot[data-state='off'] .task-dot-track {
+  opacity: 1;
+}
+
+.task-dot[data-mini] .task-dot-wait {
+  fill: hsl(var(--muted-foreground) / 0.75);
+  stroke: none;
+}
+
+.task-dot[data-mini] .task-dot-tick {
+  display: none;
+}
+
+.task-dot[data-mini][data-state='done'] .task-dot-fill {
+  transform: scale(0.93);
+}
+
+@keyframes team-turn {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes team-focus-in {
+  from {
+    opacity: 0;
+    filter: blur(5px);
+    transform: translateY(-5px);
+  }
+}
+
+@keyframes team-line-down {
+  from {
+    opacity: 0;
+    transform: scaleY(0);
+  }
+}
+
+@keyframes team-glint {
+  from {
+    mask-position: 100% 0;
+  }
+
+  to {
+    mask-position: 0 0;
+  }
 }
 
 .team-draft-pill {
@@ -1305,10 +1549,18 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .team-dock,
-  .team-draft-pill {
-    animation: none;
-    transition: none;
+  .team-draft-pill,
+  .team-enter,
+  .team-enter::before,
+  .team-flow-body,
+  .team-glint,
+  .task-dot > * {
+    animation: none !important;
+    transition: none !important;
+  }
+
+  .team-glint {
+    mask: none;
   }
 }
 

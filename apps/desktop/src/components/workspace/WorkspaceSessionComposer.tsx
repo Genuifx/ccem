@@ -141,7 +141,7 @@ import { composerSegmentsReferenceImageAttachment } from './composerImageReferen
 import { WorkspaceComposerAnnotations } from './WorkspaceAnnotations';
 import { ComposerEnginePicker, ComposerQuickMenu } from './ComposerToolbarMenus';
 import { useTeamsContext } from '@/components/team/TeamsContext';
-import { dockSeat } from '@/components/team/teamModel';
+import { leadsOnly } from '@/components/team/teamModel';
 import { canCarryTeamRequest, withTeamRequest, type TeamDraft } from '@/components/team/teamRequest';
 import {
   WorkspaceRoutePill,
@@ -940,7 +940,7 @@ function WorkspaceSessionComposer({
   // Codex cannot lead, and a team's own members do not start teams.
   const TeamParts = teamsContext?.composer;
   const canFormTeam = teamsContext !== null && !disabled && (provider === 'claude' || provider === 'agy')
-    && (!teamSessionKey || (dockSeat(teamsContext.teams, teamSessionKey)?.self ?? 'lead') === 'lead');
+    && (!teamSessionKey || leadsOnly(teamsContext.teams, teamSessionKey));
   const teamDraft = canFormTeam ? teamRequest : null;
   const promptPlaceholder = teamDraft ? t(`team.placeholder_${teamDraft.mode}`) : placeholder;
   const annotationsRef = useRef(annotations);
@@ -2014,9 +2014,6 @@ function WorkspaceSessionComposer({
               {floatingAboveComposer}
             </div>
           </div>
-        ) : null}
-        {teamSessionKey && TeamParts && !combinedAboveComposer && !floatingAboveComposer ? (
-          <TeamParts.Dock sessionKey={teamSessionKey} compact={compact} />
         ) : null}
         {combinedAboveComposer ? (
           <div ref={attentionDockRef} data-composer-attention-layout="inline" className="workspace-attention-dock relative z-10 -mb-[18px] flex justify-center">

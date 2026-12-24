@@ -157,43 +157,72 @@ export const leadWaits = (teams: readonly TeamView[], sessionKey: string) =>
 export const openInputs = (team: Pick<TeamView, 'tasks'>, task: TeamTask) =>
   (task.after ?? []).filter((id) => team.tasks.find((item) => item.id === id)?.status !== 'done');
 
-export interface DockSeat {
-  team: TeamView;
-  /** The session's own place: 'lead', a member's name or a swarm task's id. */
-  self: string;
-}
+/** A member or worker cannot lead a team of its own. */
+export const leadsOnly = (teams: readonly TeamView[], sessionKey: string) => !teams.some((team) =>
+  [...startedSessions(team), ...team.tasks.flatMap((task) => task.pastSessions ?? [])]
+    .some((session) => teamSessionKeys(session).includes(sessionKey)));
 
-/**
- * The team a conversation shows over its composer. A member or worker always
- * finds its way back to the lead; a lead sees the newest team still open.
- */
-export function dockSeat(teams: readonly TeamView[], sessionKey: string): DockSeat | null {
-  const holds = (session: SessionIdentity | null | undefined) =>
-    Boolean(session) && teamSessionKeys(session!).includes(sessionKey);
-  for (const team of teams) {
-    const member = team.members.find((item) => holds(item.session));
-    if (member) return { team, self: member.name };
-    const task = team.tasks.find((item) => holds(item.worker) || item.pastSessions?.some(holds));
-    if (task) return { team, self: task.id };
+/** What a task's dot shows. */
+export type DotState = 'wait' | 'run' | 'ask' | 'done' | 'fail' | 'hold' | 'off';
+
+export function dotState(team: Pick<TeamView, 'members' | 'lead'>, task: TeamTask): DotState {
+  switch (task.status) {
+    case 'running': {
+      const session = taskSession(team, task);
+      return session && sessionActivity(session) === 'approval' ? 'ask' : 'run';
+    }
+    case 'done':
+      return 'done';
+    case 'failed':
+      return 'fail';
+    case 'interrupted':
+      return 'hold';
+    case 'skipped':
+    case 'cancelled':
+      return 'off';
+    default:
+      return 'wait';
   }
-  const led = teams.find((team) => isTeamOpen(team) && holds(team.lead));
-  return led ? { team: led, self: 'lead' } : null;
 }
 
-/** Tasks that just got done: who finished each, and the member whose work waited for it. */
-export function handoffs(before: readonly TeamTask[], now: readonly TeamTask[]): Array<{ from: string; to: string | null }> {
-  const settled = now.filter((task) => task.status === 'done' && task.owner
-    && before.some((old) => old.id === task.id && old.status !== 'done'));
-  return settled.flatMap((task): Array<{ from: string; to: string | null }> => {
-    const next = new Set(now
-      .filter((other) => other.after?.includes(task.id) && other.owner && other.owner !== task.owner)
-      .map((other) => other.owner!));
-    return next.size > 0
-      ? [...next].map((to) => ({ from: task.owner!, to }))
-      : [{ from: task.owner!, to: null }];
-  });
+export interface CrewRow {
+  name: string;
+  isLead: boolean;
+  /** Null while a named owner has not been started yet. */
+  session: TeamSession | null;
+  tasks: TeamTask[];
 }
 
-/** It ended with every task done. */
-export const teamCheers = (team: Pick<TeamView, 'status' | 'tasks'>) =>
-  !isTeamOpen(team) && team.tasks.length > 0 && countTasks(team, 'done') === team.tasks.length;
+/** The lead, its members, then owners the board already names. Unowned tasks are the lead's to hand out. */
+export function crewRows(team: Pick<TeamView, 'lead' | 'members' | 'tasks'>): CrewRow[] {
+  const joined = new Set(team.members.map((member) => member.name));
+  const named = team.tasks.map((task) => task.owner).filter((name): name is string => Boolean(name) && name !== 'lead' && !joined.has(name!));
+  const of = (name: string) => team.tasks.filter((task) => task.owner === name);
+  return [
+    { name: 'lead', isLead: true, session: team.lead, tasks: team.tasks.filter((task) => !task.owner || task.owner === 'lead') },
+    ...team.members.map((member) => ({ name: member.name, isLead: false, session: member.session, tasks: of(member.name) })),
+    ...[...new Set(named)].map((name) => ({ name, isLead: false, session: null, tasks: of(name) })),
+  ];
+}
+
+/** How long the team has run, or ran, in ms. Null when its end is unknown. */
+export function teamElapsed(team: Pick<TeamView, 'status' | 'tasks' | 'createdAt'>, now: number): number | null {
+  const start = Date.parse(team.createdAt);
+  const ends = team.tasks.map((task) => Date.parse(task.finishedAt ?? '')).filter(Number.isFinite);
+  const end = team.status === 'active' ? now : ends.length > 0 ? Math.max(...ends) : NaN;
+  return Number.isFinite(start) && Number.isFinite(end) ? Math.max(0, end - start) : null;
+}
+
+/** "4:20", or "1:04:20" past an hour. */
+export function clock(ms: number): string {
+  const seconds = Math.floor(ms / 1000);
+  const pad = (value: number) => String(value).padStart(2, '0');
+  const hours = Math.floor(seconds / 3600);
+  const minutes = Math.floor(seconds / 60) % 60;
+  return hours > 0 ? `${hours}:${pad(minutes)}:${pad(seconds % 60)}` : `${minutes}:${pad(seconds % 60)}`;
+}
+
+/** The task that got done last. */
+export const latestDone = (tasks: readonly TeamTask[]) => tasks
+  .filter((task) => task.status === 'done')
+  .reduce<TeamTask | null>((last, task) => (!last || (task.finishedAt ?? '') >= (last.finishedAt ?? '') ? task : last), null);

@@ -1,4 +1,4 @@
-import { useState, type ComponentProps, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ComponentProps, type ReactNode } from 'react';
 import { TeamBoard } from '@/components/team/TeamBoard';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import type { TeamView } from '@/types/team';
@@ -7,20 +7,23 @@ interface TeamBoardPopoverProps extends Pick<ComponentProps<typeof PopoverConten
   teams: TeamView[];
   teamId: string;
   onOpenSessionLink: (link: string) => void;
-  onOpenChange?: (open: boolean) => void;
   /** The button that opens it. */
   children: ReactNode;
 }
 
-export function TeamBoardPopover({ teams, teamId, onOpenSessionLink, onOpenChange, children, ...placement }: TeamBoardPopoverProps) {
+export function TeamBoardPopover({ teams, teamId, onOpenSessionLink, children, ...placement }: TeamBoardPopoverProps) {
   const [open, setOpen] = useState(false);
-  const change = (next: boolean) => {
-    setOpen(next);
-    onOpenChange?.(next);
-  };
+  const trigger = useRef<HTMLButtonElement>(null);
+  // Sessions stay mounted while hidden: a board without its button would float in a corner.
+  useEffect(() => {
+    if (!open || !trigger.current) return undefined;
+    const observer = new IntersectionObserver(([entry]) => !entry!.isIntersecting && setOpen(false));
+    observer.observe(trigger.current);
+    return () => observer.disconnect();
+  }, [open]);
   return (
-    <Popover open={open} onOpenChange={change}>
-      <PopoverTrigger asChild>{children}</PopoverTrigger>
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger ref={trigger} asChild>{children}</PopoverTrigger>
       <PopoverContent
         {...placement}
         collisionPadding={12}
@@ -38,7 +41,7 @@ export function TeamBoardPopover({ teams, teamId, onOpenSessionLink, onOpenChang
           teams={teams}
           initialTeamId={teamId}
           onOpenSessionLink={(link) => {
-            change(false);
+            setOpen(false);
             onOpenSessionLink(link);
           }}
         />

@@ -48,7 +48,7 @@ import { ProjectTree } from '@/components/workspace/ProjectTree';
 import { LeadRows, type LeadRowModel } from '@/components/lead/LeadRows';
 import { leadDirKeys, withoutLeadNodes, withoutLeadSessions } from '@/components/lead/leadSidebar';
 import { TeamBadge } from '@/components/team/TeamBadge';
-import { TeamDock } from '@/components/team/TeamDock';
+import { TeamFlow } from '@/components/team/TeamFlow';
 import { TeamDraftPill, TeamMenuRows } from '@/components/team/TeamDraftControls';
 import { TeamsContext, type TeamsContextValue } from '@/components/team/TeamsContext';
 import { activeMembers, leadWaits, swarmWorkerKeys, teamsByLeadKey, withoutSwarmWorkers, withTeamParents } from '@/components/team/teamModel';
@@ -5976,7 +5976,8 @@ export function Workspace({
   const teamsContext = useMemo<TeamsContextValue>(() => ({
     teams,
     onOpenSessionLink: openLeadLink,
-    composer: { Dock: TeamDock, DraftPill: TeamDraftPill, MenuRows: TeamMenuRows },
+    Flow: TeamFlow,
+    composer: { DraftPill: TeamDraftPill, MenuRows: TeamMenuRows },
   }), [openLeadLink, teams]);
   const teamsByLead = useMemo(() => teamsByLeadKey(teams), [teams]);
   const renderTeamBadge = useCallback((sessionKey: string) => {

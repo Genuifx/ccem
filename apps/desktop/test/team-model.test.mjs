@@ -95,20 +95,11 @@ test('messages merged behind a summary keep their own cards', async () => {
   assert.deepEqual(parsed.items.map((item) => item.parsed?.variant ?? item.text), ['summary', 'message', '继续吧']);
 });
 
-test('the dock knows each seat, and a lead only sees a team still open', async () => {
-  const { dockSeat, leadWaits, openInputs } = await loadModel();
+test('members and workers form no teams of their own, and a waiting lead is known', async () => {
+  const { leadsOnly, leadWaits, openInputs } = await loadModel();
   const crew = team({ members: [{ name: 'api', session: session('m', { status: 'processing' }) }] });
   const swarm = team({ id: 's', mode: 'swarm', status: 'finished', tasks: [task('t1', 'done', { worker: session('w'), pastSessions: [session('old')] })] });
-  const seat = (teams, key) => {
-    const found = dockSeat(teams, key);
-    return found && [found.team.id, found.self];
-  };
-  assert.deepEqual(seat([swarm, crew], 'claude:lead'), ['team-1', 'lead']);
-  assert.equal(seat([swarm], 'claude:p-lead'), null);
-  assert.deepEqual(seat([swarm, crew], 'claude:p-m'), ['team-1', 'api']);
-  assert.deepEqual(seat([swarm, crew], 'claude:w'), ['s', 't1']);
-  assert.deepEqual(seat([swarm, crew], 'claude:old'), ['s', 't1']);
-  assert.equal(seat([swarm, crew], 'codex:w'), null);
+  assert.deepEqual(['claude:lead', 'claude:p-m', 'claude:w', 'claude:old', 'codex:w'].map((key) => leadsOnly([swarm, crew], key)), [true, false, false, false, true]);
 
   assert.equal(leadWaits([crew], 'claude:lead'), true);
   assert.equal(leadWaits([crew], 'claude:m'), false);
@@ -150,40 +141,53 @@ test('a ready-to-start note names the tasks, not their raw lines', async () => {
   assert.equal(parsed.headline, '写登录页、补测试');
 });
 
-test('work that just got done flies to whoever waited for it, else to the lead', async () => {
-  const { handoffs } = await loadModel();
-  const before = [task('a', 'running', { owner: 'x' }), task('b', 'running', { owner: 'y' }), task('c', 'pending', { owner: 'z', after: ['a'] }), task('d', 'done', { owner: 'x' })];
-  const now = before.map((item) => (item.id === 'c' ? item : { ...item, status: 'done' }));
-  assert.deepEqual(handoffs(before, now), [{ from: 'x', to: 'z' }, { from: 'y', to: null }]);
-  assert.deepEqual(handoffs(now, now), []);
+test('a dot tells an approval from work, and what will never run from what waits', async () => {
+  const { dotState } = await loadModel();
+  const crew = team({ members: [{ name: 'api', session: session('m', { status: 'waiting_permission' }) }] });
+  const states = [task('a', 'running', { owner: 'api' }), task('b', 'running', { worker: session('w') }), task('c', 'pending'), task('d', 'done'), task('e', 'failed'), task('f', 'interrupted'), task('g', 'skipped'), task('h', 'cancelled')];
+  assert.deepEqual(states.map((item) => dotState(crew, item)), ['ask', 'run', 'wait', 'done', 'fail', 'hold', 'off', 'off']);
 });
 
-test('only a team that finished everything cheers', async () => {
-  const { teamCheers } = await loadModel();
-  const done = [task('a', 'done')];
-  assert.equal(teamCheers(team({ status: 'finished', tasks: done })), true);
-  assert.equal(teamCheers(team({ status: 'active', tasks: done })), false);
-  assert.equal(teamCheers(team({ status: 'finished', tasks: [...done, task('b', 'failed')] })), false);
-  assert.equal(teamCheers(team({ status: 'closed' })), false);
+test('every task has one row, also before its owner has joined', async () => {
+  const { crewRows } = await loadModel();
+  const crew = team({
+    members: [{ name: 'api', session: session('m') }],
+    tasks: [task('a', 'done', { owner: 'api' }), task('b', 'pending', { owner: 'web' }), task('c', 'pending'), task('d', 'pending', { owner: 'lead' }), task('e', 'pending', { owner: 'web' })],
+  });
+  const rows = crewRows(crew);
+  assert.deepEqual(rows.map((row) => [row.name, row.tasks.map((item) => item.id).join(''), row.session !== null]), [['lead', 'cd', true], ['api', 'a', true], ['web', 'be', false]]);
 });
 
-test('a comb of any size stays inside its canvas, one place per task', async () => {
-  const { combLayout, stripLayout } = await load('team', 'hiveLayout.ts');
-  const reach = Math.sqrt(3) / 2;
-  for (const count of [1, 2, 5, 6, 7, 19, 40, 120, 200]) {
-    for (const [name, layout, width] of [['strip', stripLayout(count, 420, 74, 17), 420], ['comb', combLayout(count, 440, 236, 20), 440]]) {
-      assert.equal(layout.centers.length, count);
-      assert.ok(layout.radius > 2, `${name} ${count}: ${layout.radius}`);
-      assert.equal(new Set(layout.centers.map(({ x, y }) => `${x.toFixed(1)} ${y.toFixed(1)}`)).size, count);
-      for (const { x, y } of layout.centers) {
-        assert.ok(x - reach * layout.radius >= -0.01 && x + reach * layout.radius <= width + 0.01, `${name} ${count}: x ${x}`);
-        assert.ok(y - layout.radius >= -0.01, `${name} ${count}: y ${y}`);
-      }
-    }
-  }
+test('the clock runs while the team does and then stops at its last result', async () => {
+  const { teamElapsed, clock, latestDone } = await loadModel();
+  const start = '2026-01-01T00:00:00Z';
+  const tasks = [task('a', 'done', { finishedAt: '2026-01-01T00:04:20Z' }), task('b', 'done', { finishedAt: '2026-01-01T00:01:00Z' })];
+  const now = Date.parse('2026-01-01T02:00:05Z');
+  assert.equal(clock(teamElapsed(team({ createdAt: start, tasks }), now)), '2:00:05');
+  assert.equal(clock(teamElapsed(team({ createdAt: start, tasks, status: 'finished' }), now)), '4:20');
+  assert.equal(teamElapsed(team({ createdAt: start, status: 'closed' }), now), null);
+  assert.equal(latestDone(tasks).id, 'a');
 });
 
-test('a usual team has ten different faces, the lead apart from its members', async () => {
-  const { critterFor, LEAD_SEAT } = await load('team', 'critters.ts');
-  assert.equal(new Set(Array.from({ length: LEAD_SEAT + 1 }, (_, seat) => critterFor('team-1', seat))).size, 10);
+test('a team stands where the conversation formed it', async () => {
+  const { withTeams } = await load('team', 'teamPlacement.ts');
+  const at = (minute) => Date.parse(`2026-01-01T00:${String(minute).padStart(2, '0')}:00Z`);
+  const said = (key, minute) => ({ type: 'message', role: 'assistant', key, message: { timestamp: at(minute) } });
+  const ran = (key, command, result) => ({ type: 'tool-digest', role: 'assistant', key, entries: [{ type: 'tool_use', block: { type: 'tool_use', input: { command }, _result: result } }] });
+  const mark = (id, minute) => ({ id, createdAt: new Date(at(minute)).toISOString() });
+  const keys = (items, marks) => withTeams(items, marks).map((item) => item.key);
+  const items = [
+    said('ask', 1),
+    ran('form', 'ccem desktop team create --name x --json', '{"teamId":"team-9"}'),
+    said('told', 3),
+    ran('look', 'ccem desktop team show --json', '{"teamId":"team-9"}'),
+    said('end', 9),
+  ];
+  assert.deepEqual(keys(items, [mark('team-9', 2)]), ['ask', 'form', 'team-team-9', 'told', 'look', 'end']);
+  // The output was cut, or a script formed it: the time decides.
+  assert.deepEqual(keys(items, [mark('swarm-1', 5)]), ['ask', 'form', 'told', 'look', 'team-swarm-1', 'end']);
+  assert.deepEqual(keys(items, [mark('late', 12), mark('team-9', 2)]).filter((key) => key.startsWith('team-')), ['team-team-9', 'team-late']);
+  // That part of the history is not loaded yet.
+  assert.deepEqual(keys(items.slice(2), [mark('team-9', 2)]), ['told', 'look', 'end']);
+  assert.equal(withTeams(items, []), items);
 });

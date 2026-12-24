@@ -10,12 +10,13 @@ export interface TeamsContextValue {
   /** Newest first. */
   teams: TeamView[];
   onOpenSessionLink: (link: string) => void;
+  /** The team in the conversation that formed it. */
+  Flow: ComponentType<{ team: TeamView; onOpenSessionLink: (link: string) => void }>;
   /**
-   * What the composer shows of teams. Handed over rather than imported: the
-   * phone bundles the same composer without the desktop store behind these.
+   * What the composer shows of teams. Like `Flow`, handed over rather than imported: the
+   * phone bundles the same views without the desktop store behind these.
    */
   composer: {
-    Dock: ComponentType<{ sessionKey: string; compact?: boolean }>;
     DraftPill: ComponentType<TeamDraftProps & { draft: TeamDraft }>;
     MenuRows: ComponentType<TeamDraftProps & { draft: TeamDraft | null; onPicked: () => void }>;
   };

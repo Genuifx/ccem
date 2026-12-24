@@ -36,6 +36,8 @@ export interface TeamTask {
   owner?: string | null;
   status: TeamTaskStatus;
   result?: string | null;
+  startedAt?: string | null;
+  finishedAt?: string | null;
   /** Pending, and something it waits for is not done yet. */
   blocked: boolean;
   /** Swarm only. */

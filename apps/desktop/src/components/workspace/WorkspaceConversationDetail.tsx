@@ -381,7 +381,12 @@ function WorkspaceConversationDetail({
           ) : (
             <div>
               {hasMoreMessages ? <div ref={loadMoreSentinelRef} className="h-px" /> : null}
-              <WorkspaceTranscriptList messages={displayedMessages} onForkTurn={onForkTurn} todos={sessionTodos} />
+              <WorkspaceTranscriptList
+                messages={displayedMessages}
+                onForkTurn={onForkTurn}
+                todos={sessionTodos}
+                sessionKey={`${selectedSession.source}:${selectedSession.id}`}
+              />
             </div>
           )}
           {quotaRuntimeId && (

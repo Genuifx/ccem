@@ -3547,6 +3547,7 @@ const WorkspaceNativeSessionViewContent = memo(function WorkspaceNativeSessionVi
     session.runtime_id,
   ]);
   const isAwaitingResponse = isSending || isProcessingTurn;
+  const teamSessionKey = `${session.provider}:${session.provider === 'codex' && session.codex_isolated ? 'isolated:' : ''}${session.runtime_id}`;
   const hasAskUserQuestionPrompt = attentionState.prompts.some(
     (entry) => entry.prompt.prompt_type === 'ask_user_question',
   );
@@ -4961,6 +4962,7 @@ const WorkspaceNativeSessionViewContent = memo(function WorkspaceNativeSessionVi
               todos={sessionTodos}
               nextSteps={visibleNextSteps}
               nextStepActions={nextStepActions}
+              sessionKey={teamSessionKey}
             />
           )}
           {isVisible && session.provider === 'agy' && session.is_active && (
@@ -5050,7 +5052,7 @@ const WorkspaceNativeSessionViewContent = memo(function WorkspaceNativeSessionVi
         searchWorkspaceFiles={searchWorkspaceFiles}
         routeRuntimeId={session.provider === 'claude' ? session.runtime_id : null}
         currentRuntimeId={session.runtime_id}
-        teamSessionKey={`${session.provider}:${session.provider === 'codex' && session.codex_isolated ? 'isolated:' : ''}${session.runtime_id}`}
+        teamSessionKey={teamSessionKey}
         onNavigateEnvironments={onNavigateEnvironments}
         planModeEnabled={composerPlanModeEnabled}
         onPlanModeEnabledChange={handlePlanModeEnabledChange}
