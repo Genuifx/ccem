@@ -13,6 +13,19 @@ use super::*;
 /// Client message ids of delivered receipts start with this prefix. The loop
 /// guard scans the target's history for it.
 pub(crate) const REPORT_CLIENT_PREFIX: &str = "report-back:";
+/// Messages between team members (`team.rs`). Like receipts, they come from an
+/// agent, so the loop guard counts them too.
+const TEAM_CLIENT_PREFIX: &str = "team-note:";
+/// What a lead writes to its members itself.
+const TEAM_LEAD_CLIENT_PREFIX: &str = "team-lead:";
+
+/// CCEM wrote this message for an agent: its short display text is for the
+/// queue only, and the transcript keeps the full body, which the UI parses.
+pub(super) fn is_agent_note(client_message_id: &str) -> bool {
+    [REPORT_CLIENT_PREFIX, TEAM_CLIENT_PREFIX, TEAM_LEAD_CLIENT_PREFIX]
+        .iter()
+        .any(|prefix| client_message_id.starts_with(prefix))
+}
 /// Characters of the worker's final reply carried in one receipt.
 const MAX_REPLY_CHARS: usize = 4_000;
 /// Bytes kept while streaming; trimmed to `MAX_REPLY_CHARS` when sent.
@@ -160,11 +173,11 @@ fn one_line(text: &str) -> String {
 
 /// The reply is untrusted. Neutralize the envelope delimiters so the quoted
 /// text cannot close the envelope and pose as receipt metadata.
-fn quote_safe(text: &str) -> String {
+pub(crate) fn quote_safe(text: &str) -> String {
     text.replace("<<<", "‹‹‹").replace(">>>", "›››")
 }
 
-fn tail_chars(text: &str, max: usize) -> (String, bool) {
+pub(crate) fn tail_chars(text: &str, max: usize) -> (String, bool) {
     let text = text.trim();
     let count = text.chars().count();
     if count <= max {
@@ -255,7 +268,7 @@ pub(super) fn unattended_receipt_streak(events: &[SessionEventRecord]) -> usize 
         {
             if client_message_id
                 .as_deref()
-                .is_some_and(|id| id.starts_with(REPORT_CLIENT_PREFIX))
+                .is_some_and(|id| id.starts_with(REPORT_CLIENT_PREFIX) || id.starts_with(TEAM_CLIENT_PREFIX))
             {
                 streak += 1;
             } else {
@@ -451,6 +464,14 @@ impl NativeRuntimeManager {
         if self.app_termination_in_progress.load(Ordering::SeqCst) {
             return Ok(());
         }
+        let reason = match &report.outcome {
+            ReportOutcome::Failed(reason) | ReportOutcome::Interrupted(reason) => reason.as_str(),
+            _ => "",
+        };
+        let outcome = report.outcome.ledger_name();
+        if crate::team::intercept_report(app, source_runtime_id, outcome, reason, &report.reply) {
+            return Ok(());
+        }
         let (target, provider, model, project_dir) = {
             let records = self.records.lock().map_err(|_| LOCK_ERROR)?;
             let record = records
@@ -529,6 +550,67 @@ impl NativeRuntimeManager {
         );
         // Dispatch outside the mutation guard, like user-directed handoffs.
         self.maybe_dispatch_queued(app, &target, QueueDispatchTrigger::VisibleUserAction)
+    }
+
+    /// Queues a note another agent caused: a teammate's message or a swarm
+    /// summary. `unattended` notes count toward the loop guard, like receipts.
+    pub(crate) fn deliver_agent_note(
+        self: &Arc<Self>,
+        app: &AppHandle,
+        target: &str,
+        text: &str,
+        display_text: &str,
+        key: &str,
+        unattended: bool,
+    ) -> Result<(), String> {
+        let mutations = app
+            .try_state::<Arc<crate::config::EnvironmentMutationCoordinator>>()
+            .map(|state| Arc::clone(state.inner()))
+            .ok_or("Environment coordinator is unavailable")?;
+        let _mutation = mutations.lock()?;
+        if unattended {
+            let streak = self.receipt_streak(target)?;
+            if streak >= MAX_UNATTENDED_RECEIPTS {
+                return Err(format!(
+                    "会话 {target} 已连续收到 {streak} 条自动消息，自动叫醒已暂停，等用户发消息后恢复"
+                ));
+            }
+        }
+        let prefix = if unattended { TEAM_CLIENT_PREFIX } else { TEAM_LEAD_CLIENT_PREFIX };
+        self.send_user_message(app, target, text, Some(display_text), None, None, Some(&format!("{prefix}{key}")))
+    }
+
+    /// Ends the helper process of a session that has nothing left to do. The
+    /// conversation stays; the next message starts a helper again.
+    pub(crate) fn release_idle_helper(&self, runtime_id: &str) -> Result<bool, String> {
+        let transaction = self.lifecycle_transaction_lock(runtime_id)?;
+        let _transaction = transaction.lock().map_err(|_| LOCK_ERROR)?;
+        self.reject_background_task_termination(runtime_id, "release this session", false)?;
+        let status = self
+            .records
+            .lock()
+            .map_err(|_| LOCK_ERROR)?
+            .get(runtime_id)
+            .map(|record| record.status.clone())
+            .ok_or("the session no longer exists")?;
+        // The user or its lead may have written to it since its turn ended.
+        let queued = self.input_queue_snapshot(runtime_id).is_ok_and(|queue| !queue.is_empty());
+        if queued || matches!(status.as_str(), "processing" | "initializing" | "waiting_permission") {
+            return Ok(false);
+        }
+        let handle = self.handles.lock().map_err(|_| LOCK_ERROR)?.get(runtime_id).cloned();
+        let Some(handle) = handle else {
+            return Ok(false);
+        };
+        let released = self.retire_handle_if_current(runtime_id, &handle)?;
+        if released {
+            self.update_record(runtime_id, |record| {
+                record.status = "closed_idle".to_string();
+                record.is_active = false;
+                record.updated_at = Utc::now();
+            })?;
+        }
+        Ok(released)
     }
 
     /// The user wrote to `runtime_id` directly. If it reports to someone, the

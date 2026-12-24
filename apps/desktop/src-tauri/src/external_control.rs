@@ -816,6 +816,14 @@ impl ExternalControlManager {
             self.native_runtime.ensure_report_target(target)?;
         }
 
+        // A new conversation has nothing before this runtime. Without the mark, a
+        // restarted app shows the provider's history and the replay one after the other.
+        let seed_boundary_message_count = params
+            .provider_session_id
+            .as_deref()
+            .is_none_or(|id| id.trim().is_empty())
+            .then_some(0);
+
         let options = match provider {
             NativeProvider::Claude => {
                 let resolved = resolve_claude_env(&env_name)?;
@@ -831,7 +839,7 @@ impl ExternalControlManager {
                     initial_images: None,
                     initial_annotations: None,
                     provider_session_id: params.provider_session_id,
-                    seed_boundary_message_count: None,
+                    seed_boundary_message_count,
                     helper_env_vars: resolved.env_vars.clone(),
                     terminal_env_vars: resolved.env_vars,
                     claude_path: Some(crate::claude_runtime::shared().resolve_for_launch()?.path),
@@ -866,7 +874,7 @@ impl ExternalControlManager {
                     initial_images: None,
                     initial_annotations: None,
                     provider_session_id: params.provider_session_id,
-                    seed_boundary_message_count: None,
+                    seed_boundary_message_count,
                     helper_env_vars: proxy_env_vars.clone(),
                     terminal_env_vars: proxy_env_vars,
                     claude_path: None,
@@ -903,7 +911,7 @@ impl ExternalControlManager {
                     initial_images: None,
                     initial_annotations: None,
                     provider_session_id: params.provider_session_id,
-                    seed_boundary_message_count: None,
+                    seed_boundary_message_count,
                     helper_env_vars: proxy_env_vars.clone(),
                     terminal_env_vars: proxy_env_vars,
                     claude_path: None,
@@ -1989,7 +1997,8 @@ pub(crate) fn control_capabilities() -> Value {
         "taskModelSelection": { "version": 1, "providers": ["codex", "agy"] },
         "cron": { "version": 1, "actions": ["list", "trigger"] },
         "reportBack": { "version": 1 },
-        "lead": { "version": 1, "actions": ["ask"] }
+        "lead": { "version": 1, "actions": ["ask"] },
+        "team": { "version": 1 }
     })
 }
 
@@ -2225,6 +2234,18 @@ fn is_allowed_method_for_build(method: &str, _debug_assertions: bool) -> bool {
             | "ccem.workspace.updateRouter"
             | "ccem.workspace.restartDirect"
             | "ccem.lead.ask"
+            | "ccem.team.create"
+            | "ccem.team.swarm"
+            | "ccem.team.addMember"
+            | "ccem.team.show"
+            | "ccem.team.addTasks"
+            | "ccem.team.claim"
+            | "ccem.team.done"
+            | "ccem.team.fail"
+            | "ccem.team.reopen"
+            | "ccem.team.send"
+            | "ccem.team.resume"
+            | "ccem.team.close"
     )
 }
 
@@ -2539,6 +2560,8 @@ mod tests {
             "ccem.workspace.updateRouter",
             "ccem.workspace.restartDirect",
             "ccem.lead.ask",
+            "ccem.team.create",
+            "ccem.team.close",
         ] {
             assert!(is_allowed_method(method), "{} should be allowed", method);
         }
@@ -2706,7 +2729,8 @@ mod tests {
             "taskModelSelection": { "version": 1, "providers": ["codex", "agy"] },
             "cron": { "version": 1, "actions": ["list", "trigger"] },
             "reportBack": { "version": 1 },
-            "lead": { "version": 1, "actions": ["ask"] }
+            "lead": { "version": 1, "actions": ["ask"] },
+            "team": { "version": 1 }
         }));
         let legacy = create_session_params(json!({ "provider": "codex", "prompt": "start" }));
         assert!(legacy.model.is_none());

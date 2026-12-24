@@ -17,6 +17,7 @@ Source: `apps/desktop/src-tauri/src/`
 | `analytics.rs` | ~1400 | JSONL log parsing, incremental cache, LiteLLM pricing |
 | `cron.rs` | ~1270 | Cron scheduler, task CRUD, run history, AI-generated task streaming |
 | `lead.rs` | ~990 | Lead (主理人): dispatcher session — rule files in its notebook, receipt ledger, asks to the user, model handover |
+| `team.rs`, `team/` | ~1900 | Agent teams and swarms: roster and task board, worker launching, messages between sessions (see "Teams and swarms") |
 | `tmux.rs` | ~950 | tmux session management (list/create/attach/kill) |
 | `interactive_runtime.rs` | ~870 | `InteractiveRuntimeManager` — embedded terminal via tmux |
 | `config.rs` | ~860 | Read/write `~/.ccem/config.json` + `~/.ccem/app-config.json` |
@@ -121,6 +122,8 @@ Cron: `list_cron_tasks`, `add_cron_task`, `update_cron_task`, `delete_cron_task`
 
 Lead: `lead_overview`, `lead_start`, `lead_save_settings`, `lead_answer_ask`, `lead_dismiss_ask`
 
+Team: `team_overview`, `team_close`, `team_resume`, `team_forget`
+
 Terminal: `detect_terminals`, `get_preferred_terminal`, `set_preferred_terminal`
 
 IDE: `sync_vscode_projects`, `sync_jetbrains_projects`, `open_directory_dialog`
@@ -137,3 +140,14 @@ IDE: `sync_vscode_projects`, `sync_jetbrains_projects`, `open_directory_dialog`
 ## Key Rust Dependencies
 
 `tauri 2`, `serde/serde_json`, `chrono`, `reqwest`, `aes/cbc/scrypt`, `rand`, `base64`, `quick-xml`, `dirs`, `window-vibrancy`, `tauri-plugin-decorum`, `tauri-plugin-autostart`, `tauri-plugin-shell`, `tauri-plugin-mcp-bridge`
+
+## Teams and swarms
+
+Any Claude or Antigravity session can lead one through `ccem desktop team …` / `ccem desktop swarm …` (`ccem.team.*` control RPC; the caller is `CCEM_RUNTIME_ID`). Codex sessions can be members and workers. State lives in `~/.ccem/teams.json` (`CCEM_TEAMS_FILE` overrides it in self-tests); the UI listens to `team-changed`.
+
+- **Team**: named members, a shared board with dependencies, direct messages. Each member turn sends the lead an ordinary receipt.
+- **Swarm**: one worker per task, 1 to 8 at a time (default 4), at most 200 tasks. `report_back.rs` asks `team::intercept_report` first, so worker receipts settle tasks and the lead gets a single summary. Three failures in a row (or as many as run at once, if more) pause it; a restart pauses it too, and nothing starts again until someone resumes it.
+- CCEM records, delivers and wakes; whether a result is good is the lead model's call. A worker whose turn completed counts as done.
+- Messages other agents cause (`team-note:` client ids) count toward the same unattended limit as receipts. Quoted agent text goes through `quote_safe`.
+- A task is reserved before its worker starts, and launching and settling share `LAUNCH_LOCK`, so a worker that finishes at once still finds its task.
+- A worker's helper process is released once its task settles; the conversation stays and reconnects on the next message.

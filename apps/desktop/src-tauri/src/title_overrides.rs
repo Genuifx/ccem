@@ -588,6 +588,21 @@ pub struct SessionTitleUpdateResult {
     applied: bool,
 }
 
+/// Names a session CCEM started itself. A title the user gave wins. Pass the
+/// provider id once there is one: from then on only its key is read.
+pub(crate) fn set_runtime_title(
+    source: &str,
+    runtime_id: &str,
+    provider_session_id: Option<&str>,
+    title: &str,
+) -> Result<(), String> {
+    let (mut overrides, _lock) =
+        TitleOverrides::load_locked().map_err(|e| format!("Failed to acquire lock: {}", e))?;
+    let id = provider_session_id.unwrap_or(runtime_id);
+    overrides.apply_native_title_operation(source, id, &[], &[runtime_id.to_string()], title, false);
+    overrides.save_locked().map_err(|e| format!("Failed to save title override: {}", e))
+}
+
 #[tauri::command]
 pub async fn set_session_title(
     source: String,

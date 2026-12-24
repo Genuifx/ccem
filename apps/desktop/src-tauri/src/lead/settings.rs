@@ -27,7 +27,7 @@ impl AgentChoice {
         }
     }
 
-    pub(super) fn normalized(&self) -> Self {
+    pub(crate) fn normalized(&self) -> Self {
         let clean = |value: &Option<String>| {
             value
                 .as_deref()
@@ -45,7 +45,7 @@ impl AgentChoice {
         }
     }
 
-    pub(super) fn validate(&self, role: &str, allow_codex: bool) -> Result<(), String> {
+    pub(crate) fn validate(&self, role: &str, allow_codex: bool) -> Result<(), String> {
         let provider = match self.provider.as_str() {
             "agy" => NativeProvider::Agy,
             "claude" => NativeProvider::Claude,

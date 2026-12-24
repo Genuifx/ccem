@@ -121,13 +121,13 @@ function clipTail(value: string, max: number) {
 }
 
 /** Only a real, successful user turn may trigger a model call. A worker receipt
- * also wakes its Lead with a user_prompt, but is not a new user request. */
+ * or team message also wakes its Lead with a user_prompt, but is not a new user request. */
 export function completedUserTurn(events: SessionEventRecord[]): number | null {
   let completion: number | null = null;
   for (let i = events.length - 1; i >= 0; i--) {
     const { payload, seq } = events[i]!;
     if (payload.type === 'user_prompt') {
-      return payload.client_message_id?.startsWith('report-back:') ? null : completion;
+      return /^(?:report-back|team-note|team-lead):/.test(payload.client_message_id ?? '') ? null : completion;
     }
     if (payload.type === 'session_completed'
       || (payload.type === 'input_operation' && ['failed', 'unknown'].includes(payload.stage))) return null;

@@ -1,6 +1,6 @@
 ---
 name: ccem
-description: Use when the user asks an agent to operate CCEM or CCEM Desktop, including creating workspace sessions, opening or inspecting ccem:// session links, monitoring task progress, scheduling CCEM cron work, or using bot binding flows. Prefer structured `ccem ... --json` commands.
+description: Use when the user asks an agent to operate CCEM or CCEM Desktop, including creating workspace sessions, opening or inspecting ccem:// session links, monitoring task progress, starting an agent team or swarm (组队, 团队, 蜂群, 并行做一批任务), scheduling CCEM cron work, or using bot binding flows. Prefer structured `ccem ... --json` commands.
 ---
 
 # CCEM
@@ -162,6 +162,71 @@ ccem desktop create --provider agy --cwd /absolute/project/path --prompt "Task t
   message resumes them.
 - `ccem desktop sessions --report-to self --json` lists the sessions whose
   receipts come to you.
+
+### Lead a team or a swarm
+
+Any Claude or Antigravity session in CCEM can lead other sessions when the user
+asks for a team or a swarm, or for work to be done in parallel. Choose by the
+shape of the work:
+
+| | Team | Swarm |
+|---|---|---|
+| Fits | 2–5 roles that need each other's results or views | many similar tasks that do not depend on each other |
+| Members | named, stay for follow-ups, can write to each other | one worker per task, gone when it is done |
+| You hear | a `[CCEM 回执]` after every member turn | one `[CCEM 蜂群汇总]` when all have settled |
+
+One session is cheaper and safer for work that is sequential or edits the same
+files. Every extra session costs its own tokens, so do not start one unasked.
+
+**Team.** Put the tasks on the board first, naming who will own them, then start
+the members, so each finds its work waiting:
+
+```bash
+cat > /tmp/board.json <<'JSON'
+[
+  {"id": "api", "title": "POST /login", "owner": "backend"},
+  {"id": "form", "title": "Login form", "owner": "frontend", "after": ["api"]}
+]
+JSON
+ccem desktop team create --name "Login rework" --tasks /tmp/board.json --json
+ccem desktop team add backend --prompt "You own src/api. Do task api as in docs/login.md; run its tests." --json
+ccem desktop team add frontend --provider codex --prompt "You own src/web. Do task form. If it is still blocked, prepare what you can and end your turn; you are woken when it opens." --json
+```
+
+- `team show --json` is the board; `--task <id>` shows one result in full;
+  `team task "Title" --owner <member> --after <id>` adds one more.
+- `team send <member> --text "..."` writes to a member, `all` to everyone.
+- `team claim`, `done` and `fail <id> --note "..."` settle a task; whoever owns a
+  task waiting for it is woken. The lead can `reopen <id> --owner <member>`.
+
+**Swarm.** Write the tasks as a JSON array and start it:
+
+```bash
+cat > /tmp/tasks.json <<'JSON'
+[
+  {"id": "auth", "title": "Tests for auth.ts", "prompt": "Write tests for src/auth.ts in src/auth.test.ts only. Run them and report the result."},
+  {"id": "cart", "title": "Tests for cart.ts", "prompt": "..."},
+  {"id": "report", "title": "Coverage report", "prompt": "...", "after": ["auth", "cart"]}
+]
+JSON
+ccem desktop swarm start --name "Backfill tests" --tasks /tmp/tasks.json --concurrency 4 --json
+```
+
+- A worker sees only its own prompt and the results of the tasks in `after`:
+  give paths, limits and what done means.
+- After repeated failures the swarm pauses and tells you. Find the shared cause,
+  then `swarm resume --retry-failed`, or `swarm close`.
+
+**Both.**
+
+- Members use your provider, model, directory and permissions unless told
+  otherwise (`--provider`, `--model`, `--env`, `--effort`, `--cwd`, `--perm`).
+- They share the working directory. Give each one its own files, or have each
+  use its own git worktree; you merge.
+- After dispatching, end your turn. Do not poll or sleep: messages wake you.
+- Check results yourself before telling the user the work is done, then
+  `team close`, which stops the sessions; their conversations stay.
+- Members cannot start teams or swarms of their own.
 
 ### Ask the user without waiting
 

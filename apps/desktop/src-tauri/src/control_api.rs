@@ -411,6 +411,9 @@ pub(crate) fn dispatch(
             )?;
             Ok(json!({ "id": ask.id, "status": "open" }))
         }
+        method if method.starts_with("ccem.team.") => {
+            Ok(crate::team::handle_rpc(app, &manager.native_runtime, method, params)?)
+        }
         "ccem.router.getSettings" => {
             let _mutation_guard = manager.environment_mutations.lock()?;
             let settings = config::read_config()?.router;

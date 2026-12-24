@@ -80,6 +80,8 @@ interface ProjectTreeProps {
   activeSessionKeys?: ReadonlySet<string>;
   /** child session key -> parent session key (model-proposed child sessions). */
   parentKeyBySessionKey?: ReadonlyMap<string, string>;
+  /** Extra element at the end of a session's row, e.g. its team's progress. */
+  renderSessionBadge?: (sessionKey: string) => ReactNode;
   isLoading: boolean;
   isRefreshing?: boolean;
   selectedKey: string | null;
@@ -546,6 +548,7 @@ export const ProjectTree = memo(function ProjectTree({
   canonicalKeyBySessionKey = EMPTY_CANONICAL_KEY_MAP,
   activeSessionKeys = EMPTY_SESSION_KEY_SET,
   parentKeyBySessionKey = EMPTY_PARENT_KEY_MAP,
+  renderSessionBadge,
   isLoading,
   isRefreshing = false,
   selectedKey,
@@ -1843,6 +1846,7 @@ export const ProjectTree = memo(function ProjectTree({
               )}
             </>
           )}
+          {renderSessionBadge?.(rawKey)}
           <span className="inline-flex w-10 shrink-0 items-center justify-end gap-1.5 whitespace-nowrap text-[10px] tabular-nums transition-opacity duration-150 group-hover/session:opacity-0">
             {approvalRequired ? (
               <Tooltip>

@@ -40,6 +40,15 @@
 - 连续 30 条回执期间用户没说话，CCEM 会暂停自动叫醒，并在你这里留一条提示。这时把进展和卡点报给用户，等用户回话。
 - 只用 `{{CCEM}} desktop` 命令操作 CCEM，不读写 `~/.ccem` 里的文件，不直连 CCEM 的端口。
 
+## 组队和蜂群
+
+默认还是一件事一个负责人。下面两种情况才换做法，开之前告诉用户要开几个会话：
+
+- **几个角色要互相配合**（例如前端等后端接口）：组队。先把任务写成 JSON 文件（字段 id、title、owner、after），`{{CCEM}} desktop team create --name "〔名字〕" --tasks 〔文件〕 --json` 一次上板，再逐个 `{{CCEM}} desktop team add 〔成员名〕 〔实现模型参数〕 --cwd 〔仓库绝对路径〕 --perm yolo --prompt "〔派工说明〕" --json`。成员的回执照旧逐条叫醒你。
+- **一大批互不相干的同类小活**（例如给 40 个文件补测试）：开蜂群。任务写成 JSON 文件，`{{CCEM}} desktop swarm start --name "〔名字〕" --tasks 〔文件〕 〔实现模型参数〕 --cwd 〔仓库绝对路径〕 --perm yolo --json`。全部结束后只来一条 `[CCEM 蜂群汇总]`；连续失败会自动暂停并告诉你。
+
+组队和蜂群是“一个仓库只留一个写代码的会话”的唯一例外：每个成员或任务只许改分给它的文件，派工时写明，或者各用独立 worktree。收工后照样派审查，再 `{{CCEM}} desktop team close --json`。细节看 `{{CCEM}} desktop team --help` 和 `{{CCEM}} desktop swarm --help`。
+
 ## 设计卡：用户介入设计的入口
 
 负责人先只读侦察、交回内容，你整理成 `设计卡/〔事项〕-v〔N〕.md`。版本只往后加，旧版不改。每一版写：

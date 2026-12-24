@@ -21,6 +21,7 @@ import type {
   ParsedCcemSystemMessage,
   ParsedModelChip,
 } from './ccemSystemMessageParser';
+import { TeamMessageCard } from './TeamMessageCard';
 
 export interface CcemSystemMessageCardProps {
   parsed: ParsedCcemSystemMessage;
@@ -1051,6 +1052,8 @@ function CcemSystemMessageCardComponent({
       return <PauseAutoWakeStrip parsed={parsed} />;
     case 'receipt_undelivered':
       return <ReceiptUndeliveredStrip parsed={parsed} />;
+    case 'team':
+      return <TeamMessageCard parsed={parsed} timeLabel={formatShortTime(timestamp)} />;
     case 'merged_batch':
       return (
         <div className="space-y-3.5" data-ccem-merged-batch>

@@ -47,6 +47,9 @@ import { RemoteAccessEntry } from '@/components/workspace/RemoteAccessEntry';
 import { ProjectTree } from '@/components/workspace/ProjectTree';
 import { LeadRows, type LeadRowModel } from '@/components/lead/LeadRows';
 import { leadDirKeys, withoutLeadNodes, withoutLeadSessions } from '@/components/lead/leadSidebar';
+import { TeamBadge } from '@/components/team/TeamBadge';
+import { activeMembers, swarmWorkerKeys, teamsByLeadKey, withoutSwarmWorkers, withTeamParents } from '@/components/team/teamModel';
+import { useTeams } from '@/hooks/useTeams';
 import { WorkspaceGlobalSearch } from '@/components/workspace/WorkspaceGlobalSearch';
 import { readPendingGuidanceQueueIds, WorkspaceNativeSessionView } from '@/components/workspace/WorkspaceNativeSessionView';
 import { useWorkspaceLiveViews } from '@/components/workspace/useWorkspaceLiveViews';
@@ -2342,6 +2345,27 @@ export function Workspace({
   const leadDirSignature = leads.map((lead) => lead.notebookDir ?? '').join('\n');
   // Keyed on the notebooks alone: a new ask count must not refilter the tree.
   const leadNotebookKeys = useMemo(() => leadDirKeys(leads), [leadDirSignature]);
+  const teams = useTeams();
+  const workerKeys = useMemo(() => swarmWorkerKeys(teams), [teams]);
+  // Their lead started them, not this window: without live entries, members
+  // have no rows until the next history scan.
+  useEffect(() => {
+    const known = liveSessionsByRuntimeIdRef.current;
+    const missing = new Set(
+      activeMembers(teams).map((session) => session.runtimeId).filter((id) => !known[id]),
+    );
+    if (missing.size === 0) return undefined;
+    let disposed = false;
+    listNativeSessions()
+      .then((sessions) => {
+        if (disposed) return;
+        sessions.filter((session) => missing.has(session.runtime_id)).forEach((session) => upsertLiveSessionEntry(session));
+      })
+      .catch((error) => console.warn('Failed to load team sessions:', error));
+    return () => {
+      disposed = true;
+    };
+  }, [listNativeSessions, teams, upsertLiveSessionEntry]);
   const precomputedProjectNodes = useMemo(() => {
     const visibleNodes = archivedAtBySessionKey.size === 0
       ? snapshotProjectNodes
@@ -2351,8 +2375,15 @@ export function Workspace({
           sessions: node.sessions.filter((session) => !isHiddenByArchive(archivedAtBySessionKey, session)),
         }))
         .filter((node) => node.sessions.length > 0);
-    return withoutLeadNodes(visibleNodes, leadNotebookKeys);
-  }, [archivedAtBySessionKey, leadNotebookKeys, snapshotProjectNodes]);
+    const nodes = withoutLeadNodes(visibleNodes, leadNotebookKeys);
+    if (workerKeys.size === 0) return nodes;
+    return nodes
+      .map((node) => {
+        const sessions = withoutSwarmWorkers(node.sessions, workerKeys, selectedKey);
+        return sessions === node.sessions ? node : { ...node, sessions };
+      })
+      .filter((node) => node.sessions.length > 0);
+  }, [archivedAtBySessionKey, leadNotebookKeys, selectedKey, snapshotProjectNodes, workerKeys]);
 
   useEffect(() => {
     void getSessionArchiveOverlay()
@@ -5095,6 +5126,10 @@ export function Workspace({
     () => new Map(sessionParentLinks.map((link) => [link.childKey, link.parentKey])),
     [sessionParentLinks],
   );
+  const treeParentKeys = useMemo(
+    () => withTeamParents(parentKeyBySessionKey, teams),
+    [parentKeyBySessionKey, teams],
+  );
   const startedNextStepChildKeys = useMemo(
     () => childKeysByProposalId(sessionParentLinks),
     [sessionParentLinks],
@@ -5928,9 +5963,17 @@ export function Workspace({
   // The leads are fixed rows atop the tree, keeping the live status and
   // selection of a session row; decorations still cover their sessions.
   const treeSessions = useMemo(
-    () => withoutLeadSessions(sidebarSessions, leadNotebookKeys),
-    [leadNotebookKeys, sidebarSessions],
+    () => withoutSwarmWorkers(withoutLeadSessions(sidebarSessions, leadNotebookKeys), workerKeys, selectedKey),
+    [leadNotebookKeys, selectedKey, sidebarSessions, workerKeys],
   );
+  const openLeadLink = useCallback((link: string) => {
+    void openCcemSessionLink(link);
+  }, [openCcemSessionLink]);
+  const teamsByLead = useMemo(() => teamsByLeadKey(teams), [teams]);
+  const renderTeamBadge = useCallback((sessionKey: string) => {
+    const own = teamsByLead.get(sessionKey);
+    return own ? <TeamBadge teams={own} onOpenSessionLink={openLeadLink} /> : null;
+  }, [openLeadLink, teamsByLead]);
   const canonicalSessionKeys = liveSessionTreeState.canonicalKeyBySessionKey;
   const leadRows = useMemo<LeadRowModel[]>(() => {
     const selected = selectedKey === null ? null : (canonicalSessionKeys[selectedKey] ?? selectedKey);
@@ -5948,16 +5991,14 @@ export function Workspace({
         session,
         decoration: key ? decorationsBySessionKey[key] : undefined,
         selected: key !== null && (canonicalSessionKeys[key] ?? key) === selected,
+        teamBadge: key ? renderTeamBadge(key) : undefined,
       };
     });
-  }, [canonicalSessionKeys, decorationsBySessionKey, leads, liveSessionsByRuntimeId, selectedKey, sidebarSessions]);
+  }, [canonicalSessionKeys, decorationsBySessionKey, leads, liveSessionsByRuntimeId, renderTeamBadge, selectedKey, sidebarSessions]);
   const openLeadSession = useCallback(({ lead, session }: LeadRowModel) => {
     if (session) void handleProjectTreeSelect(session);
     else if (lead.link) void openCcemSessionLink(lead.link);
   }, [handleProjectTreeSelect, openCcemSessionLink]);
-  const openLeadLink = useCallback((link: string) => {
-    void openCcemSessionLink(link);
-  }, [openCcemSessionLink]);
   // Memoized: ProjectTree is memo'd and re-renders on every new element.
   const leadSidebar = useMemo(() => (
     <LeadRows rows={leadRows} onOpen={openLeadSession} onOpenSessionLink={openLeadLink} />
@@ -6618,7 +6659,8 @@ export function Workspace({
               decorationsBySessionKey={decorationsBySessionKey}
               canonicalKeyBySessionKey={liveSessionTreeState.canonicalKeyBySessionKey}
               activeSessionKeys={liveSessionTreeState.activeSessionKeys}
-              parentKeyBySessionKey={parentKeyBySessionKey}
+              parentKeyBySessionKey={treeParentKeys}
+              renderSessionBadge={renderTeamBadge}
               isLoading={isLoadingSessions}
               isRefreshing={isRefreshing}
               selectedKey={selectedKey}

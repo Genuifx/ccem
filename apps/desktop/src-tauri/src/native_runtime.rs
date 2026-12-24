@@ -72,7 +72,7 @@ mod browser_activation;
 mod quota_resume;
 pub use quota_resume::QuotaResume;
 mod report_back;
-pub(crate) use report_back::REPORT_CLIENT_PREFIX;
+pub(crate) use report_back::{quote_safe, tail_chars, REPORT_CLIENT_PREFIX};
 mod terminal_handoff;
 mod steering;
 use terminal_handoff::TerminalHandoffPreparation;
@@ -8978,6 +8978,9 @@ impl NativeRuntimeManager {
                 self.apply_lifecycle_decision(runtime_id, &lifecycle_decision)?;
                 let (provider, pending_handoff_terminal, provider_session_id) =
                     self.bind_provider_session_lineage(app, runtime_id, &provider_session_id)?;
+                if let Some(app) = app {
+                    crate::team::session_identified(app, runtime_id);
+                }
                 let pending_handoff_allow_background_task_termination = self
                     .current_record(runtime_id)?
                     .pending_handoff_allow_background_task_termination;
@@ -11526,7 +11529,7 @@ fn take_remaining_helper_output_line(buffer: &mut Vec<u8>) -> Option<String> {
     trim_helper_output_line(&line)
 }
 
-/// Report-back receipts keep a one-line `display_text` for the composer queue
+/// Report-back receipts and team notes keep a one-line `display_text` for the composer queue
 /// dock while persisting the full `[CCEM 回执]` body in `UserPrompt` events so
 /// live transcript replay matches provider JSONL history verbatim.
 fn persisted_user_prompt_text<'a>(
@@ -11534,7 +11537,7 @@ fn persisted_user_prompt_text<'a>(
     display_text: Option<&'a str>,
     client_message_id: Option<&str>,
 ) -> &'a str {
-    if client_message_id.is_some_and(|id| id.starts_with(REPORT_CLIENT_PREFIX)) {
+    if client_message_id.is_some_and(report_back::is_agent_note) {
         text
     } else {
         display_text.unwrap_or(text)
