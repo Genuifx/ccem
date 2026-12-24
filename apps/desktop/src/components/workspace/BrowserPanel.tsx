@@ -61,7 +61,6 @@ interface BrowserPanelSharedProps {
   onAgentStatus?: (status: BrowserAgentStatus) => void;
   onResizeStart?: (event: ReactPointerEvent<HTMLDivElement>) => void;
   onHostShortcut?: (action: BrowserSurfaceHostShortcutAction) => void;
-  onClose: () => void;
 }
 
 type BrowserPanelProps = BrowserPanelSharedProps & BrowserSurfaceProfileSelection;
@@ -110,7 +109,6 @@ export function BrowserPanel({
   onAgentStatus,
   onResizeStart,
   onHostShortcut,
-  onClose,
 }: BrowserPanelProps) {
   const { t } = useLocale();
   const tRef = useRef(t);
@@ -125,7 +123,6 @@ export function BrowserPanel({
   if (!surfaceOrderingRef.current) surfaceOrderingRef.current = createBrowserSurfaceOrdering();
   const surfaceOrdering = surfaceOrderingRef.current;
   const surfaceClosingRef = useRef(false);
-  const surfaceCloseSucceededRef = useRef(false);
   const manualNavigationBusyRef = useRef(false);
   const autoHandoffAttemptedLeaseRef = useRef<string | null>(null);
   const onHostShortcutRef = useRef(onHostShortcut);
@@ -169,7 +166,6 @@ export function BrowserPanel({
   const [canGoForward, setCanGoForward] = useState(false);
   const [isLoginControlBusy, setIsLoginControlBusy] = useState(false);
   const [isPopupCloseBusy, setIsPopupCloseBusy] = useState(false);
-  const [isClosingSurface, setIsClosingSurface] = useState(false);
   const [isSurfaceReady, setIsSurfaceReady] = useState(false);
   useNativeBrowserViewport(frameRef, isActiveSurface && isSurfaceReady && !surfaceHidden);
   const [acquireViewport, setAcquireViewport] = useState<ReturnType<typeof buildNativeBrowserBounds> | null>(null);
@@ -412,13 +408,11 @@ export function BrowserPanel({
     surfaceLeaseRef.current = null;
     surfaceOrdering.resetServerSequence();
     surfaceClosingRef.current = false;
-    surfaceCloseSucceededRef.current = false;
     autoHandoffAttemptedLeaseRef.current = null;
     autoHandoffRef.current = true;
     setAutoHandoff(true);
     occludedAgentResumeRef.current = null;
     rendererRecoveryErrorRef.current = false;
-    setIsClosingSurface(false);
     setSessionStatus('running');
     setRecoveryStates([]);
     setPopupActive(false);
@@ -592,7 +586,7 @@ export function BrowserPanel({
       surfaceLeaseRef.current = null;
       setIsSurfaceReady(false);
       surfaceClosingRef.current = true;
-      if (lease && !surfaceCloseSucceededRef.current) {
+      if (lease) {
         void surfaceOrdering.enqueue((clientRevision) => (
           browserSurfaceClient.release({
             leaseId: lease.leaseId,
@@ -769,39 +763,11 @@ export function BrowserPanel({
     void navigate(urlInput);
   }, [navigate, urlInput]);
 
-  const handleClose = useCallback(async () => {
-    if (surfaceClosingRef.current) return;
-    const lease = surfaceLeaseRef.current;
-    if (!lease) {
-      // Unmount immediately during startup; the acquire effect closes any lease that arrives late.
-      onClose();
-      return;
-    }
-
-    surfaceClosingRef.current = true;
-    if (syncFrameRef.current !== null) {
-      cancelAnimationFrame(syncFrameRef.current);
-      syncFrameRef.current = null;
-    }
-    setIsClosingSurface(true);
-    try {
-      await surfaceOrdering.enqueue((clientRevision) => (
-        browserSurfaceClient.release({
-          leaseId: lease.leaseId,
-          generation: lease.generation,
-          clientRevision,
-          disposition: 'close',
-        })
-      ));
-      surfaceCloseSucceededRef.current = true;
-      surfaceLeaseRef.current = null;
-      onClose();
-    } catch (closeError) {
-      surfaceClosingRef.current = false;
-      showActionError(String(closeError));
-      setIsClosingSurface(false);
-    }
-  }, [onClose, showActionError, surfaceOrdering]);
+  /** Replaces a dead page: the acquire effect closes the old lease before it asks for a new one. */
+  const handleReopen = useCallback(() => {
+    initialUrlRef.current = authoritativeUrlRef.current ?? initialUrlRef.current;
+    setAcquireRevision((revision) => revision + 1);
+  }, []);
 
   const cancelUrlEditing = useCallback(() => {
     setUrlInput(currentUrl ?? '');
@@ -1020,8 +986,7 @@ export function BrowserPanel({
     || nativeSurfaceOcclusionStore.isOccluded()
     || popupActive
     || isBusy
-    || isLoginControlBusy
-    || isClosingSurface;
+    || isLoginControlBusy;
   const navigationDisabled = navigationCommonDisabled
     || lifecycle !== 'ready'
     || isLoading;
@@ -1032,8 +997,10 @@ export function BrowserPanel({
     || sessionStatus !== 'running'
     || !isActiveSurface
     || surfaceOccluded
-    || nativeSurfaceOcclusionStore.isOccluded()
-    || isClosingSurface;
+    || nativeSurfaceOcclusionStore.isOccluded();
+  const pageStopped = lifecycle === 'failed' || lifecycle === 'closed'
+    || sessionStatus === 'cleanup_required'
+    || recoveryStates.includes('renderer_process_terminated');
   const canHandoffAgent = Boolean(loginAgentSessionId)
     && !controlToggleUnavailable
     && lifecycle === 'ready'
@@ -1083,10 +1050,9 @@ export function BrowserPanel({
         isLoading={isLoading}
         navigationDisabled={navigationDisabled}
         stopLoadingDisabled={stopLoadingDisabled}
-        spinnerActive={isBusy || isLoading || popupLoading || isClosingSurface
+        spinnerActive={isBusy || isLoading || popupLoading
           || isLoginControlBusy || isPopupCloseBusy}
         isPopupCloseBusy={isPopupCloseBusy}
-        isClosingSurface={isClosingSurface}
         recoveryStates={recoveryStates}
         lifecycle={lifecycle}
         t={t}
@@ -1098,21 +1064,20 @@ export function BrowserPanel({
         onCancelUrlEditing={cancelUrlEditing}
         onStartUrlEditing={handleStartUrlEditing}
         onClosePopup={() => void handleClosePopup()}
-        onClose={() => void handleClose()}
       />
 
-      {error || popupError ? (
+      {error || popupError || pageStopped ? (
         <div className="flex items-center gap-2 border-b border-destructive/20 bg-destructive/10 px-3 py-2 text-xs text-destructive">
-          <span className="min-w-0 flex-1">{popupError || error}</span>
-          {lifecycle === 'failed' && !isSurfaceReady ? (
+          <span className="min-w-0 flex-1">{popupError || error || t('workspace.browserCrashed')}</span>
+          {pageStopped ? (
             <Button
               variant="outline"
               size="sm"
               data-ccem-browser-retry="true"
               disabled={isBusy || !isActiveSurface || surfaceOccluded}
-              onClick={() => setAcquireRevision((revision) => revision + 1)}
+              onClick={handleReopen}
             >
-              {t('common.retry')}
+              {t(isSurfaceReady ? 'workspace.browserReopen' : 'common.retry')}
             </Button>
           ) : null}
         </div>

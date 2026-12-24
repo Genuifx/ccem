@@ -2109,17 +2109,6 @@ export function Workspace({
     },
   });
 
-  const closeBrowserPanel = useCallback((sessionId: string) => {
-    sidePanel.close();
-    browserActivation.cancel(sessionId, true);
-    updateBrowserPanelTargets((previous) => {
-      if (!previous[sessionId]) return previous;
-      const next = { ...previous };
-      delete next[sessionId];
-      return next;
-    });
-  }, [browserActivation, sidePanel.close, updateBrowserPanelTargets]);
-
   const selectActiveBrowser = useCallback((workingDir: string | null | undefined) => {
     if (!browserWorkspaceReady) return;
     if (!workingDir?.trim()) {
@@ -6857,7 +6846,6 @@ export function Workspace({
             className: 'h-full w-full',
             onResizeStart: handleBrowserPanelResizeStart,
             onHostShortcut: handleBrowserSurfaceHostShortcut,
-            onClose: () => closeBrowserPanel(sessionId),
           };
 
           return (

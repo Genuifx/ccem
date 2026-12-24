@@ -361,8 +361,6 @@ test('Workspace retains inactive Mode 2 panels and wires the status button to th
   assert.match(workspaceSource, /sessionId: target\.surfaceSessionId,/);
   assert.match(workspaceSource, /isActiveSurface: isPanelActive/);
   assert.match(workspaceSource, /isPanelActive \? 'flex' : 'hidden'/);
-  assert.match(workspaceSource, /onClose: \(\) => closeBrowserPanel\(sessionId\)/);
-  assert.match(workspaceSource, /delete next\[sessionId\]/);
   assert.match(
     workspaceSource,
     /onToggleBrowser=\{browserWorkspaceReady && !isSplitView \? \(\) => toggleSidePanel\(skillsContext\.workingDir, workspaceReviewModel\?\.changedFiles\.length \?\? 0\) : undefined\}/,
