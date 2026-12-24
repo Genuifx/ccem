@@ -1822,6 +1822,7 @@
     "fit_team": "split roles",
     "fit_swarm": "many at once",
     "worker": "Worker",
+    "beesOut": "{count} bees at work",
     "backToLead": "Back to the lead's conversation",
     "noMembersYet": "Members are on their way",
     "draftMode": "How to work together",

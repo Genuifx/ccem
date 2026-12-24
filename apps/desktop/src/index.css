@@ -195,6 +195,27 @@
     --ccem-sys-success-dot: hsl(146 56% 52%);
     --ccem-sys-success-text: hsl(146 48% 66%);
     --ccem-sys-success-soft: hsl(146 52% 48% / 0.12);
+
+    /* Agent teams: the room, the laptops, the comb. */
+    --critter-edge: rgb(255 236 214 / 0.85);
+    --room: #221C17;
+    --room-lamp: #57391A;
+    --room-desk: #3A2D22;
+    --room-desk-edge: #6A5139;
+    --laptop: #8F96A3;
+    --laptop-lit: #C9CED8;
+    --laptop-edge: #646B78;
+    --laptop-glow: rgb(140 180 255 / 0.55);
+    --hive-wall: #8E6224;
+    --hive-cell: #35291B;
+    --hive-honey: #FFB728;
+    --hive-honey-deep: #DB7C08;
+    --hive-honey-shine: rgb(255 255 255 / 0.55);
+    --hive-lid: #6B5231;
+    --hive-failed: #8F3A29;
+    --hive-ask: #F0803A;
+    --hive-ring: #FFFFFF;
+
     --ccem-sys-approval-dot: hsl(27 88% 60%);
     --ccem-sys-approval-text: hsl(28 84% 72%);
     --ccem-sys-approval-soft: hsl(27 88% 58% / 0.13);
@@ -383,6 +404,26 @@
     --ccem-sys-success-dot: hsl(146 52% 40%);
     --ccem-sys-success-text: hsl(148 48% 31%);
     --ccem-sys-success-soft: hsl(146 48% 40% / 0.08);
+
+    --critter-edge: rgb(60 42 24 / 0.75);
+    --room: #F6EFE3;
+    --room-lamp: #FFE3AE;
+    --room-desk: #E9D9C0;
+    --room-desk-edge: #CDB48E;
+    --laptop: #D3D7DE;
+    --laptop-lit: #F4F6F9;
+    --laptop-edge: #A9AFBA;
+    --laptop-glow: rgb(120 165 255 / 0.35);
+    --hive-wall: #DFA63E;
+    --hive-cell: #FCF0D3;
+    --hive-honey: #FFBE2E;
+    --hive-honey-deep: #EE8E0B;
+    --hive-honey-shine: rgb(255 255 255 / 0.72);
+    --hive-lid: #E9CF97;
+    --hive-failed: #A5432F;
+    --hive-ask: #DE6B1F;
+    --hive-ring: #2E2A28;
+
     --ccem-sys-approval-dot: hsl(26 84% 48%);
     --ccem-sys-approval-text: hsl(24 76% 38%);
     --ccem-sys-approval-soft: hsl(28 84% 50% / 0.09);
@@ -1193,24 +1234,63 @@
 /* The team strip rises from behind the composer and sinks back when it ends. */
 .team-dock {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   grid-template-rows: 1fr;
-  margin-bottom: -18px;
+  /* Whoever sits here is cut off by the composer's edge, and free above it. */
+  clip-path: inset(-90px -40px 0 -40px);
   animation: team-dock-rise 420ms cubic-bezier(0.16, 1, 0.3, 1);
 }
 
 .team-dock[data-leaving] {
   grid-template-rows: 0fr;
-  margin-bottom: 0;
-  opacity: 0;
-  transition: grid-template-rows 260ms cubic-bezier(0.4, 0, 1, 1), margin-bottom 260ms cubic-bezier(0.4, 0, 1, 1), opacity 200ms ease-in;
+  transition: grid-template-rows 260ms cubic-bezier(0.4, 0, 1, 1);
 }
 
 @keyframes team-dock-rise {
   from {
     grid-template-rows: 0fr;
-    margin-bottom: 0;
-    opacity: 0;
   }
+}
+
+/* White fur needs an edge on a light page, dark ears on a dark one. */
+.team-critter-head {
+  filter: drop-shadow(0 0 0.7px var(--critter-edge)) drop-shadow(0 1px 1.5px rgb(40 28 16 / 0.16));
+}
+
+.team-critter [data-part] {
+  will-change: transform;
+}
+
+.team-critter-lid {
+  background: linear-gradient(168deg, var(--laptop-lit), var(--laptop));
+  box-shadow: inset 0 0 0 0.75px var(--laptop-edge), 0 -3px 9px -2px var(--laptop-glow);
+}
+
+.team-critter-base {
+  background: var(--laptop-edge);
+}
+
+.team-plane {
+  position: absolute;
+  left: 0;
+  top: 0;
+  z-index: 20;
+  pointer-events: none;
+  filter: drop-shadow(0 3px 3px rgb(40 28 16 / 0.22));
+}
+
+.team-room {
+  background: radial-gradient(120% 90% at 50% 100%, var(--room-lamp), transparent 70%), var(--room);
+}
+
+.team-desk {
+  position: relative;
+  background: var(--room-desk);
+  box-shadow: inset 0 1.5px 0 var(--room-desk-edge);
+}
+
+.team-seat .team-critter {
+  clip-path: inset(-90px -40px 0 -40px);
 }
 
 .team-draft-pill {

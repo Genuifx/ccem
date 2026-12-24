@@ -179,3 +179,21 @@ export function dockSeat(teams: readonly TeamView[], sessionKey: string): DockSe
   const led = teams.find((team) => isTeamOpen(team) && holds(team.lead));
   return led ? { team: led, self: 'lead' } : null;
 }
+
+/** Tasks that just got done: who finished each, and the member whose work waited for it. */
+export function handoffs(before: readonly TeamTask[], now: readonly TeamTask[]): Array<{ from: string; to: string | null }> {
+  const settled = now.filter((task) => task.status === 'done' && task.owner
+    && before.some((old) => old.id === task.id && old.status !== 'done'));
+  return settled.flatMap((task): Array<{ from: string; to: string | null }> => {
+    const next = new Set(now
+      .filter((other) => other.after?.includes(task.id) && other.owner && other.owner !== task.owner)
+      .map((other) => other.owner!));
+    return next.size > 0
+      ? [...next].map((to) => ({ from: task.owner!, to }))
+      : [{ from: task.owner!, to: null }];
+  });
+}
+
+/** It ended with every task done. */
+export const teamCheers = (team: Pick<TeamView, 'status' | 'tasks'>) =>
+  !isTeamOpen(team) && team.tasks.length > 0 && countTasks(team, 'done') === team.tasks.length;

@@ -1822,6 +1822,7 @@
     "fit_team": "分工配合",
     "fit_swarm": "批量并行",
     "worker": "工人",
+    "beesOut": "{count} 只蜜蜂在忙",
     "backToLead": "回到队长的会话",
     "noMembersYet": "成员还没到",
     "draftMode": "组队方式",

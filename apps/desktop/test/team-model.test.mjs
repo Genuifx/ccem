@@ -149,3 +149,41 @@ test('a ready-to-start note names the tasks, not their raw lines', async () => {
   assert.equal(parsed.variant, 'ready');
   assert.equal(parsed.headline, '写登录页、补测试');
 });
+
+test('work that just got done flies to whoever waited for it, else to the lead', async () => {
+  const { handoffs } = await loadModel();
+  const before = [task('a', 'running', { owner: 'x' }), task('b', 'running', { owner: 'y' }), task('c', 'pending', { owner: 'z', after: ['a'] }), task('d', 'done', { owner: 'x' })];
+  const now = before.map((item) => (item.id === 'c' ? item : { ...item, status: 'done' }));
+  assert.deepEqual(handoffs(before, now), [{ from: 'x', to: 'z' }, { from: 'y', to: null }]);
+  assert.deepEqual(handoffs(now, now), []);
+});
+
+test('only a team that finished everything cheers', async () => {
+  const { teamCheers } = await loadModel();
+  const done = [task('a', 'done')];
+  assert.equal(teamCheers(team({ status: 'finished', tasks: done })), true);
+  assert.equal(teamCheers(team({ status: 'active', tasks: done })), false);
+  assert.equal(teamCheers(team({ status: 'finished', tasks: [...done, task('b', 'failed')] })), false);
+  assert.equal(teamCheers(team({ status: 'closed' })), false);
+});
+
+test('a comb of any size stays inside its canvas, one place per task', async () => {
+  const { combLayout, stripLayout } = await load('team', 'hiveLayout.ts');
+  const reach = Math.sqrt(3) / 2;
+  for (const count of [1, 2, 5, 6, 7, 19, 40, 120, 200]) {
+    for (const [name, layout, width] of [['strip', stripLayout(count, 420, 74, 17), 420], ['comb', combLayout(count, 440, 236, 20), 440]]) {
+      assert.equal(layout.centers.length, count);
+      assert.ok(layout.radius > 2, `${name} ${count}: ${layout.radius}`);
+      assert.equal(new Set(layout.centers.map(({ x, y }) => `${x.toFixed(1)} ${y.toFixed(1)}`)).size, count);
+      for (const { x, y } of layout.centers) {
+        assert.ok(x - reach * layout.radius >= -0.01 && x + reach * layout.radius <= width + 0.01, `${name} ${count}: x ${x}`);
+        assert.ok(y - layout.radius >= -0.01, `${name} ${count}: y ${y}`);
+      }
+    }
+  }
+});
+
+test('a usual team has ten different faces, the lead apart from its members', async () => {
+  const { critterFor, LEAD_SEAT } = await load('team', 'critters.ts');
+  assert.equal(new Set(Array.from({ length: LEAD_SEAT + 1 }, (_, seat) => critterFor('team-1', seat))).size, 10);
+});

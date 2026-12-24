@@ -40,7 +40,8 @@ function Mouth({ y, color = INK }: { y: number; color?: string }) {
   );
 }
 
-const ART: Record<LeadAvatarKey, { bg: string; art: ReactNode }> = {
+/** Also drawn without its disc where a team sits together. */
+export const LEAD_ART: Record<LeadAvatarKey, { bg: string; art: ReactNode }> = {
   owl: {
     bg: '#EAE4FB',
     art: (
@@ -221,7 +222,7 @@ interface LeadAvatarProps {
 
 /** A lead's cartoon avatar; unknown keys fall back to the default one. */
 export function LeadAvatar({ avatar, className, label }: LeadAvatarProps) {
-  const { bg, art } = ART[leadAvatarKey(avatar)];
+  const { bg, art } = LEAD_ART[leadAvatarKey(avatar)];
   const clipId = `lead-avatar-${useId().replace(/[^a-zA-Z0-9_-]/g, '')}`;
   return (
     <svg

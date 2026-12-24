@@ -1,8 +1,10 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
-import { SessionMark } from '@/components/team/SessionMark';
-import { TaskCells } from '@/components/team/TaskCells';
+import { SwarmHive } from '@/components/team/SwarmHive';
+import { TeamBench } from '@/components/team/TeamBench';
 import { TeamBoardPopover } from '@/components/team/TeamBoardPopover';
+import { CRITTER_WIDTH, TeamCritter } from '@/components/team/TeamCritter';
+import { critterFor, LEAD_SEAT } from '@/components/team/critters';
 import { useTeamsContext } from '@/components/team/TeamsContext';
 import {
   countTasks,
@@ -10,18 +12,18 @@ import {
   isTeamOpen,
   sessionActivity,
   taskSession,
+  teamCheers,
   type DockSeat,
 } from '@/components/team/teamModel';
-import { ArrowLeft, ChevronUp, Users, Workflow } from '@/lib/lucide-react';
+import { ArrowLeft, ChevronUp } from '@/lib/lucide-react';
 import { resumeSwarm } from '@/lib/team-ipc';
 import { cn } from '@/lib/utils';
 import { useLocale } from '@/locales';
-import type { TeamSession, TeamView } from '@/types/team';
+import type { TeamSession, TeamTask, TeamView } from '@/types/team';
 
 /** How long a finished team stays, so its last state can be read. */
 const FAREWELL_MS = 6_000;
 const LEAVE_MS = 260;
-const AMBER = 'bg-[var(--ccem-sys-approval-soft)] text-[var(--ccem-sys-approval-text)]';
 const QUIET = 'text-muted-foreground hover:bg-foreground/[0.05] hover:text-foreground';
 const BUTTON = 'inline-flex h-6 shrink-0 items-center gap-1.5 rounded-md px-1.5 text-[12px] leading-none outline-none transition-colors duration-150 focus-visible:ring-1 focus-visible:ring-primary/40';
 
@@ -58,9 +60,9 @@ function useDockPresence(teams: TeamView[], sessionKey: string, reading: boolean
 }
 
 /**
- * The team of the open conversation, tucked behind the composer: who is in it,
- * how each stands, and a click to any of them. Leads, members and workers see
- * the same strip, so it is also how you move between them.
+ * The team of the open conversation, sitting on the composer's edge: members
+ * at their laptops, or a swarm's comb with its bees. Leads, members and
+ * workers see the same scene, so it is also how you move between them.
  */
 export function TeamDock({ sessionKey, compact }: { sessionKey: string; compact?: boolean }) {
   const context = useTeamsContext();
@@ -85,41 +87,19 @@ function Dock({
   if (!seat) return null;
   const { team, self } = seat;
   const swarm = team.mode === 'swarm';
-  const Icon = swarm ? Workflow : Users;
   const board = t(swarm ? 'team.openSwarm' : 'team.openTeam', { name: team.name });
 
   return (
     <div className="team-dock relative z-10" data-testid="team-dock" data-team-id={team.id} data-leaving={leaving || undefined}>
-      <div className="min-h-0 overflow-hidden">
-        <div className="mx-auto flex h-[54px] w-[95%] items-start rounded-t-[18px] border-x border-t border-border/40 bg-surface-raised px-2 pt-1.5">
-          <div className="flex h-6 min-w-0 flex-1 items-center gap-2">
-            {self === 'lead' ? (
-              <span className={cn('flex min-w-0 items-center gap-1.5 pl-1.5 text-[12px] font-medium text-foreground', swarm ? 'max-w-[34%]' : 'max-w-[28%] shrink-0')}>
-                <Icon className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
-                {!compact && <span className="truncate" title={team.name}>{team.name}</span>}
-              </span>
-            ) : (
-              <button
-                type="button"
-                data-testid="team-dock-lead"
-                disabled={!team.lead.link}
-                title={t('team.backToLead')}
-                onClick={() => onOpenSessionLink(team.lead.link)}
-                className={cn(BUTTON, QUIET)}
-              >
-                <ArrowLeft className="h-3.5 w-3.5" />
-                {t('team.lead')}
-              </button>
-            )}
-            <span aria-hidden className="h-3.5 w-px shrink-0 bg-border/60" />
-            {swarm
-              ? <SwarmBody team={team} self={self} onOpen={onOpenSessionLink} />
-              : <Mates team={team} self={self} onOpen={onOpenSessionLink} />}
-          </div>
-          <div className="ml-2 flex h-6 shrink-0 items-center gap-1">
+      <div className="min-h-0 min-w-0">
+        <div className={cn('flex items-end', compact ? 'h-[52px] gap-2 px-3' : 'h-[74px] gap-4 px-6')}>
+          {swarm
+            ? <Swarm team={team} self={self} compact={compact} onOpen={onOpenSessionLink} />
+            : <Mates team={team} self={self} compact={compact} onOpen={onOpenSessionLink} />}
+          <div className="flex h-6 shrink-0 items-center gap-1 self-end mb-2.5">
             <DockStatus team={team} />
             <TeamBoardPopover teams={[team]} teamId={team.id} onOpenSessionLink={onOpenSessionLink} onOpenChange={setReading} side="top" align="end" sideOffset={10}>
-              <button type="button" data-testid="team-dock-board" aria-label={board} title={board} className={cn(BUTTON, QUIET, 'group tabular-nums')}>
+              <button type="button" data-testid="team-dock-board" aria-label={board} title={board} className={cn(BUTTON, QUIET, 'group font-medium tabular-nums')}>
                 {team.tasks.length > 0 && `${countTasks(team, 'done')}/${team.tasks.length}`}
                 <ChevronUp className="h-3.5 w-3.5 transition-transform duration-200 group-data-[state=open]:rotate-180" />
               </button>
@@ -131,42 +111,105 @@ function Dock({
   );
 }
 
-function Mates({ team, self, onOpen }: { team: TeamView; self: string; onOpen: (link: string) => void }) {
+interface SceneProps {
+  team: TeamView;
+  self: string;
+  compact?: boolean;
+  onOpen: (link: string) => void;
+}
+
+/** Grid units of a critter on the composer, and the seat width that also fits its words. */
+const UNIT = 0.94;
+const COMPACT_UNIT = 0.66;
+const WORDY_SEAT = 142;
+
+/** How much of the edge each seat gets: a crowd sits closer and says less. */
+function useSeating(seats: number, compact?: boolean) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [width, setWidth] = useState(0);
+  useLayoutEffect(() => {
+    const bench = ref.current!;
+    const measure = () => setWidth(bench.clientWidth);
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(bench);
+    return () => observer.disconnect();
+  }, []);
+  const share = width / Math.max(1, seats);
+  return {
+    ref,
+    bare: share < WORDY_SEAT,
+    unit: Math.max(0.3, Math.min(compact ? COMPACT_UNIT : UNIT, (share - 4) / CRITTER_WIDTH)),
+  };
+}
+
+function Mates({ team, self, compact, onOpen }: SceneProps) {
   const { t } = useLocale();
+  const cheering = teamCheers(team);
+  const { ref, bare, unit } = useSeating(team.members.length + (self === 'lead' ? 0 : 1), compact);
   return (
-    <div className="flex [scrollbar-width:none] min-w-0 flex-1 items-center gap-0.5 overflow-x-auto">
-      {team.members.map((member) => (
-        <SessionChip
-          key={member.name}
-          name={member.name}
-          session={member.session}
-          doing={team.tasks.find((task) => task.owner === member.name && task.status === 'running')?.title}
-          current={member.name === self}
-          onOpen={onOpen}
-        />
-      ))}
-      {team.members.length === 0 && <span className="text-[12px] text-muted-foreground">{t('team.noMembersYet')}</span>}
-    </div>
+    <TeamBench tasks={team.tasks} className="min-w-0 flex-1">
+      <div ref={ref} className={cn('flex min-w-0 items-end', bare ? 'gap-1' : 'gap-2')}>
+        {self !== 'lead' && (
+          <Mate
+            name={t('team.lead')}
+            title={t('team.backToLead')}
+            testId="team-dock-lead"
+            session={team.lead}
+            seat={LEAD_SEAT}
+            team={team}
+            bare={bare}
+            unit={unit}
+            cheering={cheering}
+            onOpen={onOpen}
+          />
+        )}
+        {team.members.map((member, seat) => (
+          <Mate
+            key={member.name}
+            name={member.name}
+            session={member.session}
+            seat={seat}
+            team={team}
+            doing={team.tasks.find((task) => task.owner === member.name && task.status === 'running')?.title}
+            current={member.name === self}
+            bare={bare}
+            unit={unit}
+            cheering={cheering}
+            onOpen={onOpen}
+          />
+        ))}
+        {team.members.length === 0 && <span className="pb-2.5 text-[12px] text-muted-foreground">{t('team.noMembersYet')}</span>}
+      </div>
+    </TeamBench>
   );
 }
 
-function SessionChip({ name, session, doing, current, onOpen }: {
+function Mate({ name, title, testId = 'team-dock-member', session, seat, team, doing, current, bare, unit, cheering, onOpen }: {
   name: string;
+  title?: string;
+  testId?: string;
   session: TeamSession;
+  seat: number;
+  team: TeamView;
   /** The task in hand. */
   doing?: string;
-  current: boolean;
+  current?: boolean;
+  /** No room for words. */
+  bare?: boolean;
+  unit: number;
+  cheering: boolean;
   onOpen: (link: string) => void;
 }) {
   const { t } = useLocale();
   const activity = sessionActivity(session);
-  const waiting = activity === 'approval';
-  const shownTask = activity === 'working' ? doing : undefined;
-  const label = [name, t(`team.activity_${activity}`), shownTask].filter(Boolean).join(' · ');
+  const state = activity === 'working' && doing ? doing : t(`team.activity_${activity}`);
+  const label = title ?? `${name} · ${state}`;
   return (
     <button
       type="button"
-      data-testid="team-dock-member"
+      data-testid={testId}
+      data-seat={name}
       data-activity={activity}
       aria-current={current ? 'true' : undefined}
       aria-label={label}
@@ -174,44 +217,93 @@ function SessionChip({ name, session, doing, current, onOpen }: {
       disabled={!session.link}
       onClick={() => !current && onOpen(session.link)}
       className={cn(
-        BUTTON,
-        'max-w-[260px]',
-        waiting ? AMBER : current ? 'cursor-default bg-foreground/[0.06] font-medium text-foreground' : QUIET,
+        'group/mate flex min-w-0 items-end gap-1 rounded-t-lg text-left outline-none focus-visible:ring-1 focus-visible:ring-primary/40',
+        current ? 'cursor-default' : 'cursor-pointer',
+        bare && 'shrink',
       )}
     >
-      <SessionMark session={session} />
-      <span className={cn('min-w-0 truncate', shownTask && 'shrink-0 text-foreground')}>{name}</span>
-      {shownTask && <span className="min-w-0 truncate text-muted-foreground">{shownTask}</span>}
-      {waiting && <span className="shrink-0 font-medium">{t('team.activity_approval')}</span>}
+      <TeamCritter
+        avatar={critterFor(team.id, seat)}
+        session={session}
+        crowned={seat === LEAD_SEAT}
+        activity={activity}
+        unit={unit}
+        seat={seat === LEAD_SEAT ? 0 : seat}
+        cheering={cheering}
+      />
+      {!bare && (
+        <span className="flex min-w-0 max-w-[150px] flex-col items-start pb-3 pr-2 leading-none">
+          <span className={cn(
+            'max-w-full truncate text-[12px] font-semibold leading-4 transition-colors',
+            current ? 'text-primary' : 'text-foreground/85 group-hover/mate:text-foreground',
+          )}>
+            {name}
+          </span>
+          {seat !== LEAD_SEAT && (
+            <span className={cn(
+              'max-w-full truncate text-[11px] leading-4',
+              activity === 'approval' ? 'font-medium text-[var(--ccem-sys-approval-text)]'
+                : activity === 'error' ? 'text-destructive' : 'text-muted-foreground',
+            )}>
+              {state}
+            </span>
+          )}
+        </span>
+      )}
     </button>
   );
 }
 
-function SwarmBody({ team, self, onOpen }: { team: TeamView; self: string; onOpen: (link: string) => void }) {
+function Swarm({ team, self, compact, onOpen }: SceneProps) {
   const { t } = useLocale();
+  const [over, setOver] = useState<TeamTask | null>(null);
   const own = team.tasks.find((task) => task.id === self);
-  const waiting = team.tasks.filter((task) => task.worker && sessionActivity(task.worker) === 'approval');
+  const asking = team.tasks.find((task) => task.id !== self && task.worker && sessionActivity(task.worker) === 'approval');
+  const told = over ?? own;
+  const running = countTasks(team, 'running');
   return (
     <>
-      {own && <span className="max-w-[40%] truncate text-[12px] font-medium text-foreground" title={own.title}>{own.title}</span>}
-      <TaskCells
+      <div className={cn('flex shrink-0 flex-col items-start pb-3', compact ? 'max-w-[90px]' : 'w-[132px]')}>
+        {self === 'lead' ? (
+          <span className="max-w-full truncate text-[12px] font-semibold leading-4 text-foreground/85" title={team.name}>{team.name}</span>
+        ) : (
+          <button
+            type="button"
+            data-testid="team-dock-lead"
+            disabled={!team.lead.link}
+            title={t('team.backToLead')}
+            onClick={() => onOpen(team.lead.link)}
+            className="-ml-1 inline-flex h-4 items-center gap-1 rounded px-1 text-[12px] font-semibold text-foreground/85 outline-none transition-colors hover:text-primary focus-visible:ring-1 focus-visible:ring-primary/40"
+          >
+            <ArrowLeft className="h-3 w-3" />
+            {t('team.lead')}
+          </button>
+        )}
+        {asking?.worker && !over ? (
+          <button
+            type="button"
+            data-testid="team-dock-waiting"
+            title={asking.title}
+            onClick={() => onOpen(asking.worker!.link)}
+            className="max-w-full truncate rounded text-left text-[11px] font-medium leading-4 text-[var(--ccem-sys-approval-text)] outline-none hover:underline focus-visible:ring-1 focus-visible:ring-primary/40"
+          >
+            {t('team.activity_approval')} · {asking.title}
+          </button>
+        ) : (
+          <span className="max-w-full truncate text-[11px] leading-4 tabular-nums text-muted-foreground" title={told?.title}>
+            {told ? told.title : running > 0 ? t('team.beesOut', { count: running }) : t(`team.status_${team.status}`)}
+          </span>
+        )}
+      </div>
+      <SwarmHive
         tasks={team.tasks}
-        className="h-3.5 flex-1"
+        shape="strip"
         currentId={own?.id}
-        linkOf={(task) => taskSession(team, task)?.link}
-        onOpen={onOpen}
+        onHover={setOver}
+        canPick={(task) => task.id !== self && Boolean(taskSession(team, task)?.link)}
+        onPick={(task) => onOpen(taskSession(team, task)!.link)}
+        className={cn('w-0 min-w-0 flex-1', compact ? 'h-[52px]' : 'h-[74px]')}
       />
-      {waiting[0]?.worker && waiting[0].id !== self && (
-        <button
-          type="button"
-          data-testid="team-dock-waiting"
-          onClick={() => onOpen(waiting[0]!.worker!.link)}
-          className={cn(BUTTON, AMBER, 'max-w-[180px] font-medium')}
-        >
-          <span className="truncate">{waiting[0].title}</span>
-          <span className="shrink-0">{t('team.activity_approval')}</span>
-        </button>
-      )}
     </>
   );
 }

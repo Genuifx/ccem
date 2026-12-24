@@ -25,7 +25,7 @@ export function TeamBoardPopover({ teams, teamId, onOpenSessionLink, onOpenChang
         {...placement}
         collisionPadding={12}
         data-testid="team-board"
-        className="flex max-h-[min(560px,var(--radix-popover-content-available-height))] w-[380px] flex-col overflow-hidden rounded-xl border-border/50 bg-popover p-0 shadow-dialog"
+        className="flex max-h-[min(620px,var(--radix-popover-content-available-height))] w-[440px] flex-col overflow-hidden rounded-xl border-border/50 bg-popover p-0 shadow-dialog"
         onOpenAutoFocus={(event) => event.preventDefault()}
         // React events bubble through the portal into what holds the button.
         onClick={(event) => event.stopPropagation()}

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { AgentChoiceEditor } from '@/components/lead/AgentChoiceEditor';
 import { choiceLabel, nextChoice } from '@/components/lead/leadModel';
 import { LEAD_QUIET_BUTTON } from '@/components/lead/leadStyles';
@@ -13,7 +13,11 @@ import { cn } from '@/lib/utils';
 import { useLocale } from '@/locales';
 import { useAppStore } from '@/store';
 import type { CodexModelOption } from '@/types/lead';
-import type { TeamMode } from '@/types/team';
+import type { TeamMode, TeamTask } from '@/types/team';
+import { SwarmHive } from './SwarmHive';
+import { TeamBench } from './TeamBench';
+import { TeamCritter } from './TeamCritter';
+import { critterFor } from './critters';
 import { createTeamDraft, maxChoices, SWARM_CONCURRENCY, switchMode, type TeamDraft } from './teamRequest';
 
 const MODES = [
@@ -85,7 +89,7 @@ export function TeamDraftPill({ draft, onDraftChange }: { draft: TeamDraft; onDr
           sideOffset={8}
           collisionPadding={12}
           data-testid="team-draft-options"
-          className="w-[340px] rounded-xl border-border/50 bg-popover p-3 shadow-dialog"
+          className="w-[340px] overflow-hidden rounded-xl border-border/50 bg-popover p-3 shadow-dialog"
           onOpenAutoFocus={(event) => event.preventDefault()}
         >
           <TeamDraftOptions draft={draft} onDraftChange={onDraftChange} />
@@ -134,6 +138,45 @@ function Segmented<T extends string | number>({ label, value, options, onChange 
   );
 }
 
+const PREVIEW_CELLS = 27;
+const NO_TASKS: TeamTask[] = [];
+
+/** Who will turn up: as many bees as run at once, or a team at the models picked. */
+function DraftPreview({ draft }: { draft: TeamDraft }) {
+  const { choices, concurrency, mode } = draft;
+  const tasks = useMemo(() => Array.from({ length: PREVIEW_CELLS }, (_, at): TeamTask => ({
+    id: String(at),
+    title: '',
+    // Spread over the comb, and the ones already out stay where they are.
+    status: Array.from({ length: concurrency }, (_unused, bee) => (bee * 10 + 4) % PREVIEW_CELLS).includes(at) ? 'running' : 'pending',
+    blocked: false,
+    worker: null,
+  })), [concurrency]);
+  return (
+    <div aria-hidden data-testid="team-draft-preview" className="team-room -mx-3 -mt-3 overflow-hidden" data-mode={mode}>
+      {mode === 'swarm' ? (
+        <SwarmHive tasks={tasks} shape="strip" className="mx-auto h-[86px] w-[270px]" />
+      ) : (
+        <TeamBench tasks={NO_TASKS} className="flex h-[86px] items-end justify-center gap-1">
+          {[0, 1, 2].map((seat) => {
+            const choice = choices[seat % Math.max(1, choices.length)];
+            return (
+              <TeamCritter
+                key={seat}
+                avatar={critterFor('draft', seat)}
+                session={choice ? { provider: choice.provider, model: choice.model ?? null, envName: choice.envName ?? null } : null}
+                activity="working"
+                unit={0.98}
+                seat={seat}
+              />
+            );
+          })}
+        </TeamBench>
+      )}
+    </div>
+  );
+}
+
 function TeamDraftOptions({ draft, onDraftChange }: { draft: TeamDraft; onDraftChange: (draft: TeamDraft) => void }) {
   const { t } = useLocale();
   const environments = useAppStore((state) => state.environments);
@@ -158,6 +201,7 @@ function TeamDraftOptions({ draft, onDraftChange }: { draft: TeamDraft; onDraftC
 
   return (
     <div className="space-y-3">
+      <DraftPreview draft={draft} />
       <Segmented
         label={t('team.draftMode')}
         value={mode}
