@@ -1833,21 +1833,37 @@
 }
 
 /* --- Workspace main content container --- */
+/* The window's sheets (conversation, side panel): a crisp contact edge, then
+   wider and fainter layers. Negative spreads keep the light falling from above
+   and let it fade within the 12px gutter instead of ending at the window edge. */
+:root {
+  --ccem-sheet-shadow:
+    0 0 1px hsl(0 0% 0% / 0.24),
+    0 1px 2px hsl(0 0% 0% / 0.16),
+    0 3px 6px -1px hsl(0 0% 0% / 0.14),
+    0 7px 14px -4px hsl(0 0% 0% / 0.14),
+    0 14px 28px -10px hsl(0 0% 0% / 0.16);
+}
+
+.light {
+  --ccem-sheet-shadow:
+    0 0 1px hsl(32 18% 18% / 0.08),
+    0 1px 2px hsl(32 18% 18% / 0.035),
+    0 3px 6px -1px hsl(32 18% 18% / 0.035),
+    0 7px 14px -4px hsl(32 18% 18% / 0.04),
+    0 14px 28px -10px hsl(32 18% 18% / 0.06);
+}
+
 .workspace-main-container {
   background: hsl(var(--background) / 0.92);
   border: 1px solid hsl(var(--glass-border-light) / 0.06);
   border-radius: 24px;
-  box-shadow:
-    0 1px 3px hsl(var(--glass-shadow-base) / 0.08),
-    0 4px 16px hsl(var(--glass-shadow-base) / 0.06);
+  box-shadow: var(--ccem-sheet-shadow);
 }
 
 .light .workspace-main-container {
   background: hsl(40 25% 99% / 0.98);
   border: 1px solid hsl(40 15% 85% / 0.6);
-  box-shadow:
-    0 1px 3px hsl(40 10% 10% / 0.05),
-    0 8px 24px hsl(40 10% 10% / 0.03);
 }
 
 /* === Workspace split view ===
