@@ -6580,7 +6580,7 @@ export function Workspace({
         <div
           ref={workspaceColumnRef}
           data-ccem-workspace-column="true"
-          className="mx-3 mb-3 flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
+          className="mx-3 mb-3 flex min-h-0 min-w-0 flex-1 flex-col"
           style={sidePanelMotion ? { flex: `0 0 ${sidePanelMotion.column}px` } : undefined}
         >
           <WorkspaceStatusStrip
