@@ -23,6 +23,8 @@ mod desktop_instance_lock;
 mod dev_instance;
 mod diagnostic_log;
 mod webcontent_recovery;
+#[cfg(target_os = "macos")]
+mod wheel_phase;
 mod doctor;
 mod dsh_history;
 mod event_bus;
@@ -3576,8 +3578,8 @@ fn extract_jetbrains_projects(
 // ============================================
 
 #[tauri::command]
-fn check_ccem_installed() -> bool {
-    terminal::is_ccem_installed()
+async fn check_ccem_installed() -> bool {
+    tauri::async_runtime::spawn_blocking(terminal::is_ccem_installed).await.unwrap_or(false)
 }
 
 #[tauri::command]
@@ -3622,13 +3624,13 @@ async fn cancel_claude_runtime_install() -> Result<claude_runtime::ClaudeRuntime
 }
 
 #[tauri::command]
-fn check_codex_installed() -> bool {
-    terminal::is_codex_installed()
+async fn check_codex_installed() -> bool {
+    tauri::async_runtime::spawn_blocking(terminal::is_codex_installed).await.unwrap_or(false)
 }
 
 #[tauri::command]
-fn check_opencode_installed() -> bool {
-    terminal::is_opencode_installed()
+async fn check_opencode_installed() -> bool {
+    tauri::async_runtime::spawn_blocking(terminal::is_opencode_installed).await.unwrap_or(false)
 }
 
 #[derive(Debug, Clone, serde::Serialize, PartialEq, Eq)]
@@ -3671,8 +3673,8 @@ fn validate_agy_custom_path(path: Option<String>) -> Result<Option<String>, Stri
 }
 
 #[tauri::command]
-fn check_agy_installed() -> bool {
-    terminal::is_agy_installed()
+async fn check_agy_installed() -> bool {
+    tauri::async_runtime::spawn_blocking(terminal::is_agy_installed).await.unwrap_or(false)
 }
 
 #[tauri::command]
@@ -3704,12 +3706,11 @@ async fn list_agy_models(
 }
 
 #[tauri::command]
-fn check_tmux_installed() -> bool {
-    if !terminal::tmux_supported_on_current_platform() {
-        return false;
-    }
-
-    tmux::TmuxManager::check_tmux_installed().is_ok()
+async fn check_tmux_installed() -> bool {
+    tauri::async_runtime::spawn_blocking(|| {
+        terminal::tmux_supported_on_current_platform()
+            && tmux::TmuxManager::check_tmux_installed().is_ok()
+    }).await.unwrap_or(false)
 }
 
 #[derive(Debug, serde::Serialize)]
@@ -6749,6 +6750,7 @@ pub fn run_desktop_app() -> i32 {
             }
         })
         .setup(move |app| {
+            terminal::prewarm_login_shell_paths();
             tauri::async_runtime::spawn_blocking(|| {
                 if let Err(error) = agent_home::ensure_agent_homes() {
                     eprintln!("CCEM agent profile preparation failed: {error}");
@@ -6764,6 +6766,7 @@ pub fn run_desktop_app() -> i32 {
             // Keep decorum's macOS delegate out of the process so resize does not repaint controls.
             #[cfg(target_os = "macos")]
             {
+                wheel_phase::install();
                 let main_window = app.get_webview_window("main").unwrap();
                 if let Err(error) = sync_macos_window_appearance(&main_window, &startup_settings) {
                     eprintln!("Window appearance warning: {}", error);

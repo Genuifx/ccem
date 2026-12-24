@@ -141,11 +141,23 @@ export interface TranscriptResizeCompensatorOptions {
   isFollowMode: () => boolean;
   /** Follow-mode bottom pin; the caller owns the programmatic flag protocol. */
   scrollToBottom: (container: HTMLElement) => void;
+  /**
+   * Scroll events run before ResizeObserver, so content that changed height
+   * since the last event would be captured as the new reading position. Set
+   * this to correct it first. Every other scrollTop compensation must then call
+   * `captureAnchor`, or it is applied twice (windowing does not, so leave it off
+   * there).
+   */
+  correctShiftOnScroll?: boolean;
+  /** Called right before a reading-position correction is written to scrollTop. */
+  beforeCorrection?: () => void;
 }
 
 export interface TranscriptResizeCompensator {
   /** React to a content size change (wired to a ResizeObserver when present). */
   handleContentResize: () => void;
+  /** Take the current position as the one to hold. */
+  captureAnchor: () => void;
   dispose: () => void;
 }
 
@@ -155,6 +167,8 @@ interface TrackedReadingAnchor {
   element: HTMLElement | null;
   /** Content height when the anchor was captured/refreshed (delta fallback). */
   contentHeight: number;
+  /** Element top in content space: changes with the content, not with scrolling. */
+  contentTop: number;
 }
 
 /**
@@ -170,7 +184,11 @@ export function attachTranscriptResizeCompensator(
 
   const isMeasurable = () => container.clientWidth > 0 && container.clientHeight > 0;
 
-  const handleScroll = () => {
+  const contentTopOf = (element: HTMLElement) => element.getBoundingClientRect().top
+    - container.getBoundingClientRect().top
+    + container.scrollTop;
+
+  const captureAnchor = () => {
     if (!isMeasurable() || isFollowMode()) {
       // Follow mode needs no anchor (it pins to the bottom instead), and a
       // zero-geometry container must not capture garbage anchors.
@@ -195,7 +213,19 @@ export function attachTranscriptResizeCompensator(
       anchor,
       element,
       contentHeight: container.scrollHeight,
+      contentTop: element ? contentTopOf(element) : 0,
     };
+  };
+
+  const handleScroll = () => {
+    if (options.correctShiftOnScroll && tracked?.element?.isConnected && isMeasurable() && !isFollowMode()) {
+      const shift = contentTopOf(tracked.element) - tracked.contentTop;
+      if (Math.abs(shift) >= TRANSCRIPT_ANCHOR_EPSILON_PX) {
+        options.beforeCorrection?.();
+        container.scrollTop += shift;
+      }
+    }
+    captureAnchor();
   };
 
   const handleContentResize = () => {
@@ -231,8 +261,10 @@ export function attachTranscriptResizeCompensator(
       tracked.element = element;
       tracked.contentHeight = container.scrollHeight;
       if (Math.abs(delta) >= TRANSCRIPT_ANCHOR_EPSILON_PX) {
+        options.beforeCorrection?.();
         container.scrollTop += delta;
       }
+      tracked.contentTop = contentTopOf(element);
       return;
     }
     const heightDelta = container.scrollHeight - tracked.contentHeight;
@@ -268,6 +300,7 @@ export function attachTranscriptResizeCompensator(
 
   return {
     handleContentResize,
+    captureAnchor,
     dispose() {
       container.removeEventListener('scroll', handleScroll);
       resizeObserver?.disconnect();

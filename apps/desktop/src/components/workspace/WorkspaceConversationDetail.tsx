@@ -2,6 +2,11 @@ import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useStat
 import { Layers3 } from '@/lib/lucide-react';
 import { WorkspaceQuotaResumeCard } from './WorkspaceQuotaResumeCard';
 import { WorkspaceTranscriptList } from './WorkspaceTranscriptList';
+import { pauseNativeScroll, useScrollLayerSwapGuard } from './useScrollLayerSwapGuard';
+import {
+  attachTranscriptResizeCompensator,
+  type TranscriptResizeCompensator,
+} from './workspaceTranscriptScrollControl';
 import { buildWorkspaceTodos } from './workspaceTodos';
 import { cn } from '@/lib/utils';
 import { ScrollArea } from '@/components/ui/scroll-area';
@@ -87,12 +92,14 @@ function WorkspaceConversationDetail({
   const [, startTransition] = useTransition();
   const messagesContainerRef = useRef<HTMLDivElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
+  useScrollLayerSwapGuard(messagesContainerRef, contentRef);
   const loadMoreSentinelRef = useRef<HTMLDivElement>(null);
   const initialScrollKeyRef = useRef<string | null>(null);
   const lastVisibleMessageCountRef = useRef(0);
   const programmaticScrollRef = useRef(false);
   const autoScrollDetachedRef = useRef(false);
   const pendingPrependScrollHeightRef = useRef<number | null>(null);
+  const resizeCompensatorRef = useRef<TranscriptResizeCompensator | null>(null);
   const scrollFrameRef = useRef<number | null>(null);
   const scrollSettleTimeoutRef = useRef<number | null>(null);
   const messageBatchSize = getPerformanceMode() === 'reduced' ? 24 : 48;
@@ -122,7 +129,9 @@ function WorkspaceConversationDetail({
     });
   }, [messageBatchSize, scrollContextKey, visibleMessages.length]);
 
-  useEffect(() => {
+  // Layout effect: with cached messages the initial pin below runs in this same
+  // commit, and a later reset would make the first history expansion pin again.
+  useLayoutEffect(() => {
     initialScrollKeyRef.current = null;
     lastVisibleMessageCountRef.current = 0;
     autoScrollDetachedRef.current = false;
@@ -171,6 +180,29 @@ function WorkspaceConversationDetail({
     };
   }, [cancelPendingAutoScroll, scrollContextKey]);
 
+  // Freshly mounted rows change height once their diagrams and images land, after
+  // the prepend compensation below. Must attach after the listeners above: they
+  // decide whether a scroll event leaves follow mode.
+  useEffect(() => {
+    const container = messagesContainerRef.current;
+    if (!container) {
+      return;
+    }
+    const compensator = attachTranscriptResizeCompensator({
+      container,
+      getContentElement: () => contentRef.current,
+      isFollowMode: () => programmaticScrollRef.current || !autoScrollDetachedRef.current,
+      scrollToBottom: () => scrollToLatest(container),
+      correctShiftOnScroll: true,
+      beforeCorrection: () => pauseNativeScroll(container),
+    });
+    resizeCompensatorRef.current = compensator;
+    return () => {
+      resizeCompensatorRef.current = null;
+      compensator.dispose();
+    };
+  }, [scrollContextKey]);
+
   useLayoutEffect(() => {
     if (displayedMessages.length === 0 || !messagesContainerRef.current) {
       return;
@@ -216,7 +248,9 @@ function WorkspaceConversationDetail({
     }
 
     const container = messagesContainerRef.current;
+    pauseNativeScroll(container, 2);
     container.scrollTop += container.scrollHeight - previousScrollHeight;
+    resizeCompensatorRef.current?.captureAnchor();
   }, [displayedMessages.length]);
 
   useEffect(() => {

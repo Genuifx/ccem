@@ -368,6 +368,7 @@ struct RecoveryState {
     last_sample_wall_time: Option<String>,
     last_sample_document_id: Option<String>,
     last_sample_generation: Option<u64>,
+    last_sample_footprint_bytes: Option<u64>,
     logger: RecoveryLogger,
 }
 
@@ -435,6 +436,7 @@ impl RecoveryState {
             "lastSampleAt": self.last_sample_wall_time,
             "lastSampleDocumentId": self.last_sample_document_id,
             "lastSampleGeneration": self.last_sample_generation,
+            "lastSampleFootprintBytes": self.last_sample_footprint_bytes,
             "lastSample": self.last_sample,
         }));
     }
@@ -760,6 +762,7 @@ pub fn initialize(app: &AppHandle) {
         last_sample_wall_time: None,
         last_sample_document_id: None,
         last_sample_generation: None,
+        last_sample_footprint_bytes: None,
         logger,
     };
     state.record("native_recovery_initialized");
@@ -954,9 +957,66 @@ fn require_main(webview: &Webview) -> Result<(), &'static str> {
     }
 }
 
-/// Read-only smoke probe. The SPI is excluded from release builds and cannot
+/// PID of the process rendering this WKWebView. WebKit declares
+/// `_webProcessIdentifier` as pid_t in WKWebViewPrivate.h; it is SPI, so a
+/// WebKit that drops it yields `None`. Call on the main thread.
+#[cfg(target_os = "macos")]
+fn web_content_process_id(platform: &tauri::webview::PlatformWebview) -> Option<libc::pid_t> {
+    use objc2::{
+        msg_send,
+        runtime::{AnyObject, Bool},
+        sel,
+    };
+    let pointer = platform.inner().cast::<AnyObject>();
+    if pointer.is_null() {
+        return None;
+    }
+    // SAFETY: Tauri owns this live WKWebView. The selector's presence is checked
+    // before sending it; no retain, delegate, or process is modified.
+    let pid: libc::pid_t = unsafe {
+        let object = &*pointer;
+        let supported: Bool = msg_send![object, respondsToSelector: sel!(_webProcessIdentifier)];
+        if !supported.as_bool() {
+            return None;
+        }
+        msg_send![object, _webProcessIdentifier]
+    };
+    (pid > 1 && pid as u32 != std::process::id()).then_some(pid)
+}
+
+/// The figure `footprint` and Activity Monitor report, for one of our processes.
+#[cfg(target_os = "macos")]
+fn physical_footprint_bytes(pid: libc::pid_t) -> Option<u64> {
+    let mut usage = std::mem::MaybeUninit::<libc::rusage_info_v2>::zeroed();
+    // SAFETY: the buffer has the layout RUSAGE_INFO_V2 asks the kernel to fill.
+    let status =
+        unsafe { libc::proc_pid_rusage(pid, libc::RUSAGE_INFO_V2, usage.as_mut_ptr().cast()) };
+    (status == 0).then(|| unsafe { usage.assume_init() }.ri_phys_footprint)
+}
+
+/// Best effort: `None` whenever WebKit or the kernel does not answer at once.
+fn web_content_footprint_bytes(webview: &Webview) -> Option<u64> {
+    #[cfg(target_os = "macos")]
+    {
+        // Synchronous commands run on the main thread, where Tauri calls this
+        // inline. Never wait for it: diagnostics must not block the UI.
+        let (sender, receiver) = std::sync::mpsc::sync_channel(1);
+        webview
+            .with_webview(move |platform| {
+                let _ = sender.send(web_content_process_id(&platform));
+            })
+            .ok()?;
+        physical_footprint_bytes(receiver.try_recv().ok()??)
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = webview;
+        None
+    }
+}
+
+/// Read-only smoke probe. The command is excluded from release builds and cannot
 /// target any WebView other than this named development instance's main view.
-/// WebKit declares `_webProcessIdentifier` as pid_t in WKWebViewPrivate.h.
 #[cfg(all(target_os = "macos", debug_assertions))]
 fn process_probe_enabled(flag: Option<&str>, identifier: &str) -> bool {
     flag == Some("1")
@@ -984,33 +1044,8 @@ pub async fn webcontent_debug_main_process_id(webview: Webview) -> Result<i32, S
     let (sender, receiver) = std::sync::mpsc::sync_channel(1);
     webview
         .with_webview(move |platform| {
-            use objc2::{
-                msg_send,
-                runtime::{AnyObject, Bool},
-                sel,
-            };
-            let result = (|| -> Result<i32, &'static str> {
-                let pointer = platform.inner().cast::<AnyObject>();
-                if pointer.is_null() {
-                    return Err("Main WKWebView is unavailable");
-                }
-                // SAFETY: Tauri owns this live WKWebView and calls this closure on
-                // its main thread. The selector's presence and pid_t ABI are checked
-                // before sending it; no retain, delegate, or process is modified.
-                let pid: libc::pid_t = unsafe {
-                    let object = &*pointer;
-                    let supported: Bool =
-                        msg_send![object, respondsToSelector: sel!(_webProcessIdentifier)];
-                    if !supported.as_bool() {
-                        return Err("WebKit process identity SPI is unavailable");
-                    }
-                    msg_send![object, _webProcessIdentifier]
-                };
-                if pid <= 1 || pid as u32 == std::process::id() {
-                    return Err("Main WebContent has no valid separate process");
-                }
-                Ok(pid)
-            })();
+            let result = web_content_process_id(&platform)
+                .ok_or("Main WebContent has no readable separate process");
             let _ = sender.send(result);
         })
         .map_err(|_| "Main WebView process probe dispatch failed")?;
@@ -1162,6 +1197,7 @@ pub fn webcontent_frontend_sample(
 ) -> Result<(), String> {
     require_main(&webview)?;
     sample.validate()?;
+    let footprint_bytes = web_content_footprint_bytes(&webview);
     let mut state = state
         .0
         .lock()
@@ -1181,6 +1217,7 @@ pub fn webcontent_frontend_sample(
     state.last_sample_wall_time = Some(chrono::Utc::now().to_rfc3339());
     state.last_sample_document_id = Some(document_id);
     state.last_sample_generation = Some(generation);
+    state.last_sample_footprint_bytes = footprint_bytes;
     state.record("frontend_sample");
     Ok(())
 }
@@ -1208,6 +1245,7 @@ mod tests {
                 last_sample_wall_time: None,
                 last_sample_document_id: None,
                 last_sample_generation: None,
+                last_sample_footprint_bytes: None,
                 logger: RecoveryLogger {
                     path: None,
                     app_identifier: "test".into(),
@@ -1724,6 +1762,13 @@ mod tests {
         }
         .validate()
         .is_err());
+    }
+
+    #[test]
+    #[cfg(target_os = "macos")]
+    fn footprint_is_read_for_live_processes_and_absent_otherwise() {
+        assert!(physical_footprint_bytes(std::process::id() as i32).is_some_and(|n| n > 0));
+        assert_eq!(physical_footprint_bytes(i32::MAX), None);
     }
 
     #[test]

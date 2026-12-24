@@ -94,6 +94,7 @@ import {
   type ComposerSubmitPayload,
 } from './composerAttachments';
 import { WorkspaceTranscriptList } from './WorkspaceTranscriptList';
+import { useScrollLayerSwapGuard } from './useScrollLayerSwapGuard';
 import {
   attachTranscriptResizeCompensator,
   isTranscriptUserScrollIntervention,
@@ -1781,6 +1782,7 @@ const WorkspaceNativeSessionViewContent = memo(function WorkspaceNativeSessionVi
   const lastSummaryRefreshTimestampRef = useRef(0);
   const containerRef = useRef<HTMLDivElement>(null);
   const contentRef = useRef<HTMLDivElement | null>(null);
+  useScrollLayerSwapGuard(containerRef, contentRef);
   const programmaticScrollRef = useRef(false);
   const autoScrollDetachedRef = useRef(false);
   /**
