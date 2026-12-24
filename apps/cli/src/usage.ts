@@ -95,7 +95,10 @@ function normalizeModelName(model: string): string {
 // 加载价格数据
 let pricesCache: Record<string, ModelPrice> | null = null;
 
-export async function loadPrices(): Promise<Record<string, ModelPrice>> {
+type UsageOptions = { offline?: boolean };
+
+export async function loadPrices({ offline }: UsageOptions = {}): Promise<Record<string, ModelPrice>> {
+  if (offline) return loadLocalPrices();
   if (pricesCache) return pricesCache;
 
   await ensureCcemDir();
@@ -128,29 +131,18 @@ export async function loadPrices(): Promise<Record<string, ModelPrice>> {
     // 远程获取失败，尝试本地
   }
 
-  // 尝试从用户缓存目录加载
-  try {
-    const content = await fsPromises.readFile(pricesPath, 'utf-8');
-    const data = JSON.parse(content);
-    pricesCache = data;
-    return data;
-  } catch {
-    // 用户缓存加载失败
-  }
+  pricesCache = await loadLocalPrices();
+  return pricesCache;
+}
 
-  // 尝试从 ccem 安装目录加载内置价格文件
-  try {
-    const bundledPath = getBundledPricesPath();
-    const content = await fsPromises.readFile(bundledPath, 'utf-8');
-    const data = JSON.parse(content);
-    pricesCache = data;
-    return data;
-  } catch {
-    // 内置价格文件加载失败
+async function loadLocalPrices(): Promise<Record<string, ModelPrice>> {
+  for (const file of [getPricesPath(), getBundledPricesPath()]) {
+    try {
+      return JSON.parse(await fsPromises.readFile(file, 'utf-8'));
+    } catch {
+      // 缓存缺失或损坏时继续尝试内置价格。
+    }
   }
-
-  // 使用默认价格
-  pricesCache = DEFAULT_PRICES;
   return DEFAULT_PRICES;
 }
 
@@ -468,10 +460,10 @@ async function parseJSONLFileAsync(filePath: string, prices: Record<string, Mode
 }
 
 // 获取使用统计（带增量缓存）- 完全 Async
-async function loadUsageEntries(signal?: AbortSignal): Promise<FileStatsEntry[]> {
+async function loadUsageEntries(options: UsageOptions, signal?: AbortSignal): Promise<FileStatsEntry[]> {
   if (signal?.aborted) throw new Error('Aborted');
 
-  const prices = await loadPrices();
+  const prices = await loadPrices(options);
   if (signal?.aborted) throw new Error('Aborted');
 
   const files = await discoverClaudeUsageFiles(CLAUDE_PROJECTS_DIRS);
@@ -557,9 +549,9 @@ async function loadUsageEntries(signal?: AbortSignal): Promise<FileStatsEntry[]>
 
 export type DailyModelUsage = TokenUsageWithCost & { date: string; model: string };
 
-export async function getDailyModelUsage(): Promise<DailyModelUsage[]> {
+export async function getDailyModelUsage(options: UsageOptions = {}): Promise<DailyModelUsage[]> {
   const groups = new Map<string, DailyModelUsage>();
-  for (const entry of await loadUsageEntries()) {
+  for (const entry of await loadUsageEntries(options)) {
     const time = new Date(entry.timestamp);
     const date = Number.isFinite(time.getTime()) ? localDateKey(time) : 'unknown';
     const model = normalizeModelName(entry.model);
@@ -571,8 +563,8 @@ export async function getDailyModelUsage(): Promise<DailyModelUsage[]> {
   );
 }
 
-export async function getUsageStats(signal?: AbortSignal): Promise<UsageStats> {
-  const entries = await loadUsageEntries(signal);
+export async function getUsageStats(signal?: AbortSignal, options: UsageOptions = {}): Promise<UsageStats> {
+  const entries = await loadUsageEntries(options, signal);
   const now = new Date();
   const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate());
   const weekStart = new Date(todayStart);

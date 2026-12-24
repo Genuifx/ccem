@@ -1623,16 +1623,17 @@ desktopCmd
 program
   .command('usage')
   .description('显示使用统计并刷新缓存')
+  .option('--offline', '跳过联网更新价格，使用本地缓存或内置价格估算费用')
   .option('--daily-models', '按本地日期和模型列出用量及估算费用')
   .option('--json', '以 JSON 格式输出')
   .action(async function(this: any) {
     const opts = this.opts();
     if (opts.dailyModels) {
-      const rows = await getDailyModelUsage();
+      const rows = await getDailyModelUsage({ offline: opts.offline });
       console.log(opts.json ? JSON.stringify(rows, null, 2) : renderDailyModelUsage(rows));
       return;
     }
-    const stats = await getUsageStats();
+    const stats = await getUsageStats(undefined, { offline: opts.offline });
     if (opts.json) {
       console.log(JSON.stringify(stats, null, 2));
     } else {
