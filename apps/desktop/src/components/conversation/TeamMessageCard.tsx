@@ -10,6 +10,14 @@ const TONE_BY_OUTCOME: Record<string, string> = {
   被中断: 'interrupted',
 };
 
+const LABEL: Record<CcemTeamMessage['variant'], string> = {
+  summary: 'team.msgSummary',
+  message: 'team.msgMessage',
+  ready: 'team.msgReady',
+  member_brief: 'team.msgBrief',
+  worker_brief: 'team.msgBrief',
+};
+
 /** A swarm's summary, a team message, or the brief a member started from. */
 export function TeamMessageCard({ parsed, timeLabel }: { parsed: CcemTeamMessage; timeLabel: string | null }) {
   const { t } = useLocale();
@@ -20,9 +28,7 @@ export function TeamMessageCard({ parsed, timeLabel }: { parsed: CcemTeamMessage
     setOpen((current) => !current);
   }, [rendered]);
 
-  const label = parsed.variant === 'summary'
-    ? t('team.msgSummary')
-    : t(parsed.variant === 'message' ? 'team.msgMessage' : 'team.msgBrief');
+  const label = t(LABEL[parsed.variant]);
   const who = parsed.who ?? (parsed.variant === 'message' ? t('team.lead') : null);
 
   return (

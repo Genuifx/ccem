@@ -344,6 +344,8 @@ interface WorkspaceNativeSessionViewProps {
   agyModelsLoading?: boolean;
   onRefreshAgyModels?: () => void;
   onLaunchNewSession?: (client: LaunchClient) => void;
+  /** Its team is at work and will wake it: too early to suggest what comes next. */
+  waitsForTeam?: boolean;
   /** suggestion id -> child session keys, for next-step cards. */
   startedNextStepChildKeys?: Map<string, string[]>;
   onStartNextStepSession?: (
@@ -1563,6 +1565,7 @@ const WorkspaceNativeSessionViewContent = memo(function WorkspaceNativeSessionVi
   onNavigateEnvironments,
   onNavigateChatApp,
   reviewWorkingDir,
+  waitsForTeam = false,
   startedNextStepChildKeys,
   onStartNextStepSession,
   onOpenSessionKey,
@@ -4398,7 +4401,7 @@ const WorkspaceNativeSessionViewContent = memo(function WorkspaceNativeSessionVi
     session, events, messages, todos: sessionTodos,
     awaiting: isAwaitingResponse,
     visible: isVisible,
-    blocked: hasBlockingAttention || composerQueuedMessages.length > 0
+    blocked: waitsForTeam || hasBlockingAttention || composerQueuedMessages.length > 0
       || sessionAnnotations.pendingAnnotations.length > 0,
     hasDraft: composerHasDraft,
     enabled: !isRecoveringWebcontent(),
@@ -5047,6 +5050,7 @@ const WorkspaceNativeSessionViewContent = memo(function WorkspaceNativeSessionVi
         searchWorkspaceFiles={searchWorkspaceFiles}
         routeRuntimeId={session.provider === 'claude' ? session.runtime_id : null}
         currentRuntimeId={session.runtime_id}
+        teamSessionKey={`${session.provider}:${session.provider === 'codex' && session.codex_isolated ? 'isolated:' : ''}${session.runtime_id}`}
         onNavigateEnvironments={onNavigateEnvironments}
         planModeEnabled={composerPlanModeEnabled}
         onPlanModeEnabledChange={handlePlanModeEnabledChange}

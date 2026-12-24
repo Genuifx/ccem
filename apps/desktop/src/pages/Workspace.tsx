@@ -48,7 +48,10 @@ import { ProjectTree } from '@/components/workspace/ProjectTree';
 import { LeadRows, type LeadRowModel } from '@/components/lead/LeadRows';
 import { leadDirKeys, withoutLeadNodes, withoutLeadSessions } from '@/components/lead/leadSidebar';
 import { TeamBadge } from '@/components/team/TeamBadge';
-import { activeMembers, swarmWorkerKeys, teamsByLeadKey, withoutSwarmWorkers, withTeamParents } from '@/components/team/teamModel';
+import { TeamDock } from '@/components/team/TeamDock';
+import { TeamDraftPill, TeamMenuRows } from '@/components/team/TeamDraftControls';
+import { TeamsContext, type TeamsContextValue } from '@/components/team/TeamsContext';
+import { activeMembers, leadWaits, swarmWorkerKeys, teamsByLeadKey, withoutSwarmWorkers, withTeamParents } from '@/components/team/teamModel';
 import { useTeams } from '@/hooks/useTeams';
 import { WorkspaceGlobalSearch } from '@/components/workspace/WorkspaceGlobalSearch';
 import { readPendingGuidanceQueueIds, WorkspaceNativeSessionView } from '@/components/workspace/WorkspaceNativeSessionView';
@@ -5816,6 +5819,7 @@ export function Workspace({
           valueRevision={historyComposerRevision}
           onValueChange={handleHistoryComposerTextChange}
           recoveryDraftKey={recoveryDraftKey('history', selectedSession.source, selectedSession.id)}
+          teamSessionKey={toSessionKey(selectedSession)}
           onSubmit={handleContinueHistorySession}
           placeholder={
             historyRouteResolutionStatus === 'resolving'
@@ -5969,6 +5973,11 @@ export function Workspace({
   const openLeadLink = useCallback((link: string) => {
     void openCcemSessionLink(link);
   }, [openCcemSessionLink]);
+  const teamsContext = useMemo<TeamsContextValue>(() => ({
+    teams,
+    onOpenSessionLink: openLeadLink,
+    composer: { Dock: TeamDock, DraftPill: TeamDraftPill, MenuRows: TeamMenuRows },
+  }), [openLeadLink, teams]);
   const teamsByLead = useMemo(() => teamsByLeadKey(teams), [teams]);
   const renderTeamBadge = useCallback((sessionKey: string) => {
     const own = teamsByLead.get(sessionKey);
@@ -6611,6 +6620,7 @@ export function Workspace({
     <WorkspaceSidePanelContext.Provider value={userSidePanel}>
     <WorkspaceFileLinkContext.Provider value={fileLinkTarget}>
     <WorkspaceSessionLinkContext.Provider value={sessionLinkTarget}>
+    <TeamsContext.Provider value={teamsContext}>
     <div className="flex h-full flex-col">
       <div
         ref={browserLayoutRef}
@@ -6816,6 +6826,7 @@ export function Workspace({
                           onRefreshAgyModels={handleRefreshAgyModels}
                           onLaunchNewSession={handleNewSession}
                           onForkTurnRequest={openForkTurn}
+                          waitsForTeam={leadWaits(teams, `${entry.session.provider}:${runtimeId}`)}
                           startedNextStepChildKeys={startedNextStepChildKeys}
                           onStartNextStepSession={handleStartNextStepSession}
                           onOpenSessionKey={handleOpenSessionKey}
@@ -6972,6 +6983,7 @@ export function Workspace({
       <ClaudeRuntimeRequiredDialog open={claudeRuntimeRequired} onOpenChange={setClaudeRuntimeRequired} />
       <AgyAuthRequiredDialog open={agyAuthRequired} onOpenChange={setAgyAuthRequired} />
     </div>
+    </TeamsContext.Provider>
     </WorkspaceSessionLinkContext.Provider>
     </WorkspaceFileLinkContext.Provider>
     </WorkspaceSidePanelContext.Provider>

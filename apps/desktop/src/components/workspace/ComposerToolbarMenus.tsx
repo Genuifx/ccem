@@ -160,6 +160,8 @@ export interface ComposerQuickMenuProps {
   planModeKind: 'session_permission' | 'command_prefix';
   onPlanModeEnabledChange?: (enabled: boolean) => void;
   routeDraftRow?: ReactNode;
+  /** Form a team or start a swarm; absent where the session cannot lead. */
+  teamRows?: (close: () => void) => ReactNode;
   triggerClassName?: string;
   /** Hide "reference session" for clients that cannot list the host's sessions. */
   hidePickSessionAction?: boolean;
@@ -182,6 +184,7 @@ export function ComposerQuickMenu({
   planModeKind,
   onPlanModeEnabledChange,
   routeDraftRow,
+  teamRows,
   triggerClassName,
   hidePickSessionAction = false,
 }: ComposerQuickMenuProps) {
@@ -366,6 +369,13 @@ export function ComposerQuickMenu({
                 </TooltipContent>
               </Tooltip>
             )}
+
+            {teamRows ? (
+              <>
+                <div className="mx-2 my-1.5 h-px border-t border-border/50" />
+                {teamRows(() => handleOpenChange(false))}
+              </>
+            ) : null}
 
             {hasModeRows ? (
               <div className="mx-2 my-1.5 h-px border-t border-border/50" />

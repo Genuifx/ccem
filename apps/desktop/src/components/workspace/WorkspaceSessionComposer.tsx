@@ -140,6 +140,9 @@ import {
 import { composerSegmentsReferenceImageAttachment } from './composerImageReferences';
 import { WorkspaceComposerAnnotations } from './WorkspaceAnnotations';
 import { ComposerEnginePicker, ComposerQuickMenu } from './ComposerToolbarMenus';
+import { useTeamsContext } from '@/components/team/TeamsContext';
+import { dockSeat } from '@/components/team/teamModel';
+import { canCarryTeamRequest, withTeamRequest, type TeamDraft } from '@/components/team/teamRequest';
 import {
   WorkspaceRoutePill,
   ComposerRouteDraftRow,
@@ -222,6 +225,8 @@ interface WorkspaceSessionComposerProps {
   routeRuntimeId?: string | null;
   /** Identity of the composer owner, independent of dynamic routing. */
   currentRuntimeId?: string | null;
+  /** The open conversation's sidebar key, for the strip of the team it is in. */
+  teamSessionKey?: string | null;
   sessionReferencesClient?: SessionReferenceClient;
   onNavigateEnvironments?: () => void;
   /**
@@ -855,6 +860,7 @@ function WorkspaceSessionComposer({
   onEscInterrupt,
   routeRuntimeId = null,
   currentRuntimeId = null,
+  teamSessionKey = null,
   sessionReferencesClient = sessionReferenceClient,
   onNavigateEnvironments,
   routeDraft = null,
@@ -928,6 +934,15 @@ function WorkspaceSessionComposer({
   );
   const [attachments, setAttachments] = useState<ComposerAttachment[]>([]);
   const attachmentsRef = useRef(attachments);
+  const teamsContext = useTeamsContext();
+  const [teamRequest, setTeamRequest] = useState<TeamDraft | null>(null);
+  useEffect(() => setTeamRequest(null), [teamSessionKey]);
+  // Codex cannot lead, and a team's own members do not start teams.
+  const TeamParts = teamsContext?.composer;
+  const canFormTeam = teamsContext !== null && !disabled && (provider === 'claude' || provider === 'agy')
+    && (!teamSessionKey || (dockSeat(teamsContext.teams, teamSessionKey)?.self ?? 'lead') === 'lead');
+  const teamDraft = canFormTeam ? teamRequest : null;
+  const promptPlaceholder = teamDraft ? t(`team.placeholder_${teamDraft.mode}`) : placeholder;
   const annotationsRef = useRef(annotations);
   annotationsRef.current = annotations;
   const recoveredDraftsRef = useRef(new WeakSet<object>());
@@ -1579,6 +1594,8 @@ function WorkspaceSessionComposer({
         return rejectUnadmittedDraft();
       }
     }
+    const carriesTeam = teamDraft !== null && canCarryTeamRequest(text);
+    if (carriesTeam) text = withTeamRequest(text, teamDraft);
     const promptAnnotations = parseWorkspacePromptAnnotations(annotations);
     if (promptAnnotations == null) {
       toast.error(t('workspace.messageAnnotationsInvalid'));
@@ -1670,6 +1687,7 @@ function WorkspaceSessionComposer({
       setInlineSkillPopover(null);
       setTriggerPanelState(null);
       onAnnotationsSent?.(submittedAnnotations);
+      if (carriesTeam) setTeamRequest(null);
     }
     return result;
   }, [
@@ -1686,6 +1704,7 @@ function WorkspaceSessionComposer({
     workingDir,
     currentRuntimeId,
     sessionReferencesClient,
+    teamDraft,
   ]);
 
   const handleComposerSubmit = useCallback(async () => {
@@ -1904,7 +1923,7 @@ function WorkspaceSessionComposer({
         value={composerSegments}
         onChange={handlePromptSegmentsChange}
         triggers={promptAreaTriggers}
-        placeholder={showSuggestion ? '' : placeholder}
+        placeholder={showSuggestion ? '' : promptPlaceholder}
         disabled={disabled}
         minHeight={defaultEditorMinHeight}
         maxHeight={compact ? 160 : 260}
@@ -1966,7 +1985,7 @@ function WorkspaceSessionComposer({
           handleRouteShortcut(event);
         }}
         className="ccem-prompt-area"
-        aria-label={placeholder}
+        aria-label={promptPlaceholder}
         aria-keyshortcuts={routeShortcutAvailable ? 'Shift+Backquote' : undefined}
       />
       {showSuggestion && (
@@ -1995,6 +2014,9 @@ function WorkspaceSessionComposer({
               {floatingAboveComposer}
             </div>
           </div>
+        ) : null}
+        {teamSessionKey && TeamParts && !combinedAboveComposer && !floatingAboveComposer ? (
+          <TeamParts.Dock sessionKey={teamSessionKey} compact={compact} />
         ) : null}
         {combinedAboveComposer ? (
           <div ref={attentionDockRef} data-composer-attention-layout="inline" className="workspace-attention-dock relative z-10 -mb-[18px] flex justify-center">
@@ -2054,7 +2076,7 @@ function WorkspaceSessionComposer({
             planModeEnabled && 'border-primary/15',
           )}
         >
-          {planModeEnabled || routeRuntimeId || routeDraftPillVisible ? (
+          {planModeEnabled || routeRuntimeId || routeDraftPillVisible || teamDraft ? (
             <div className="mb-3 flex items-center gap-2 empty:hidden">
               {planModeEnabled ? (
                 <span className="inline-flex items-center gap-1.5 rounded-[6px] bg-primary/[0.06] px-2 py-0.5 text-[10px] font-medium leading-5 text-primary/70">
@@ -2062,6 +2084,7 @@ function WorkspaceSessionComposer({
                   {t('workspace.composerPlanModeShort')}
                 </span>
               ) : null}
+              {teamDraft && TeamParts ? <TeamParts.DraftPill draft={teamDraft} onDraftChange={setTeamRequest} /> : null}
               {routeRuntimeId ? (
                 <WorkspaceRoutePill
                   runtimeId={routeRuntimeId}
@@ -2257,6 +2280,9 @@ function WorkspaceSessionComposer({
                 planModeKind={capabilities.planModeKind}
                 onPlanModeEnabledChange={onPlanModeEnabledChange}
                 triggerClassName={!compact ? (hero ? '-ml-2' : '-ml-1.5') : 'rounded-full'}
+                teamRows={canFormTeam && TeamParts ? (close) => (
+                  <TeamParts.MenuRows draft={teamDraft} onDraftChange={setTeamRequest} onPicked={() => { close(); promptAreaRef.current?.focus(); }} />
+                ) : undefined}
                 routeDraftRow={routeDraft != null && onRouteDraftChange && isRouteDraftRowVisible(provider) ? (
                   <ComposerRouteDraftRow
                     draft={routeDraft}

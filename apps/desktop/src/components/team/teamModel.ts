@@ -145,3 +145,37 @@ export function sessionActivity(session: Pick<TeamSession, 'status' | 'isActive'
 /** Someone in the team waits for an approval only the user can give. */
 export const teamNeedsUser = (team: TeamView) =>
   startedSessions(team).some((session) => sessionActivity(session) === 'approval');
+
+/** The lead has ended its turn and a member's or worker's result will wake it. */
+export const leadWaits = (teams: readonly TeamView[], sessionKey: string) =>
+  teams.some((team) => team.status === 'active'
+    && teamSessionKeys(team.lead).includes(sessionKey)
+    && (countTasks(team, 'running') > 0
+      || team.members.some((member) => ['working', 'approval'].includes(sessionActivity(member.session)))));
+
+/** The ids a blocked task still waits for. */
+export const openInputs = (team: Pick<TeamView, 'tasks'>, task: TeamTask) =>
+  (task.after ?? []).filter((id) => team.tasks.find((item) => item.id === id)?.status !== 'done');
+
+export interface DockSeat {
+  team: TeamView;
+  /** The session's own place: 'lead', a member's name or a swarm task's id. */
+  self: string;
+}
+
+/**
+ * The team a conversation shows over its composer. A member or worker always
+ * finds its way back to the lead; a lead sees the newest team still open.
+ */
+export function dockSeat(teams: readonly TeamView[], sessionKey: string): DockSeat | null {
+  const holds = (session: SessionIdentity | null | undefined) =>
+    Boolean(session) && teamSessionKeys(session!).includes(sessionKey);
+  for (const team of teams) {
+    const member = team.members.find((item) => holds(item.session));
+    if (member) return { team, self: member.name };
+    const task = team.tasks.find((item) => holds(item.worker) || item.pastSessions?.some(holds));
+    if (task) return { team, self: task.id };
+  }
+  const led = teams.find((team) => isTeamOpen(team) && holds(team.lead));
+  return led ? { team: led, self: 'lead' } : null;
+}

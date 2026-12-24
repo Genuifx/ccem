@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 import { listen } from '@tauri-apps/api/event';
-import { teamNeedsUser } from '@/components/team/teamModel';
+import { isTeamOpen } from '@/components/team/teamModel';
 import { getTeams } from '@/lib/team-ipc';
 import { TEAM_CHANGED_EVENT, type TeamView } from '@/types/team';
 
-const APPROVAL_REFRESH_MS = 3_000;
+const OPEN_REFRESH_MS = 3_000;
 const NO_TEAMS: TeamView[] = [];
 
 /** Every agent team and swarm, newest first, kept in step with the backend. */
@@ -16,13 +16,18 @@ export function useTeams(): TeamView[] {
     let disposed = false;
     // A swarm settles tasks in bursts: an older answer must not win.
     let latest = 0;
+    let shown = '[]';
     const refresh = () => {
       latest += 1;
       const request = latest;
       getTeams()
         .then((next) => {
           if (disposed || request !== latest) return;
-          setTeams((current) => (current.length === 0 && next.length === 0 ? current : next));
+          // The whole workspace hangs off this list: hand on changes only.
+          const text = JSON.stringify(next);
+          if (text === shown) return;
+          shown = text;
+          setTeams(next);
         })
         .catch((error) => console.warn('Failed to load teams:', error));
     };
@@ -35,13 +40,15 @@ export function useTeams(): TeamView[] {
     };
   }, []);
 
-  // An answered approval sends no team event: look again until it is gone.
-  const needsUser = teams.some(teamNeedsUser);
+  // Members start, finish and wait for approvals without a team event.
+  const someOpen = teams.some(isTeamOpen);
   useEffect(() => {
-    if (!needsUser) return undefined;
-    const timer = window.setInterval(() => refreshRef.current(), APPROVAL_REFRESH_MS);
+    if (!someOpen) return undefined;
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === 'visible') refreshRef.current();
+    }, OPEN_REFRESH_MS);
     return () => window.clearInterval(timer);
-  }, [needsUser]);
+  }, [someOpen]);
 
   return teams;
 }

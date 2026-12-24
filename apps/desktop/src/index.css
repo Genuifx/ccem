@@ -1190,6 +1190,48 @@
   transform-origin: center bottom;
 }
 
+/* The team strip rises from behind the composer and sinks back when it ends. */
+.team-dock {
+  display: grid;
+  grid-template-rows: 1fr;
+  margin-bottom: -18px;
+  animation: team-dock-rise 420ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.team-dock[data-leaving] {
+  grid-template-rows: 0fr;
+  margin-bottom: 0;
+  opacity: 0;
+  transition: grid-template-rows 260ms cubic-bezier(0.4, 0, 1, 1), margin-bottom 260ms cubic-bezier(0.4, 0, 1, 1), opacity 200ms ease-in;
+}
+
+@keyframes team-dock-rise {
+  from {
+    grid-template-rows: 0fr;
+    margin-bottom: 0;
+    opacity: 0;
+  }
+}
+
+.team-draft-pill {
+  animation: team-pill-in 280ms cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+
+@keyframes team-pill-in {
+  from {
+    opacity: 0;
+    transform: scale(0.85);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .team-dock,
+  .team-draft-pill {
+    animation: none;
+    transition: none;
+  }
+}
+
 /* Dock sections scroll natively; keep the thumb slim and quiet so a long
    question never reads as a second heavy gutter beside the card edge. */
 .workspace-attention-scroll {

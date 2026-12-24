@@ -94,3 +94,58 @@ test('messages merged behind a summary keep their own cards', async () => {
   assert.equal(parsed.kind, 'merged_batch');
   assert.deepEqual(parsed.items.map((item) => item.parsed?.variant ?? item.text), ['summary', 'message', '继续吧']);
 });
+
+test('the dock knows each seat, and a lead only sees a team still open', async () => {
+  const { dockSeat, leadWaits, openInputs } = await loadModel();
+  const crew = team({ members: [{ name: 'api', session: session('m', { status: 'processing' }) }] });
+  const swarm = team({ id: 's', mode: 'swarm', status: 'finished', tasks: [task('t1', 'done', { worker: session('w'), pastSessions: [session('old')] })] });
+  const seat = (teams, key) => {
+    const found = dockSeat(teams, key);
+    return found && [found.team.id, found.self];
+  };
+  assert.deepEqual(seat([swarm, crew], 'claude:lead'), ['team-1', 'lead']);
+  assert.equal(seat([swarm], 'claude:p-lead'), null);
+  assert.deepEqual(seat([swarm, crew], 'claude:p-m'), ['team-1', 'api']);
+  assert.deepEqual(seat([swarm, crew], 'claude:w'), ['s', 't1']);
+  assert.deepEqual(seat([swarm, crew], 'claude:old'), ['s', 't1']);
+  assert.equal(seat([swarm, crew], 'codex:w'), null);
+
+  assert.equal(leadWaits([crew], 'claude:lead'), true);
+  assert.equal(leadWaits([crew], 'claude:m'), false);
+  assert.equal(leadWaits([team({ members: [{ name: 'api', session: session('m') }] })], 'claude:lead'), false);
+  assert.equal(leadWaits([swarm], 'claude:lead'), false);
+  const board = team({ tasks: [task('a', 'done'), task('b', 'running'), task('c', 'pending', { after: ['a', 'b'] })] });
+  assert.deepEqual(openInputs(board, board.tasks[2]), ['b']);
+});
+
+test('a team request rides along without showing in the user\'s message', async () => {
+  const { withTeamRequest, createTeamDraft, switchMode, choiceFlags, canCarryTeamRequest } = await load('team', 'teamRequest.ts');
+  const { extractTaggedUserRequest } = await load('workspace', 'transcriptIdentity.ts');
+  const swarm = { ...createTeamDraft('swarm'), concurrency: 6, choices: [{ provider: 'claude', envName: "It's mine" }] };
+  const sent = withTeamRequest('给每个模块补测试', swarm);
+  assert.equal(extractTaggedUserRequest(sent), '给每个模块补测试');
+  assert.match(sent, /swarm start .* --concurrency 6 --provider claude --env 'It'\\''s mine' --json/);
+
+  // A picked skill's wrapper is joined, never nested.
+  const skills = '<selected_skills>\n<skill name="x"></skill>\n</selected_skills>\n\n<user_request>\n做页面\n</user_request>';
+  const both = withTeamRequest(skills, createTeamDraft('team'));
+  assert.equal(both.match(/<selected_skills>/g).length, 1);
+  assert.equal(both.match(/<user_request>/g).length, 1);
+  assert.match(both, /<ccem_team mode="team">[\s\S]*<skill name="x">/);
+  assert.equal(extractTaggedUserRequest(both), '做页面');
+
+  const models = [{ provider: 'codex' }, { provider: 'agy', model: 'gemini-3', effort: 'high' }];
+  assert.equal(choiceFlags(models[1]), '--provider agy --model gemini-3 --effort high');
+  assert.equal(switchMode({ ...createTeamDraft('team'), choices: models }, 'swarm').choices.length, 1);
+  assert.equal(canCarryTeamRequest('/compact'), false);
+});
+
+test('a ready-to-start note names the tasks, not their raw lines', async () => {
+  const { parseCcemSystemMessage } = await loadParser();
+  const parsed = parseCcemSystemMessage({
+    text: '[CCEM 团队消息] 团队「登录」里分给你的任务可以开始了：\n- page｜写登录页\n- t2｜补测试\n先认领再动手；前置任务的结果在任务板上：`ccem desktop team show --json`',
+    msgType: 'user',
+  });
+  assert.equal(parsed.variant, 'ready');
+  assert.equal(parsed.headline, '写登录页、补测试');
+});

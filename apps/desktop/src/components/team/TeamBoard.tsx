@@ -5,10 +5,12 @@ import {
   boardTasks,
   countTasks,
   isTeamOpen,
+  openInputs,
   sessionActivity,
   taskSession,
-  type SessionActivity,
 } from '@/components/team/teamModel';
+import { SessionMark } from '@/components/team/SessionMark';
+import { TaskCells } from '@/components/team/TaskCells';
 import { Button } from '@/components/ui/button';
 import {
   AlertCircle,
@@ -23,28 +25,10 @@ import {
 import { closeTeam, forgetTeam, getTeams, resumeSwarm } from '@/lib/team-ipc';
 import { cn } from '@/lib/utils';
 import { useLocale } from '@/locales';
-import type { TeamMember, TeamTask, TeamTaskStatus, TeamView } from '@/types/team';
+import type { TeamMember, TeamTask, TeamView } from '@/types/team';
 
 /** Members work without a team event: an open board looks for itself. */
 const REFRESH_MS = 2_000;
-
-const TASK_TONE: Record<TeamTaskStatus, string> = {
-  pending: 'bg-foreground/[0.09]',
-  running: 'bg-primary animate-pulse motion-reduce:animate-none',
-  done: 'bg-success',
-  failed: 'bg-destructive',
-  interrupted: 'bg-warning',
-  skipped: 'bg-foreground/20',
-  cancelled: 'bg-foreground/20',
-};
-
-const ACTIVITY_TONE: Record<SessionActivity, string> = {
-  working: 'bg-primary animate-pulse motion-reduce:animate-none',
-  approval: 'bg-warning',
-  error: 'bg-destructive',
-  idle: 'bg-foreground/25',
-  gone: 'bg-foreground/10',
-};
 
 interface TeamBoardProps {
   teams: TeamView[];
@@ -129,7 +113,7 @@ function Board({
         </div>
         {total > 0 && (
           <>
-            <TaskStrip tasks={team.tasks} />
+            <TaskCells tasks={team.tasks} fill className="-mx-[1.5px] mt-2 h-4" />
             <p className="mt-1.5 text-[11px] tabular-nums text-muted-foreground">
               {[
                 t('team.progress', { done, total }),
@@ -148,7 +132,13 @@ function Board({
           <section>
             <h4 className={cn(LEAD_SECTION_TITLE, 'px-2 pb-1')}>{t('team.members')}</h4>
             {team.members.map((member) => (
-              <MemberRow key={member.name} member={member} onOpen={onOpenSessionLink} t={t} />
+              <MemberRow
+                key={member.name}
+                member={member}
+                doing={team.tasks.find((task) => task.owner === member.name && task.status === 'running')?.title}
+                onOpen={onOpenSessionLink}
+                t={t}
+              />
             ))}
           </section>
         )}
@@ -171,18 +161,7 @@ function Board({
   );
 }
 
-/** One cell per task in board order, so a long swarm still reads as one shape. */
-function TaskStrip({ tasks }: { tasks: TeamTask[] }) {
-  return (
-    <div aria-hidden className={cn('mt-2.5 flex h-1.5 overflow-hidden rounded-full', tasks.length <= 40 && 'gap-[2px]')}>
-      {tasks.map((task) => (
-        <span key={task.id} className={cn('min-w-0 flex-1 transition-colors duration-300', TASK_TONE[task.status])} />
-      ))}
-    </div>
-  );
-}
-
-function MemberRow({ member, onOpen, t }: { member: TeamMember; onOpen: (link: string) => void; t: Translate }) {
+function MemberRow({ member, doing, onOpen, t }: { member: TeamMember; doing?: string; onOpen: (link: string) => void; t: Translate }) {
   const activity = sessionActivity(member.session);
   const model = member.session.model ?? member.session.envName ?? member.session.provider;
   return (
@@ -193,11 +172,9 @@ function MemberRow({ member, onOpen, t }: { member: TeamMember; onOpen: (link: s
       disabled={!member.session.link}
       className="flex h-8 w-full items-center gap-2.5 rounded-lg px-2 text-left transition-colors hover:bg-foreground/[0.05] disabled:pointer-events-none"
     >
-      <span aria-hidden className="flex h-4 w-4 shrink-0 items-center justify-center">
-        <span className={cn('h-2 w-2 rounded-full', ACTIVITY_TONE[activity])} />
-      </span>
+      <SessionMark session={member.session} />
       <span className="min-w-0 shrink truncate text-[13px] font-medium text-foreground">{member.name}</span>
-      <span className="min-w-0 flex-1 truncate text-[11px] text-muted-foreground">{model}</span>
+      <span className="min-w-0 flex-1 truncate text-[11px] text-muted-foreground">{activity === 'working' && doing ? doing : model}</span>
       <span className={cn('shrink-0 text-[11px]', activity === 'approval' ? 'font-medium text-[var(--ccem-sys-approval-text)]' : 'text-muted-foreground')}>
         {t(`team.activity_${activity}`)}
       </span>
@@ -226,6 +203,9 @@ function TaskIcon({ task }: { task: TeamTask }) {
   }
 }
 
+const waitText = (ids: string[], t: Translate) =>
+  ids.length > 2 ? t('team.waitsForMany', { count: ids.length }) : t('team.waitsFor', { tasks: ids.join(', ') });
+
 function TaskRow({
   team,
   task,
@@ -243,7 +223,7 @@ function TaskRow({
   const hint = waiting
     ? t('team.activity_approval')
     : task.blocked
-      ? t('team.waitsFor', { tasks: (task.after ?? []).join(', ') })
+      ? waitText(openInputs(team, task), t)
       : task.owner ?? '';
   const settledQuietly = task.status === 'done' || task.status === 'skipped' || task.status === 'cancelled';
   return (

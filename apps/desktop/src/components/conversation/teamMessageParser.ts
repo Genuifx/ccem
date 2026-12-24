@@ -10,7 +10,7 @@ export interface TeamMessageEntry {
 
 export interface CcemTeamMessage {
   kind: 'team';
-  variant: 'summary' | 'message' | 'member_brief' | 'worker_brief';
+  variant: 'summary' | 'message' | 'ready' | 'member_brief' | 'worker_brief';
   tone: 'completed' | 'failed' | 'neutral';
   /** The team's or swarm's name. */
   team: string;
@@ -92,7 +92,9 @@ export function parseTeamMessage(text: string): CcemTeamMessage | null {
     const lead = LEAD_RE.exec(text);
     if (lead) return build('message', lead[1]!, null, lead[2]!);
     const ready = READY_RE.exec(text);
-    return ready ? build('message', ready[1]!, null, ready[2]!.trim()) : null;
+    if (!ready) return null;
+    const titles = ready[2]!.trim().split('\n').map((line) => line.replace(/^- [^｜]*｜/, ''));
+    return { ...build('ready', ready[1]!, null, titles.map((title) => `- ${title}`).join('\n')), headline: titles.join('、') };
   }
   const member = MEMBER_RE.exec(text);
   if (member) return build('member_brief', member[1]!, member[2]!, member[3]!);
