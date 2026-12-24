@@ -7,6 +7,23 @@ Switching tabs retains the browser instance and the selected file. Session and
 working-directory changes select a separate panel state; stale preview responses
 cannot replace a newer selection.
 
+## Window width
+
+Opening the panel makes the window wider; the conversation column keeps its
+width. `side_panel_window.rs` owns the frame: it uses the free space on the right
+first, then moves the window left, and never exceeds the screen. It remembers what
+it added, so closing (or a page reload) returns exactly that. When the window
+fills the screen or is in full screen, the panel shares the window instead; a
+panel opened or closed in full screen is caught up after leaving it.
+
+`useSidePanelWindow.ts` holds the column and panel at fixed widths while the frame
+moves, so the window edge uncovers the panel and nothing reflows. Only explicit
+opening and closing resizes the window; switching sessions never does. The native
+browser surface stays hidden until the frame rests.
+
+Do not decide from `window.screen` or `innerWidth` whether the window can grow:
+the native side answers with what it did.
+
 ## File sources
 
 - **Git changes** shows the current working directory's staged, unstaged and
@@ -18,8 +35,8 @@ cannot replace a newer selection.
   are excluded. Read operations and free-form tool result prose are not evidence
   of a write. Shell scripts and missing/pruned history may leave coverage gaps;
   an in-progress write can appear before its completion is known.
-- **Browse files** uses the workspace file search, capped at 40 suggestions (the
-  panel filters out directories).
+- **Browse files** shows an expandable tree of the working directory. Its search
+  is capped at 40 suggestions.
   Narrow the search to find additional files. Search inherits the workspace
   search exclusions (such as .git and dependency/build directories).
 
@@ -75,6 +92,10 @@ images use the existing guarded media-preview command.
 components through review-to-panel navigation, Markdown/source/diff switching,
 local links and images, browser retention, subagent transcript rendering, stale
 response rejection, and browser activation rollback.
+
+`workspace-side-panel-window.test.mjs` runs the real hook against a simulated
+native window (open, close, session switch, full screen, reopening mid-close); the
+frame arithmetic is tested in `side_panel_window.rs`.
 
 Rust tests in `workspace_file_preview.rs` use temporary non-Git directories and
 real Git repositories for UTF-8/space/newline filenames, untracked directories,

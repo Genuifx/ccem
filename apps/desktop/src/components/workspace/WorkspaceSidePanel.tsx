@@ -1,8 +1,10 @@
-import { createContext, useCallback, useContext, useMemo, useRef, useState, type PointerEventHandler, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useLayoutEffect, useMemo, useRef, useState, type PointerEventHandler, type ReactNode } from 'react';
 import { Bot, FileDiff, FolderSearch, Globe, X } from '@/lib/lucide-react';
 import { Button } from '@/components/ui/button';
 import { useLocale } from '@/locales';
 import { cn } from '@/lib/utils';
+import { SIDE_PANEL_MAX_SHARE, SIDE_PANEL_MIN_WIDTH } from './browserPanelLayout';
+import type { SidePanelMotion } from './useSidePanelWindow';
 
 export type WorkspaceSideTab = 'browser' | 'changes' | 'browse' | 'agents';
 export type WorkspaceSideFileMode = 'preview' | 'source' | 'diff';
@@ -87,58 +89,124 @@ export function useWorkspaceSidePanelController(ownerKey: string, browserVisible
   }), [ownerKey, tab, selection, target, open, revealBrowser, close]);
 }
 
-export function WorkspaceSidePanel({ controller, width, onResizeStart, onSelectBrowser, changeCount, children }: {
+export function WorkspaceSidePanel({ controller, width, motion = null, onResizeStart, onSelectBrowser, changeCount, children }: {
   controller: WorkspaceSidePanelController;
+  /** Preferred width in CSS pixels; the layout caps it at its share of the window. */
   width: number;
+  /** Set while the window frame is moving: hold this width instead. */
+  motion?: SidePanelMotion | null;
   onResizeStart: PointerEventHandler<HTMLDivElement>;
   onSelectBrowser: () => void;
   changeCount?: number;
   children: ReactNode;
 }) {
   const { t } = useLocale();
+  const tabListRef = useRef<HTMLDivElement | null>(null);
+  const [thumb, setThumb] = useState<{ left: number; width: number } | null>(null);
+  const tab = controller.tab;
   const tabs: { key: WorkspaceSideTab; icon: typeof Globe; label: string; count?: number }[] = [
     { key: 'browser', icon: Globe, label: t('workspace.sidePanelBrowser') },
     { key: 'changes', icon: FileDiff, label: t('workspace.sidePanelChanges'), count: changeCount },
     { key: 'browse', icon: FolderSearch, label: t('workspace.scopeBrowseShort') },
     { key: 'agents', icon: Bot, label: t('workspace.sidePanelAgents') },
   ];
+
+  // The thumb follows the selected tab, whose width depends on language, count and panel width.
+  useLayoutEffect(() => {
+    const list = tabListRef.current;
+    if (!list || !tab) {
+      setThumb(null);
+      return undefined;
+    }
+    const measure = () => {
+      const active = list.querySelector<HTMLElement>('[aria-selected="true"]');
+      if (!active || active.offsetWidth === 0) return;
+      const next = { left: active.offsetLeft, width: active.offsetWidth };
+      setThumb((current) => (current?.left === next.left && current.width === next.width ? current : next));
+    };
+    measure();
+    if (typeof ResizeObserver === 'undefined') return undefined;
+    const observer = new ResizeObserver(measure);
+    list.querySelectorAll('[role="tab"]').forEach((element) => observer.observe(element));
+    return () => observer.disconnect();
+  }, [tab]);
+
+  const selectTab = (key: WorkspaceSideTab) => {
+    if (key === 'browser') onSelectBrowser();
+    else controller.open(key);
+  };
+
   return (
     <aside
-      data-ccem-workspace-side-panel={controller.tab ?? 'closed'}
-      className={cn('workspace-browser-panel relative min-h-0 shrink-0 flex-col overflow-hidden', controller.tab ? 'flex' : 'hidden')}
-      style={{ flex: `0 0 ${width}%`, maxWidth: '60%', minWidth: 360 }}
+      data-ccem-workspace-side-panel={tab ?? 'closed'}
+      data-side-panel-motion={motion ? 'true' : undefined}
+      className={cn('ccem-side-panel relative min-h-0 shrink-0 flex-col pb-3 pr-3', tab ? 'flex' : 'hidden')}
+      style={motion
+        ? { flex: `0 0 ${motion.panel}px` }
+        : { flex: `0 0 ${width}px`, minWidth: SIDE_PANEL_MIN_WIDTH, maxWidth: `max(${SIDE_PANEL_MIN_WIDTH}px, ${SIDE_PANEL_MAX_SHARE * 100}%)` }}
     >
-      <div data-ccem-side-panel-resize-handle className="absolute inset-y-0 left-0 z-20 w-1.5 cursor-col-resize touch-none" onPointerDown={onResizeStart} />
-      <div className="workspace-browser-chrome flex h-9 shrink-0 items-center border-b border-border/45 px-1">
-        <div className="flex min-w-0 flex-1 items-center" role="tablist" aria-label={t('workspace.sidePanelTitle')}>
+      <div data-ccem-side-panel-resize-handle className="ccem-side-panel-resize" onPointerDown={onResizeStart} />
+      <header data-tauri-drag-region className="ccem-side-panel-header">
+        <div
+          ref={tabListRef}
+          className="ccem-side-tabs"
+          role="tablist"
+          aria-label={t('workspace.sidePanelTitle')}
+          onKeyDown={(event) => {
+            const step = event.key === 'ArrowRight' ? 1 : event.key === 'ArrowLeft' ? -1 : 0;
+            if (!step) return;
+            event.preventDefault();
+            const index = tabs.findIndex(({ key }) => key === tab);
+            const next = (index + step + tabs.length) % tabs.length;
+            tabListRef.current?.querySelectorAll<HTMLElement>('[role="tab"]')[next]?.focus();
+            selectTab(tabs[next].key);
+          }}
+        >
+          {thumb ? (
+            <span
+              aria-hidden="true"
+              className="ccem-side-tab-thumb"
+              style={{ width: thumb.width, transform: `translateX(${thumb.left}px)` }}
+            />
+          ) : null}
           {tabs.map(({ key, icon: Icon, label, count }) => (
             <button
               key={key}
+              type="button"
               role="tab"
-              aria-selected={controller.tab === key}
-              onClick={() => {
-                if (key === 'browser') onSelectBrowser();
-                else controller.open(key);
-              }}
-              className={cn(
-                'inline-flex items-center justify-center gap-1 rounded-md px-2 py-1 text-2xs font-medium transition-colors',
-                controller.tab === key
-                  ? 'bg-muted/60 text-foreground'
-                  : 'text-muted-foreground hover:bg-muted/40 hover:text-foreground',
-              )}
+              aria-selected={tab === key}
+              tabIndex={tab === key ? 0 : -1}
+              title={label}
+              onClick={() => selectTab(key)}
+              className="ccem-side-tab"
             >
-              <Icon className="h-3 w-3" />
-              {label}
-              {count !== undefined && count > 0 && (
-                <span className="ml-0.5 rounded-full bg-muted/60 px-1 text-[9px] leading-4 tabular-nums opacity-80">{count}</span>
-              )}
+              <Icon className="h-3.5 w-3.5 shrink-0" />
+              <span className="ccem-side-tab-label">{label}</span>
+              {count !== undefined && count > 0 && <span className="ccem-side-tab-count">{count}</span>}
             </button>
           ))}
         </div>
-        <Button variant="ghost" size="icon" className="h-7 w-7 shrink-0" aria-label={t('workspace.sidePanelClose')} onClick={controller.close}><X className="h-3.5 w-3.5" /></Button>
+        <Button
+          variant="ghost"
+          size="icon"
+          className="ccem-side-icon-button ml-auto h-8 w-8"
+          aria-label={t('workspace.sidePanelClose')}
+          title={t('workspace.sidePanelClose')}
+          onClick={controller.close}
+        >
+          <X className="h-3.5 w-3.5" />
+        </Button>
+      </header>
+      <div className="ccem-side-panel-card">
+        <div
+          ref={controller.setTarget}
+          data-ccem-side-panel-content
+          role="region"
+          aria-label={t(tab === 'agents' ? 'workspace.reviewSubagents' : 'workspace.sidePanelFiles')}
+          className={cn('min-h-0 flex-1 flex-col', isFileTab(tab) || tab === 'agents' ? 'flex' : 'hidden')}
+        />
+        {children}
       </div>
-      <div ref={controller.setTarget} data-ccem-side-panel-content role="region" aria-label={t(controller.tab === 'agents' ? 'workspace.reviewSubagents' : 'workspace.sidePanelFiles')} className={cn('min-h-0 flex-1 flex-col', isFileTab(controller.tab) || controller.tab === 'agents' ? 'flex' : 'hidden')} />
-      {children}
     </aside>
   );
 }

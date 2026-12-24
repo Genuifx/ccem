@@ -2,22 +2,14 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import {
   ArrowLeft,
-  ChevronRight,
   Eye,
   FileCode,
   FileDiff,
-  FileImage,
-  FilePenLine,
-  FileText,
-  FolderClosed,
-  GitBranch,
   PanelLeft,
   RefreshCw,
-  Search,
 } from '@/lib/lucide-react';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { MarkdownRenderer } from '@/components/history/MarkdownRenderer';
 import { useLocale } from '@/locales';
@@ -25,23 +17,19 @@ import type {
   NativeSessionSummary,
   WorkspaceFileDiff,
   WorkspaceFilePreview,
-  WorkspaceFileSuggestion,
   WorkspaceGitSnapshot,
   WorkspaceMediaPreview,
 } from '@/lib/tauri-ipc';
 import { cn } from '@/lib/utils';
-import type { ReviewChangedFile, ReviewSource, WorkspaceReviewModel } from './workspaceReview';
+import type { ReviewChangedFile, WorkspaceReviewModel } from './workspaceReview';
 import { WorkspaceFileLinkContext, useWorkspaceFileLinks } from './WorkspaceFileLinkContext';
 import { useWorkspaceSidePanel } from './WorkspaceSidePanel';
 import { DiffPreview, MediaPreview, basename, isMarkdownPath, mediaKindForPath } from './WorkspaceFilePreview';
 import { WorkspaceOpenWithButton } from './WorkspaceOpenWithButton';
-import { openCategoryForPath } from './workspaceOpenWith';
-
-function BrowseFileIcon({ path }: { path: string }) {
-  const category = openCategoryForPath(path);
-  const Icon = category === 'image' ? FileImage : category === 'markdown' || category === 'pdf' ? FileText : FileCode;
-  return <Icon className="h-3.5 w-3.5 shrink-0 text-muted-foreground/60" />;
-}
+import { WorkspaceChangesList, FileStat, type ChangeSourceFilter } from './WorkspaceChangesList';
+import { WorkspaceFileTree } from './WorkspaceFileTree';
+import { WorkspaceSourceView } from './WorkspaceSourceView';
+import { statusMark } from './workspaceChangeStatus';
 
 export interface WorkspaceFilesPanelProps {
   session: NativeSessionSummary;
@@ -59,7 +47,6 @@ export interface WorkspaceFilesPanelProps {
 }
 
 type FileMode = 'preview' | 'source' | 'diff';
-type ChangeSourceFilter = 'all' | 'session' | 'git';
 
 const COMPACT_PANEL_WIDTH = 620;
 
@@ -69,83 +56,9 @@ function dirnameOf(path: string) {
   return index > 0 ? normalized.slice(0, index) : '';
 }
 
-function shortDirectory(directory: string, projectName: string) {
-  if (!directory) return projectName;
-  const parts = directory.split('/');
-  return parts.length > 2 ? `…/${parts.slice(-2).join('/')}` : directory;
-}
-
-function statusMark(status: string) {
-  const value = status.toLowerCase();
-  if (value.includes('add') || value.includes('untrack') || value === 'a' || value === '??') {
-    return { letter: 'A', className: 'text-success' };
-  }
-  if (value.includes('delet') || value === 'd') {
-    return { letter: 'D', className: 'text-destructive' };
-  }
-  if (value.includes('renam') || value === 'r') {
-    return { letter: 'R', className: 'text-primary' };
-  }
-  return { letter: 'M', className: 'text-warning' };
-}
-
 function browseDefaultMode(path: string, file?: ReviewChangedFile): FileMode {
   if (file && statusMark(file.status).letter === 'D') return 'diff';
   return isMarkdownPath(path) || mediaKindForPath(path) ? 'preview' : 'source';
-}
-
-function groupChangedFiles(files: ReviewChangedFile[]) {
-  const groups = new Map<string, ReviewChangedFile[]>();
-  for (const file of files) {
-    const directory = dirnameOf(file.path);
-    const bucket = groups.get(directory);
-    if (bucket) bucket.push(file);
-    else groups.set(directory, [file]);
-  }
-  for (const bucket of groups.values()) {
-    bucket.sort((left, right) => basename(left.path).localeCompare(basename(right.path)));
-  }
-  return Array.from(groups.entries()).sort(([left], [right]) => left.localeCompare(right));
-}
-
-function SourceMark({ source }: { source: ReviewSource }) {
-  const { t } = useLocale();
-  if (source === 'matched') {
-    return (
-      <span
-        className="flex shrink-0 items-center gap-0.5 text-muted-foreground/55"
-        title={t('workspace.changesSourceBoth')}
-        aria-label={t('workspace.changesSourceBoth')}
-      >
-        <GitBranch className="h-2.5 w-2.5" />
-        <FilePenLine className="h-2.5 w-2.5" />
-      </span>
-    );
-  }
-  if (source === 'sdk') {
-    return (
-      <span className="shrink-0 text-primary/55" title={t('workspace.changesSourceSession')} aria-label={t('workspace.changesSourceSession')}>
-        <FilePenLine className="h-2.5 w-2.5" />
-      </span>
-    );
-  }
-  return (
-    <span className="shrink-0 text-muted-foreground/40" title={t('workspace.changesSourceGit')} aria-label={t('workspace.changesSourceGit')}>
-      <GitBranch className="h-2.5 w-2.5" />
-    </span>
-  );
-}
-
-function FileStat({ additions, deletions }: { additions?: number | null; deletions?: number | null }) {
-  const hasAdditions = typeof additions === 'number' && additions > 0;
-  const hasDeletions = typeof deletions === 'number' && deletions > 0;
-  if (!hasAdditions && !hasDeletions) return null;
-  return (
-    <span className="flex shrink-0 items-center gap-1 font-mono text-[9px] tabular-nums">
-      {hasAdditions ? <span className="text-success/80">+{additions}</span> : null}
-      {hasDeletions ? <span className="text-destructive/75">−{deletions}</span> : null}
-    </span>
-  );
 }
 
 export function WorkspaceFilesPanel({
@@ -171,13 +84,7 @@ export function WorkspaceFilesPanel({
   const [sourceFilter, setSourceFilter] = useState<ChangeSourceFilter>('all');
   const [showList, setShowList] = useState(!requestedPath);
   const [query, setQuery] = useState('');
-  const [suggestions, setSuggestions] = useState<WorkspaceFileSuggestion[]>([]);
-  const [searchError, setSearchError] = useState<string | null>(null);
-  const [searching, setSearching] = useState(false);
-  const [browseDir, setBrowseDir] = useState('');
-  const [browseDirEntries, setBrowseDirEntries] = useState<WorkspaceFileSuggestion[]>([]);
-  const [browseDirLoading, setBrowseDirLoading] = useState(false);
-  const [browseDirError, setBrowseDirError] = useState<string | null>(null);
+  const [reveal, setReveal] = useState({ directory: '', revision: 0 });
   const [diff, setDiff] = useState<WorkspaceFileDiff | null>(null);
   const [mediaPreview, setMediaPreview] = useState<WorkspaceMediaPreview | null>(null);
   const [textPreview, setTextPreview] = useState<WorkspaceFilePreview | null>(null);
@@ -310,37 +217,6 @@ export function WorkspaceFilesPanel({
     }
   }, [selectedPath]);
 
-  useEffect(() => {
-    if (scope !== 'browse') return;
-    let cancelled = false;
-    if (query.trim()) {
-      setSearching(true);
-      setSearchError(null);
-      const timer = window.setTimeout(() => {
-        void invoke<WorkspaceFileSuggestion[]>('search_workspace_files', { workingDir: session.project_dir, query, limit: 40 })
-          .then((files) => { if (!cancelled) setSuggestions(files); })
-          .catch((err) => { if (!cancelled) { setSuggestions([]); setSearchError(String(err)); } })
-          .finally(() => { if (!cancelled) setSearching(false); });
-      }, 180);
-      return () => { cancelled = true; window.clearTimeout(timer); };
-    }
-    setSuggestions([]);
-    setSearching(false);
-    return undefined;
-  }, [query, scope, session.project_dir]);
-
-  useEffect(() => {
-    if (scope !== 'browse') return;
-    let cancelled = false;
-    setBrowseDirLoading(true);
-    setBrowseDirError(null);
-    void invoke<WorkspaceFileSuggestion[]>('list_workspace_dir', { workingDir: session.project_dir, relativeDir: browseDir || null })
-      .then((entries) => { if (!cancelled) setBrowseDirEntries(entries); })
-      .catch((err) => { if (!cancelled) { setBrowseDirEntries([]); setBrowseDirError(String(err)); } })
-      .finally(() => { if (!cancelled) setBrowseDirLoading(false); });
-    return () => { cancelled = true; };
-  }, [browseDir, scope, session.project_dir]);
-
   const openInEditor = async (path: string, appId?: string) => {
     try {
       await invoke<boolean>('open_file_in_workspace', { workingDir: session.project_dir, filePath: path, appId });
@@ -366,11 +242,6 @@ export function WorkspaceFilesPanel({
       return true;
     });
   }, [model.changedFiles, query, sourceFilter]);
-
-  const groupedChanges = useMemo(
-    () => groupChangedFiles(filteredChanges),
-    [filteredChanges],
-  );
 
   const gitStats = useMemo(() => {
     let additions = 0;
@@ -415,144 +286,111 @@ export function WorkspaceFilesPanel({
   const gitErrorMessage = gitSnapshot && !gitSnapshot.is_repo ? gitSnapshot.error || t('workspace.changesGitUnavailable') : null;
   const listVisible = compact ? !selectedPath : selectedPath ? showList : true;
   const previewVisible = compact ? Boolean(selectedPath) : true;
-  const browseHasQuery = scope === 'browse' && query.trim().length > 0;
-  const browseListItems = browseHasQuery ? suggestions : browseDirEntries;
-  const browseIsLoading = browseHasQuery ? searching : browseDirLoading;
-  const browseError = browseHasQuery ? searchError : browseDirError;
-  const breadcrumbSegments = browseDir ? browseDir.split('/') : [];
-  const showChangesFilter = scope === 'changes' && (sourceCounts.total > 8 || query.trim().length > 0);
   const isChangesEmpty = scope === 'changes' && sourceCounts.total === 0;
 
-  const changeFilterChips: Array<{ key: ChangeSourceFilter; label: string; count: number }> = [
-    { key: 'all', label: t('workspace.changesFilterAll'), count: sourceCounts.total },
-    { key: 'session', label: t('workspace.changesFilterSession'), count: sourceCounts.session },
-    { key: 'git', label: t('workspace.changesFilterGit'), count: sourceCounts.git },
-  ];
+  const isUnchangedInBrowse = scope === 'browse' && !selectedFile;
+  const selectedDirectory = selectedPath ? dirnameOf(selectedPath) : '';
+  const revealDirectory = (directory: string) => {
+    setReveal((current) => ({ directory, revision: current.revision + 1 }));
+    if (compact) setSelectedPath(null);
+    else setShowList(true);
+  };
 
-  const previewHeader = (
-    <div className="flex h-9 shrink-0 items-center gap-1 border-b border-border-subtle/40 px-1.5">
-      {selectedPath ? (
-        compact ? (
-          <Button
-            variant="ghost"
-            size="icon"
-            className="h-7 w-7 shrink-0"
-            aria-label={t('workspace.changesBackToList')}
-            title={t('workspace.changesBackToList')}
-            onClick={() => setSelectedPath(null)}
-          >
-            <ArrowLeft className="h-3.5 w-3.5" />
-          </Button>
-        ) : (
-          <Button
-            variant="ghost"
-            size="icon"
-            className="h-7 w-7 shrink-0"
-            aria-label={t('workspace.filesToggleList')}
-            aria-pressed={showList}
-            title={t('workspace.filesToggleList')}
-            onClick={() => setShowList(!showList)}
-          >
-            <PanelLeft className="h-3.5 w-3.5" />
-          </Button>
-        )
-      ) : null}
-      {selectedPath ? (
-        <div className="flex min-w-0 flex-1 items-center gap-1 overflow-hidden">
+  const previewHeader = selectedPath ? (
+    <div className="ccem-preview-header">
+      {compact ? (
+        <Button
+          variant="ghost"
+          size="icon"
+          className="ccem-side-icon-button h-8 w-8"
+          aria-label={t('workspace.changesBackToList')}
+          title={t('workspace.changesBackToList')}
+          onClick={() => setSelectedPath(null)}
+        >
+          <ArrowLeft className="h-4 w-4" />
+        </Button>
+      ) : (
+        <Button
+          variant="ghost"
+          size="icon"
+          className="ccem-side-icon-button h-8 w-8"
+          aria-label={t('workspace.filesToggleList')}
+          aria-pressed={showList}
+          title={t('workspace.filesToggleList')}
+          onClick={() => setShowList(!showList)}
+        >
+          <PanelLeft className="h-4 w-4" />
+        </Button>
+      )}
+      <div className="min-w-0 flex-1">
+        <p className="flex min-w-0 items-center gap-1.5">
+          <span className="truncate text-[13px] font-semibold text-foreground" title={selectedPath}>{basename(selectedPath)}</span>
+          {selectedMark?.letter === 'A' ? (
+            <span className="shrink-0 rounded-full bg-success/10 px-1.5 py-px text-[10px] font-medium text-success">{t('workspace.changesNewFile')}</span>
+          ) : isDeleted ? (
+            <span className="shrink-0 rounded-full bg-destructive/10 px-1.5 py-px text-[10px] font-medium text-destructive">{t('workspace.changesDeletedFile')}</span>
+          ) : null}
+        </p>
+        <p className="flex min-w-0 items-center gap-2 text-[11px] text-muted-foreground">
           {scope === 'browse' ? (
             <button
               type="button"
-              onClick={() => setBrowseDir('')}
-              className="min-w-0 shrink-[4] truncate text-[10px] text-muted-foreground/60 transition-colors hover:text-foreground"
-              title={projectName}
+              onClick={() => revealDirectory(selectedDirectory)}
+              className="min-w-0 truncate rounded-sm transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+              title={selectedDirectory || projectName}
             >
-              {projectName}
+              {selectedDirectory || projectName}
             </button>
           ) : (
-            <span className="min-w-0 shrink-[4] truncate text-[10px] text-muted-foreground/55" title={projectName}>{projectName}</span>
+            <span className="min-w-0 truncate" title={selectedDirectory || projectName}>{selectedDirectory || projectName}</span>
           )}
-          {dirnameOf(selectedPath) ? (
-            <>
-              <ChevronRight className="h-3 w-3 shrink-0 text-muted-foreground/35" />
-              {scope === 'browse' ? (
-                <button
-                  type="button"
-                  onClick={() => setBrowseDir(dirnameOf(selectedPath))}
-                  className="min-w-0 shrink-[4] truncate text-[10px] text-muted-foreground/60 transition-colors hover:text-foreground"
-                  title={dirnameOf(selectedPath)}
-                >
-                  {dirnameOf(selectedPath)}
-                </button>
-              ) : (
-                <span className="min-w-0 shrink-[4] truncate text-[10px] text-muted-foreground/60" title={dirnameOf(selectedPath)}>
-                  {dirnameOf(selectedPath)}
-                </span>
-              )}
-            </>
-          ) : null}
-          <ChevronRight className="h-3 w-3 shrink-0 text-muted-foreground/35" />
-          <span className="min-w-[2.5rem] truncate text-[11px] font-medium text-foreground" title={selectedPath}>{basename(selectedPath)}</span>
-          {selectedMark?.letter === 'A' ? (
-            <span className="shrink-0 rounded bg-success/10 px-1 py-px text-[9px] font-medium text-success">{t('workspace.changesNewFile')}</span>
-          ) : isDeleted ? (
-            <span className="shrink-0 rounded bg-destructive/10 px-1 py-px text-[9px] font-medium text-destructive">{t('workspace.changesDeletedFile')}</span>
-          ) : null}
-        </div>
-      ) : (
-        <p className="min-w-0 flex-1 truncate text-[11px] text-muted-foreground">{t('workspace.sidePanelFiles')}</p>
-      )}
-      {selectedPath ? (
-        <div className="flex shrink-0 items-center gap-1 pl-1">
           <FileStat additions={selectedAdditions} deletions={selectedDeletions} />
-          {scope === 'browse' ? <div className="flex items-center rounded-full bg-muted/45 p-0.5" role="group" aria-label={t('workspace.filesView')}>
-            {modeOptions.map(({ key, label, icon: Icon }) => (
-              <button
-                key={key}
-                type="button"
-                aria-pressed={mode === key}
-                aria-label={label}
-                title={label}
-                onClick={() => void selectFile(selectedPath, key)}
-                className={cn(
-                  'inline-flex h-6 items-center gap-1 rounded-full px-2 text-[10px] font-medium transition-colors',
-                  mode === key
-                    ? 'bg-background text-foreground shadow-sm'
-                    : 'text-muted-foreground hover:text-foreground',
-                )}
-              >
-                <Icon className="h-3 w-3" />
-                {/* Only the active view carries a label; the rest stay icon-only to leave room for the filename. */}
-                {!compact && mode === key ? <span>{label}</span> : null}
-              </button>
-            ))}
-          </div> : null}
-          <Button
-            variant="ghost"
-            size="icon"
-            className="h-7 w-7 shrink-0"
-            aria-label={t('workspace.filesRefreshPreview')}
-            title={t('workspace.filesRefreshPreview')}
-            onClick={() => { if (diff?.commit) void loadCommitDiff(); else void selectFile(selectedPath, mode); }}
-          >
-            <RefreshCw className={cn('h-3.5 w-3.5', loading && 'animate-spin')} />
-          </Button>
-          {scope === 'changes' && fileLinks ? (
-            <Button
-              variant="ghost"
-              size="icon"
-              className="h-7 w-7 shrink-0"
-              aria-label={t('workspace.viewInBrowse')}
-              title={t('workspace.viewInBrowse')}
-              onClick={() => openSourceInBrowse(selectedPath)}
+        </p>
+      </div>
+      {scope === 'browse' ? (
+        <div className="ccem-side-segments" role="group" aria-label={t('workspace.filesView')}>
+          {modeOptions.map(({ key, label, icon: Icon }) => (
+            <button
+              key={key}
+              type="button"
+              aria-pressed={mode === key}
+              aria-label={label}
+              title={label}
+              onClick={() => void selectFile(selectedPath, key)}
+              className={cn('ccem-side-segment', key === 'diff' && isUnchangedInBrowse && mode !== 'diff' && 'opacity-55')}
             >
-              <Eye className="h-3.5 w-3.5" />
-            </Button>
-          ) : null}
-          <WorkspaceOpenWithButton path={selectedPath} compact={compact} onOpen={(appId) => void openInEditor(selectedPath, appId)} />
+              <Icon className="h-3.5 w-3.5" />
+              {/* Only the active view carries a label; the rest stay icon-only to leave room for the filename. */}
+              {!compact && mode === key ? <span>{label}</span> : null}
+            </button>
+          ))}
         </div>
       ) : null}
+      <Button
+        variant="ghost"
+        size="icon"
+        className="ccem-side-icon-button h-7 w-7"
+        aria-label={t('workspace.filesRefreshPreview')}
+        title={t('workspace.filesRefreshPreview')}
+        onClick={() => { if (diff?.commit) void loadCommitDiff(); else void selectFile(selectedPath, mode); }}
+      >
+        <RefreshCw className={cn('h-3.5 w-3.5', loading && 'animate-spin')} />
+      </Button>
+      {scope === 'changes' && fileLinks ? (
+        <Button
+          variant="ghost"
+          size="icon"
+          className="ccem-side-icon-button h-7 w-7"
+          aria-label={t('workspace.viewInBrowse')}
+          title={t('workspace.viewInBrowse')}
+          onClick={() => openSourceInBrowse(selectedPath)}
+        >
+          <Eye className="h-3.5 w-3.5" />
+        </Button>
+      ) : null}
+      <WorkspaceOpenWithButton path={selectedPath} compact={compact} onOpen={(appId) => void openInEditor(selectedPath, appId)} />
     </div>
-  );
+  ) : null;
 
   return (
     <div ref={rootRef} data-review-page="files" data-changes-layout={compact ? 'compact' : 'split'} className="flex min-h-0 flex-1 flex-col">
@@ -588,194 +426,58 @@ export function WorkspaceFilesPanel({
       ) : null}
 
       {isChangesEmpty ? (
-        <div className="flex flex-1 flex-col items-center justify-center gap-3 px-8 text-center">
-          <div className="flex h-10 w-10 items-center justify-center rounded-xl border border-border-subtle/50 bg-surface-raised/30">
-            <FileDiff className="h-5 w-5 text-muted-foreground/35" />
-          </div>
-          <div className="space-y-1">
-            <p className="text-xs font-medium text-foreground/80">{t('workspace.changesEmptyTitle')}</p>
-            <p className="max-w-[260px] text-[10px] leading-relaxed text-muted-foreground/65">{t('workspace.changesEmptyBody')}</p>
-          </div>
+        <div className="ccem-side-empty">
+          <div className="ccem-side-empty-art" aria-hidden="true"><i /><i /><i /><i /></div>
+          <p className="text-[13px] font-medium text-foreground">{t('workspace.changesEmptyTitle')}</p>
+          <p className="max-w-[260px] text-xs leading-relaxed text-muted-foreground">{t('workspace.changesEmptyBody')}</p>
           {onRefreshGit ? (
-            <Button variant="outline" size="sm" className="h-7 gap-1.5 rounded-full px-2.5 text-[10px]" onClick={onRefreshGit}>
-              <RefreshCw className={cn('h-3 w-3', isRefreshingGit && 'animate-spin')} />
-              {t('workspace.reviewRefresh')}
+            <Button variant="ghost" size="sm" className="ccem-side-icon-button mt-1 h-8 gap-1.5 bg-foreground/[0.05] px-3 text-xs" onClick={onRefreshGit}>
+              <RefreshCw className={cn('h-3.5 w-3.5', isRefreshingGit && 'animate-spin')} />
+              {t('workspace.changesCheckAgain')}
             </Button>
           ) : null}
         </div>
       ) : (
         <div className="flex min-h-0 flex-1">
-          {listVisible ? (
-            <div className={cn(
-              'flex min-h-0 shrink-0 flex-col',
-              compact ? 'w-full' : 'w-[clamp(220px,31%,340px)] border-r border-border-subtle/50',
-            )}>
-              {scope === 'changes' ? (
-                <>
-                  <div className="flex h-9 shrink-0 items-center gap-0.5 border-b border-border-subtle/40 px-1.5">
-                    <div className="flex min-w-0 flex-1 items-center gap-0.5 overflow-hidden" role="group" aria-label={t('workspace.fileSources')}>
-                      {changeFilterChips.map(({ key, label, count }) => (
-                        <button
-                          key={key}
-                          type="button"
-                          aria-pressed={sourceFilter === key}
-                          disabled={key !== 'all' && count === 0}
-                          onClick={() => setSourceFilter(key)}
-                          className={cn(
-                            'inline-flex h-6 shrink-0 items-center gap-1 rounded-full px-2 text-[10px] font-medium transition-colors',
-                            sourceFilter === key
-                              ? 'bg-primary/10 text-primary ring-1 ring-inset ring-primary/20'
-                              : 'text-muted-foreground hover:bg-surface-raised/60 hover:text-foreground',
-                            key !== 'all' && count === 0 && 'opacity-40 hover:bg-transparent hover:text-muted-foreground',
-                          )}
-                        >
-                          {label}
-                          <span className={cn('tabular-nums', sourceFilter === key ? 'text-primary/65' : 'text-muted-foreground/50')}>{count}</span>
-                        </button>
-                      ))}
-                    </div>
-                    {onRefreshGit ? (
-                      <Button
-                        variant="ghost"
-                        size="icon"
-                        className="h-6 w-6 shrink-0"
-                        aria-label={t('workspace.reviewRefresh')}
-                        title={t('workspace.reviewRefresh')}
-                        disabled={isRefreshingGit}
-                        onClick={onRefreshGit}
-                      >
-                        <RefreshCw className={cn('h-3 w-3', isRefreshingGit && 'animate-spin')} />
-                      </Button>
-                    ) : null}
-                  </div>
-                  {showChangesFilter ? (
-                    <div className="relative shrink-0 border-b border-border-subtle/30 px-2 py-1">
-                      <Search className="pointer-events-none absolute left-3.5 top-1/2 h-3 w-3 -translate-y-1/2 text-muted-foreground/40" />
-                      <Input
-                        aria-label={t('workspace.changesFilterPlaceholder')}
-                        placeholder={t('workspace.changesFilterPlaceholder')}
-                        value={query}
-                        onChange={(event) => setQuery(event.target.value)}
-                        className="h-6 rounded-md border-0 bg-surface-raised/30 pl-6 pr-2 text-[10px] md:text-[10px] shadow-none focus-visible:ring-1 focus-visible:ring-ring"
-                      />
-                    </div>
-                  ) : null}
-                  <ScrollArea className="min-h-0 flex-1">
-                    {gitErrorMessage ? (
-                      <p className="px-3 pt-2 text-[10px] text-muted-foreground/60" title={gitErrorMessage}>{t('workspace.changesGitUnavailable')}</p>
-                    ) : null}
-                    {groupedChanges.length === 0 ? (
-                      <div className="flex flex-col items-center gap-2 px-4 py-8 text-center">
-                        <p className="text-[11px] text-muted-foreground">{t('workspace.changesNoMatch')}</p>
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          className="h-6 rounded-full px-2 text-[10px]"
-                          onClick={() => { setQuery(''); setSourceFilter('all'); }}
-                        >
-                          {t('workspace.changesClearFilter')}
-                        </Button>
-                      </div>
-                    ) : groupedChanges.map(([directory, files]) => (
-                      <div key={directory || 'root'}>
-                        <div
-                          className="sticky top-0 z-10 flex h-6 items-center border-b border-border-subtle/25 bg-background/90 px-2 font-mono text-[9px] text-muted-foreground/55 backdrop-blur-sm"
-                          title={directory || projectName}
-                        >
-                          <span className="truncate">{shortDirectory(directory, projectName)}</span>
-                          <span className="ml-auto shrink-0 pl-2 tabular-nums text-muted-foreground/35">{files.length}</span>
-                        </div>
-                        {files.map((file) => {
-                          const mark = statusMark(file.status);
-                          const active = file.path === selectedPath;
-                          return (
-                            <button
-                              key={file.path}
-                              type="button"
-                              data-ccem-change-file={file.path}
-                              aria-pressed={active}
-                              title={file.path}
-                              onClick={() => void selectFile(file.path)}
-                              className={cn(
-                                'flex w-full items-center gap-1.5 border-l-2 px-2 py-[5px] text-left text-[11px] leading-4 transition-colors',
-                                active
-                                  ? 'border-primary/60 bg-primary/[0.08] text-foreground'
-                                  : 'border-transparent text-foreground/85 hover:bg-surface-raised/55',
-                              )}
-                            >
-                              <span className={cn('w-3 shrink-0 text-center font-mono text-[9px] font-semibold', mark.className)}>{mark.letter}</span>
-                              <span className="min-w-0 flex-1 truncate">{basename(file.path)}</span>
-                              <SourceMark source={file.source} />
-                              <FileStat additions={file.additions} deletions={file.deletions} />
-                            </button>
-                          );
-                        })}
-                      </div>
-                    ))}
-                  </ScrollArea>
-                </>
-              ) : (
-                <>
-                  <div className="relative flex h-9 shrink-0 items-center border-b border-border-subtle/40 px-1.5">
-                    <Search className="pointer-events-none absolute left-3.5 top-1/2 h-3 w-3 -translate-y-1/2 text-muted-foreground/50" />
-                    <Input
-                      aria-label={t('workspace.filesSearch')}
-                      placeholder={t('workspace.filesSearch')}
-                      value={query}
-                      onChange={(event) => setQuery(event.target.value)}
-                      className="h-7 rounded-full border-0 bg-muted/45 pl-7 pr-2.5 text-[11px] md:text-[11px] shadow-none transition-colors placeholder:text-muted-foreground/55 hover:bg-muted/60 focus-visible:bg-background focus-visible:ring-1 focus-visible:ring-primary/35"
-                    />
-                  </div>
-                  {!browseHasQuery ? (
-                    <div className="flex min-h-0 shrink-0 items-center overflow-x-auto border-b border-border-subtle/30 px-2 py-1">
-                      <button type="button" onClick={() => setBrowseDir('')} className={cn('shrink-0 rounded px-1 py-0.5 text-[10px] font-medium transition-colors', browseDir === '' ? 'text-foreground' : 'text-muted-foreground hover:text-foreground')}>{projectName}</button>
-                      {breadcrumbSegments.map((segment, index) => {
-                        const path = breadcrumbSegments.slice(0, index + 1).join('/');
-                        const isLast = index === breadcrumbSegments.length - 1;
-                        return (
-                          <span key={path} className="flex shrink-0 items-center">
-                            <ChevronRight className="h-3 w-3 text-muted-foreground/35" />
-                            <button type="button" onClick={() => setBrowseDir(path)} className={cn('rounded px-1 py-0.5 text-[10px] font-medium transition-colors', isLast ? 'text-foreground' : 'text-muted-foreground hover:text-foreground')}>{segment}</button>
-                          </span>
-                        );
-                      })}
-                    </div>
-                  ) : null}
-                  <ScrollArea className="min-h-0 flex-1">
-                    {browseError ? <p className="px-3 py-3 text-[11px] text-destructive">{browseError}</p> : null}
-                    {browseIsLoading ? <p className="px-3 py-4 text-[11px] text-muted-foreground">{t('workspace.reviewLoading')}</p>
-                      : browseListItems.length === 0 ? <p className="px-3 py-4 text-[11px] text-muted-foreground">{t('workspace.filesEmpty')}</p>
-                        : browseListItems.map((item) => (
-                          <button
-                            key={item.relative_path}
-                            type="button"
-                            data-review-file-row
-                            title={item.relative_path}
-                            onClick={() => {
-                              if (item.is_dir) { setBrowseDir(item.relative_path); setQuery(''); return; }
-                              void selectFile(item.relative_path);
-                            }}
-                            className={cn(
-                              'mx-1 flex w-[calc(100%-0.5rem)] items-center gap-1.5 rounded-md px-1.5 py-[5px] text-left text-[11px] transition-colors',
-                              selectedPath === item.relative_path
-                                ? 'bg-primary/10 font-medium text-foreground'
-                                : 'text-foreground/85 hover:bg-muted/50 hover:text-foreground',
-                            )}
-                          >
-                            {item.is_dir
-                              ? <><ChevronRight className="h-3 w-3 shrink-0 text-muted-foreground/45" /><FolderClosed className="h-3.5 w-3.5 shrink-0 text-primary/55" /></>
-                              : <><span className="w-3 shrink-0" /><BrowseFileIcon path={item.relative_path} /></>}
-                            <span className="min-w-0 flex-1 truncate">{item.display_name}</span>
-                          </button>
-                        ))}
-                  </ScrollArea>
-                </>
-              )}
-            </div>
-          ) : null}
+          {/* Stays mounted behind a preview so going back finds the same folders and scroll position. */}
+          <div className={cn(
+            'min-h-0 shrink-0 flex-col',
+            listVisible ? 'flex' : 'hidden',
+            compact ? 'w-full' : 'w-[clamp(240px,34%,340px)] border-r border-border-subtle/60',
+          )}>
+            {scope === 'changes' ? (
+              <WorkspaceChangesList
+                files={model.changedFiles}
+                visibleFiles={filteredChanges}
+                counts={sourceCounts}
+                stats={gitStats}
+                projectName={projectName}
+                branchLabel={branchLabel}
+                gitErrorMessage={gitErrorMessage}
+                sourceFilter={sourceFilter}
+                onSourceFilterChange={setSourceFilter}
+                query={query}
+                onQueryChange={setQuery}
+                selectedPath={selectedPath}
+                onSelect={(path) => void selectFile(path)}
+                onRefresh={onRefreshGit}
+                isRefreshing={isRefreshingGit}
+              />
+            ) : (
+              <WorkspaceFileTree
+                workingDir={session.project_dir}
+                projectName={projectName}
+                changedFileByPath={changedFileByPath}
+                selectedPath={selectedPath}
+                reveal={reveal}
+                active={scope === 'browse'}
+                onSelect={(path) => void selectFile(path)}
+              />
+            )}
+          </div>
 
           {previewVisible ? (
-            <div className={cn('flex min-w-0 flex-1 flex-col', compact && 'w-full')}>
+            <div key={compact ? selectedPath : 'preview'} className={cn('flex min-w-0 flex-1 flex-col', compact && 'ccem-preview-enter w-full')}>
               {previewHeader}
               {selectedPath ? (
                 <ScrollArea className="min-h-0 flex-1">
@@ -794,14 +496,18 @@ export function WorkspaceFilesPanel({
                   ) : isMedia ? (
                     <MediaPreview preview={mediaPreview} loading={loading} error={error} />
                   ) : loading ? (
-                    <p role="status" className="p-4 text-xs text-muted-foreground">{t('workspace.reviewLoading')}</p>
+                    <div role="status" aria-label={t('workspace.reviewLoading')} className="space-y-3 p-5">
+                      {[52, 78, 64, 40, 70].map((width, index) => (
+                        <div key={index} className="ccem-side-skeleton" style={{ width: `${width}%`, animationDelay: `${index * 70}ms` }} />
+                      ))}
+                    </div>
                   ) : error ? (
                     <p role="alert" className="p-4 text-xs text-destructive">{error}</p>
                   ) : textPreview?.is_binary ? (
                     <p className="p-4 text-xs text-muted-foreground">{t('workspace.reviewBinaryUnavailable')}</p>
                   ) : textPreview ? (
                     <>
-                      {textPreview.truncated ? <p className="p-3 text-[10px] text-warning">{t('workspace.filesTruncated')}</p> : null}
+                      {textPreview.truncated ? <p className="p-3 text-xs text-warning">{t('workspace.filesTruncated')}</p> : null}
                       {mode === 'preview' && isMarkdownPath(selectedPath) ? (
                         <WorkspaceFileLinkContext.Provider value={fileLinks ? { ...fileLinks, documentPath: selectedPath } : null}>
                           <div data-ccem-markdown-preview className="p-5">
@@ -809,29 +515,15 @@ export function WorkspaceFilesPanel({
                           </div>
                         </WorkspaceFileLinkContext.Provider>
                       ) : (
-                        <pre data-ccem-file-source className="whitespace-pre-wrap break-words p-4 font-mono text-[11px] leading-relaxed">{textPreview.content}</pre>
+                        <WorkspaceSourceView content={textPreview.content} />
                       )}
                     </>
                   ) : null}
                 </ScrollArea>
               ) : (
-                <div className="flex flex-1 flex-col items-center justify-center gap-3 px-6 text-center">
-                  <div className="flex h-10 w-10 items-center justify-center rounded-xl border border-border-subtle/50 bg-surface-raised/30">
-                    <FileDiff className="h-5 w-5 text-muted-foreground/35" />
-                  </div>
-                  <div className="space-y-1">
-                    <p className="text-xs font-medium text-foreground/75">{t('workspace.reviewSelectFile')}</p>
-                    <p className="text-[10px] text-muted-foreground/60">
-                      {branchLabel ? `${branchLabel} · ` : ''}
-                      {t('workspace.reviewFilesCount', { count: sourceCounts.total })}
-                    </p>
-                    {gitStats.additions > 0 || gitStats.deletions > 0 ? (
-                      <p className="flex items-center justify-center gap-1.5 font-mono text-[10px] tabular-nums">
-                        <span className="text-success/80">+{gitStats.additions}</span>
-                        <span className="text-destructive/75">−{gitStats.deletions}</span>
-                      </p>
-                    ) : null}
-                  </div>
+                <div className="ccem-side-empty">
+                  <FileDiff className="h-6 w-6 text-muted-foreground/40" />
+                  <p className="text-xs text-muted-foreground">{t(scope === 'changes' ? 'workspace.reviewSelectFile' : 'workspace.filesSelectPreview')}</p>
                 </div>
               )}
             </div>
