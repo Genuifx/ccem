@@ -1,5 +1,17 @@
 # ccem
 
+## 2.131.0
+
+### Minor Changes
+
+- feat(desktop): grow the window for the redesigned side panel and leave one close button on it
+- feat(desktop): close a page from its own browser tab
+- feat(cli): support offline price lookup for usage reports
+- perf(desktop): stop waiting for the login shell at startup
+- fix(desktop): keep the reading position when history expands
+- fix(desktop): release the old layer when a transcript outgrows one surface or scrolls with the mouse wheel
+- fix(desktop): stop cutting off the workspace card and chip shadows
+
 ## 2.130.0
 
 ### Minor Changes
