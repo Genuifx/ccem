@@ -61,6 +61,8 @@ interface BrowserPanelSharedProps {
   onAgentStatus?: (status: BrowserAgentStatus) => void;
   onResizeStart?: (event: ReactPointerEvent<HTMLDivElement>) => void;
   onHostShortcut?: (action: BrowserSurfaceHostShortcutAction) => void;
+  /** The page died: replace this panel with a new instance at its last address. */
+  onReopen: (url: string | null) => void;
 }
 
 type BrowserPanelProps = BrowserPanelSharedProps & BrowserSurfaceProfileSelection;
@@ -109,6 +111,7 @@ export function BrowserPanel({
   onAgentStatus,
   onResizeStart,
   onHostShortcut,
+  onReopen,
 }: BrowserPanelProps) {
   const { t } = useLocale();
   const tRef = useRef(t);
@@ -763,11 +766,11 @@ export function BrowserPanel({
     void navigate(urlInput);
   }, [navigate, urlInput]);
 
-  /** Replaces a dead page: the acquire effect closes the old lease before it asks for a new one. */
   const handleReopen = useCallback(() => {
-    initialUrlRef.current = authoritativeUrlRef.current ?? initialUrlRef.current;
-    setAcquireRevision((revision) => revision + 1);
-  }, []);
+    // Without a lease nothing was opened yet, so the same identity can try again.
+    if (surfaceLeaseRef.current) onReopen(authoritativeUrlRef.current);
+    else setAcquireRevision((revision) => revision + 1);
+  }, [onReopen]);
 
   const cancelUrlEditing = useCallback(() => {
     setUrlInput(currentUrl ?? '');

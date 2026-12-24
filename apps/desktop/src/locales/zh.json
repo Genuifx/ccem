@@ -587,6 +587,7 @@
     "browserRecoveryRecordCleared": "已清理完成的恢复记录",
     "browserRecoveryRendererStopped": "网页已停止运行",
     "browserReopen": "重新打开",
+    "browserPageClose": "关闭网页",
     "browserPopupActive": "登录窗口",
     "browserPopupClose": "关闭登录窗口",
     "browserPopupCloseBeforeNavigate": "请先关闭登录窗口，再修改主页面地址。",

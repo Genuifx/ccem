@@ -254,6 +254,7 @@ import '@/side-panel.css';
 import {
   isBrowserPanelTargetVisible,
   openDefaultBrowserPanelTarget,
+  renewBrowserPanelTarget,
   matchesBrowserPanelHistorySession,
   rebindBrowserPanelTarget,
   retireBrowserPanelTargetForWorkingDirChange,
@@ -2123,6 +2124,15 @@ export function Workspace({
       () => browserPanelInstanceSeqRef.current += 1,
     ));
   }, [activeBrowserSessionId, browserActivation, browserWorkspaceReady, sidePanel.open, t, updateBrowserPanelTargets]);
+  /** Ends the page; the panel stays open on its files. */
+  const closeBrowserPage = useCallback((changeCount: number) => {
+    sidePanel.open(changeCount > 0 ? 'changes' : 'browse');
+    browserActivation.cancel(activeBrowserSessionId, true);
+    updateBrowserPanelTargets((previous) => {
+      const { [activeBrowserSessionId]: closed, ...rest } = previous;
+      return closed ? rest : previous;
+    });
+  }, [activeBrowserSessionId, browserActivation, sidePanel.open, updateBrowserPanelTargets]);
   const closeSidePanel = useCallback(() => {
     browserActivation.cancel(activeBrowserSessionId, true);
     requestSidePanelClose();
@@ -6825,6 +6835,7 @@ export function Workspace({
           motion={sidePanelMotion}
           onResizeStart={handleBrowserPanelResizeStart}
           onSelectBrowser={() => selectActiveBrowser(skillsContext.workingDir)}
+          onCloseBrowser={browserPanelOpen ? () => closeBrowserPage(workspaceReviewModel?.changedFiles.length ?? 0) : undefined}
           changeCount={workspaceReviewModel?.changedFiles.length}
         >
         {Object.entries(browserTargetBySessionId).map(([sessionId, target]) => {
@@ -6846,6 +6857,11 @@ export function Workspace({
             className: 'h-full w-full',
             onResizeStart: handleBrowserPanelResizeStart,
             onHostShortcut: handleBrowserSurfaceHostShortcut,
+            onReopen: (url: string | null) => {
+              updateBrowserPanelTargets((previous) => renewBrowserPanelTarget(
+                previous, sessionId, url, () => browserPanelInstanceSeqRef.current += 1,
+              ));
+            },
           };
 
           return (

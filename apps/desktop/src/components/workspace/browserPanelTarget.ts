@@ -276,6 +276,30 @@ export function openDefaultBrowserPanelTarget(
 }
 
 /**
+ * Replaces a dead page. The native side forgets a surface id once it is closed,
+ * so the replacement needs a new instance rather than another acquire.
+ */
+export function renewBrowserPanelTarget(
+  targets: Record<string, BrowserPanelTarget | undefined>,
+  ownerSessionId: string,
+  initialUrl: string | null | undefined,
+  allocateInstanceId: () => number,
+): Record<string, BrowserPanelTarget | undefined> {
+  const existing = targets[ownerSessionId];
+  if (!existing) return targets;
+  const instanceId = allocateInstanceId();
+  return {
+    ...targets,
+    [ownerSessionId]: {
+      ...existing,
+      instanceId,
+      surfaceSessionId: createBrowserPanelSurfaceSessionId(ownerSessionId, instanceId),
+      initialUrl: initialUrl ?? existing.initialUrl,
+    },
+  };
+}
+
+/**
  * A compose draft has a stable semantic owner id. Retire its mounted Mode 2
  * target when the selected folder changes so the old native lease cannot be
  * reused under a different workspace identity.

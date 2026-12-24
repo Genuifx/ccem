@@ -47,6 +47,19 @@ test('Agent requests reveal once, retain hidden panels, and create a distinct bl
   assert.equal(second['runtime:b'].profileMode, 'default');
 });
 
+test('replacing a dead page gives only that session a new native identity at the last address', async () => {
+  const { openDefaultBrowserPanelTarget, renewBrowserPanelTarget } = await importBrowserPanelTarget();
+  const open = openDefaultBrowserPanelTarget(
+    openDefaultBrowserPanelTarget({}, 'runtime:a', '/workspace', () => 1), 'runtime:b', '/workspace', () => 2,
+  );
+  const renewed = renewBrowserPanelTarget(open, 'runtime:a', 'https://example.test/last', () => 3);
+  assert.equal(renewed['runtime:a'].surfaceSessionId, 'runtime:a:3');
+  assert.equal(renewed['runtime:a'].instanceId, 3);
+  assert.equal(renewed['runtime:a'].initialUrl, 'https://example.test/last');
+  assert.equal(renewed['runtime:b'], open['runtime:b']);
+  assert.equal(renewBrowserPanelTarget(open, 'runtime:c', null, () => 4), open);
+});
+
 test('a late provider id and live/history round trip retain one browser instance key', async () => {
   const {
     createBrowserPanelSessionKeyRegistry,

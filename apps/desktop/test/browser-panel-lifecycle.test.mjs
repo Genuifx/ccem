@@ -987,11 +987,12 @@ test('a fresh snapshot clears omitted recovery state and its derived inline erro
     'the recovery hint must disappear once no state needs reporting');
 });
 
-test('a stopped page reopens in place at its last address and releases the dead lease first', async (t) => {
+test('a stopped page asks for a new instance at its last address and never re-acquires the dead one', async (t) => {
   const dom = installDom();
   const bridge = createBridge();
   const { harness, tempDir } = await importBrowserPanelHarness();
   const container = document.querySelector('#root');
+  const reopened = [];
   let mounted;
   t.after(async () => {
     mounted?.unmount();
@@ -1008,6 +1009,7 @@ test('a stopped page reopens in place at its last address and releases the dead 
     surfaceOccluded: false,
     workingDir: '/workspace',
     profileMode: 'default',
+    onReopen: (url) => reopened.push(url),
   });
   await harness.flushEffects();
   await harness.flushEffects();
@@ -1025,14 +1027,9 @@ test('a stopped page reopens in place at its last address and releases the dead 
   await harness.flushEffects();
   await harness.flushEffects();
 
-  const order = bridge.calls
-    .filter(({ command }) => ['browser_surface_acquire', 'browser_surface_release'].includes(command))
-    .map(({ command, args }) => [command, args.leaseId ?? args.initialUrl]);
-  assert.deepEqual(order.slice(1), [
-    ['browser_surface_release', 'lease-1'],
-    ['browser_surface_acquire', 'https://accounts.example.test/last'],
-  ]);
-  assert.equal(container.querySelector('[data-ccem-browser-retry="true"]'), null);
+  assert.deepEqual(reopened, ['https://accounts.example.test/last']);
+  assert.equal(callsFor(bridge, 'browser_surface_acquire').length, 1,
+    'the native side forgets a closed surface id and rejects acquiring it again');
 });
 
 test('address bar navigation actions use exact lease state and authoritative capabilities', async (t) => {

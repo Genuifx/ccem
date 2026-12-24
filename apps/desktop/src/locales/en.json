@@ -587,6 +587,7 @@
     "browserRecoveryRecordCleared": "Finished recovery record cleared",
     "browserRecoveryRendererStopped": "The page stopped running",
     "browserReopen": "Reopen",
+    "browserPageClose": "Close page",
     "browserPopupActive": "Login window",
     "browserPopupClose": "Close login window",
     "browserPopupCloseBeforeNavigate": "Close the login window before navigating the main page.",

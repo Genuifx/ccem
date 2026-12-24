@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useLayoutEffect, useMemo, useRef, useState, type PointerEventHandler, type ReactNode } from 'react';
+import { Fragment, createContext, useCallback, useContext, useLayoutEffect, useMemo, useRef, useState, type PointerEventHandler, type ReactNode } from 'react';
 import { Bot, FileDiff, FolderSearch, Globe, X } from '@/lib/lucide-react';
 import { Button } from '@/components/ui/button';
 import { useLocale } from '@/locales';
@@ -89,7 +89,7 @@ export function useWorkspaceSidePanelController(ownerKey: string, browserVisible
   }), [ownerKey, tab, selection, target, open, revealBrowser, close]);
 }
 
-export function WorkspaceSidePanel({ controller, width, motion = null, onResizeStart, onSelectBrowser, changeCount, children }: {
+export function WorkspaceSidePanel({ controller, width, motion = null, onResizeStart, onSelectBrowser, onCloseBrowser, changeCount, children }: {
   controller: WorkspaceSidePanelController;
   /** Preferred width in CSS pixels; the layout caps it at its share of the window. */
   width: number;
@@ -97,6 +97,8 @@ export function WorkspaceSidePanel({ controller, width, motion = null, onResizeS
   motion?: SidePanelMotion | null;
   onResizeStart: PointerEventHandler<HTMLDivElement>;
   onSelectBrowser: () => void;
+  /** Set while a page is open: ends the page, unlike closing the panel, which keeps it. */
+  onCloseBrowser?: () => void;
   changeCount?: number;
   children: ReactNode;
 }) {
@@ -169,9 +171,10 @@ export function WorkspaceSidePanel({ controller, width, motion = null, onResizeS
               style={{ width: thumb.width, transform: `translateX(${thumb.left}px)` }}
             />
           ) : null}
-          {tabs.map(({ key, icon: Icon, label, count }) => (
-            <button
-              key={key}
+          {tabs.map(({ key, icon: Icon, label, count }) => {
+            // Only on the open tab, so that switching to it can never close the page.
+            const closable = key === 'browser' && tab === key && onCloseBrowser;
+            return <Fragment key={key}><button
               type="button"
               role="tab"
               aria-selected={tab === key}
@@ -179,12 +182,25 @@ export function WorkspaceSidePanel({ controller, width, motion = null, onResizeS
               title={label}
               onClick={() => selectTab(key)}
               className="ccem-side-tab"
+              data-closable={closable ? 'true' : undefined}
             >
               <Icon className="h-3.5 w-3.5 shrink-0" />
               <span className="ccem-side-tab-label">{label}</span>
               {count !== undefined && count > 0 && <span className="ccem-side-tab-count">{count}</span>}
             </button>
-          ))}
+            {closable ? (
+              <button
+                type="button"
+                data-ccem-browser-page-close
+                className="ccem-side-tab-close"
+                aria-label={t('workspace.browserPageClose')}
+                title={t('workspace.browserPageClose')}
+                onClick={onCloseBrowser}
+              >
+                <X className="h-3 w-3" />
+              </button>
+            ) : null}</Fragment>;
+          })}
         </div>
         <Button
           variant="ghost"
