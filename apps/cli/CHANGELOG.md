@@ -1,5 +1,14 @@
 # ccem
 
+## 2.132.0
+
+### Minor Changes
+
+- feat(desktop): let any Claude or Antigravity session lead a team or a swarm of other sessions
+- feat(desktop): show teams and swarms as a live dot matrix in the conversation
+- feat(cli): add `ccem desktop team` and `ccem desktop swarm`
+- feat(desktop): introduce the app to new users through a dot matrix they can play with
+
 ## 2.131.0
 
 ### Minor Changes
