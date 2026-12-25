@@ -10,6 +10,9 @@ import { shouldShowWorkspaceTodoList, WorkspaceTodoList } from './WorkspaceTodoL
 import type { WorkspaceTodos } from './workspaceTodos';
 import { WorkspaceNextStepsCard, type NextStepActions } from './WorkspaceNextStepsCard';
 import type { WorkspaceNextSteps } from './workspaceNextSteps';
+import { useTeamsContext } from '@/components/team/TeamsContext';
+import { teamSessionKeys } from '@/components/team/teamModel';
+import { withTeams, type TeamMark } from '@/components/team/teamPlacement';
 import type { TurnLiveProgress } from './workspaceEventTranscript';
 import { ccemMotion, clearMotionProps, gsap, shouldReduceMotion, useGSAP } from '@/lib/gsapMotion';
 import {
@@ -54,6 +57,12 @@ export type WorkspaceTranscriptItem =
     key: string;
     role: 'assistant';
     entries: ToolDigestEntry[];
+  }
+  | {
+    type: 'team';
+    key: string;
+    role: 'assistant';
+    teamId: string;
   }
   | {
     type: 'pending-response';
@@ -319,6 +328,8 @@ interface WorkspaceTranscriptListProps {
   /** Post-turn suggestions, rendered below the todo list once the turn is idle. */
   nextSteps?: WorkspaceNextSteps | null;
   nextStepActions?: NextStepActions;
+  /** The session this is, so the teams it leads show where they were formed. */
+  sessionKey?: string;
 }
 
 export const WorkspaceTranscriptList = memo(function WorkspaceTranscriptList({
@@ -335,6 +346,7 @@ export const WorkspaceTranscriptList = memo(function WorkspaceTranscriptList({
   todos,
   nextSteps,
   nextStepActions,
+  sessionKey,
 }: WorkspaceTranscriptListProps) {
   const listRef = useRef<HTMLDivElement | null>(null);
   const previousMotionKeysRef = useRef<string[]>([]);
@@ -363,9 +375,15 @@ export const WorkspaceTranscriptList = memo(function WorkspaceTranscriptList({
   const [measuredWindowCount, setTopWindowCount] = useState(0);
   const committedItemCountRef = useRef(0);
   const mergedMessages = useMemo(() => mergeToolResults(messages), [messages]);
+  const teamsContext = useTeamsContext();
+  const ownTeams = sessionKey
+    ? teamsContext?.teams.filter((team) => teamSessionKeys(team.lead).includes(sessionKey))
+    : undefined;
+  // Teams change every few seconds; where they stand does not.
+  const teamMarks = JSON.stringify(ownTeams?.map(({ id, createdAt }): TeamMark => ({ id, createdAt })) ?? []);
   const transcriptItems = useMemo(
-    () => buildWorkspaceTranscriptItems(mergedMessages),
-    [mergedMessages],
+    () => withTeams(buildWorkspaceTranscriptItems(mergedMessages), JSON.parse(teamMarks) as TeamMark[]),
+    [mergedMessages, teamMarks],
   );
   const activeDigestKey = useMemo(() => {
     if (!isAwaitingResponse) {
@@ -914,6 +932,19 @@ export const WorkspaceTranscriptList = memo(function WorkspaceTranscriptList({
                 autoExpanded={false}
                 isActive={item.key === activeDigestKey}
               />
+            </div>
+          );
+        }
+
+        if (item.type === 'team') {
+          const team = ownTeams?.find((candidate) => candidate.id === item.teamId);
+          return (
+            <div
+              key={item.key}
+              data-transcript-item-key={item.key}
+              className={cn('w-full', prevRole == null ? 'mt-0' : 'mt-4')}
+            >
+              {team && teamsContext ? <teamsContext.Flow team={team} onOpenSessionLink={teamsContext.onOpenSessionLink} /> : null}
             </div>
           );
         }

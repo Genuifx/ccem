@@ -64,6 +64,10 @@ fn trusted_app_acl_manifest_includes_environment_router_references() {
         "lead_save_settings",
         "lead_answer_ask",
         "lead_dismiss_ask",
+        "team_overview",
+        "team_close",
+        "team_resume",
+        "team_forget",
     ] {
         assert!(allowed.iter().any(|entry| entry.as_str() == Some(command)), "{command}");
     }

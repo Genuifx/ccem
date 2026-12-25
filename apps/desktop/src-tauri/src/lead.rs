@@ -12,7 +12,7 @@ mod settings;
 
 pub(crate) use asks::{answer_ask, dismiss_ask, raise_ask, record_receipt, settle_asks_on_user_reply, AskRequest};
 use roster::{create_lead, remove_lead, update_lead};
-use settings::AgentChoice;
+pub(crate) use settings::AgentChoice;
 pub use settings::LeadSettings;
 use settings::project_holds;
 
@@ -322,7 +322,7 @@ fn update_state<T>(apply: impl FnOnce(&mut LeadState) -> Result<T, String>) -> R
 
 /// How the rules spell the CLI: plain `ccem`, unless `CCEM_LEAD_CLI` names an
 /// absolute path (a dev build pointing its lead at the matching CLI).
-fn cli_command() -> String {
+pub(crate) fn cli_command() -> String {
     match std::env::var("CCEM_LEAD_CLI") {
         Ok(value) if Path::new(value.trim()).is_absolute() => shell_quote(value.trim()),
         _ => "ccem".to_string(),
@@ -772,6 +772,9 @@ pub(crate) fn start(
         }
         Ok(())
     })?;
+    if let Some(previous) = previous.as_deref() {
+        crate::team::repoint_lead(app, native, previous, &runtime_id);
+    }
     let _ = app.emit(CHANGED_EVENT, ());
     Ok(StartResult {
         runtime_id,

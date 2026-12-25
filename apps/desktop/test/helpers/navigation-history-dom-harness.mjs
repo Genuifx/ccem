@@ -108,6 +108,7 @@ const stubs = {
       if (cmd === 'get_settings') return { defaultMode: 'dev', enabledEnvironments: null };
       if (cmd === 'get_usage_stats') return null;
       if (cmd === 'get_companion') return null;
+      if (cmd === 'team_overview') return [];
       if (cmd === 'get_session_archive_overlay') return [...b.archiveOverlay];
       if (cmd === 'get_archived_sessions') return [...b.archivedSessions];
       if (cmd === 'set_sessions_archived') {

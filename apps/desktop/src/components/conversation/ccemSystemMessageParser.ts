@@ -9,6 +9,7 @@ import {
   createCcemSystemNoticeMessage,
   isCcemSystemNotice,
 } from '../workspace/transcriptIdentity';
+import { parseTeamMessage, teamMessageEndOffset, type CcemTeamMessage } from './teamMessageParser';
 
 export { createCcemSystemNoticeMessage, isCcemSystemNotice };
 
@@ -117,7 +118,8 @@ export type SingleCcemSystemMessage =
   | CcemHandoverMessage
   | CcemLegacyReceiptMessage
   | CcemPauseAutoWakeMessage
-  | CcemReceiptUndeliveredMessage;
+  | CcemReceiptUndeliveredMessage
+  | CcemTeamMessage;
 
 export type CcemMergedBatchItem =
   | { kind: 'system'; parsed: SingleCcemSystemMessage }
@@ -145,6 +147,8 @@ export interface ParseCcemSystemMessageInput {
 
 const REPORT_CLIENT_PREFIX = 'report-back:';
 const LEAD_SETTINGS_CLIENT_PREFIX = 'lead-settings:';
+const TEAM_CLIENT_RE = /^team-(?:note|lead):/;
+const TEAM_PREFIX_RE = /^\[CCEM (?:团队|蜂群)/;
 
 const RECEIPT_PREFIX = '[CCEM 回执] ';
 const RECEIPT_SOURCE_RE = /^来源：(.+?)\s*·\s*([A-Za-z0-9_-]+)\s*·\s*(.+)$/;
@@ -1060,6 +1064,12 @@ function parseSingleUserCcemMessage(
     }
     return parseLegacyReceipt(trimmed, normalizedClientId);
   }
+  if (TEAM_PREFIX_RE.test(trimmed)) {
+    if (normalizedClientId && !TEAM_CLIENT_RE.test(normalizedClientId)) {
+      return null;
+    }
+    return parseTeamMessage(trimmed.replace(/\r\n/g, '\n'));
+  }
 
   return null;
 }
@@ -1138,6 +1148,10 @@ function findLeadingSystemItemEndOffset(text: string): number | null {
       return null;
     }
     return parseSettingsChange(text.slice(0, endOffset)) ? endOffset : null;
+  }
+
+  if (TEAM_PREFIX_RE.test(text)) {
+    return teamMessageEndOffset(text);
   }
 
   return null;

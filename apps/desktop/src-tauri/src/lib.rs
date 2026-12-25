@@ -73,6 +73,7 @@ mod skills;
 mod slash_commands;
 mod startup;
 mod system_proxy;
+mod team;
 mod telegram;
 mod terminal;
 mod title_overrides;
@@ -6619,6 +6620,10 @@ pub fn run_desktop_app() -> i32 {
             lead::lead_save_settings,
             lead::lead_answer_ask,
             lead::lead_dismiss_ask,
+            team::team_overview,
+            team::team_close,
+            team::team_resume,
+            team::team_forget,
             session_next_steps::suggest_workspace_next_steps,
             slash_commands::list_workspace_commands,
             skills::search_skills_stream,
@@ -6876,6 +6881,11 @@ pub fn run_desktop_app() -> i32 {
                         "CCEM named dev instance: automatic shared background services are disabled; \
                          set CCEM_DESKTOP_DEV_BACKGROUND_SERVICES=1 for a targeted self-test"
                     );
+                }
+                // Named dev instances share teams.json with the release app, whose
+                // swarms may be running right now.
+                if automatic_background_services_enabled || std::env::var_os("CCEM_TEAMS_FILE").is_some() {
+                    team::reconcile_after_restart();
                 }
                 // Debug control servers already use private random endpoints and do
                 // not publish the shared descriptor unless explicitly requested.

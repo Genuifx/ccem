@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState, type MouseEvent } from 'react';
+import { useMemo, useRef, useState, type MouseEvent, type ReactNode } from 'react';
 import { toast } from 'sonner';
 import { LeadAvatar } from '@/components/lead/LeadAvatar';
 import { avatarNameKey, leadDisplayName, nameToStore } from '@/components/lead/leadAvatars';
@@ -20,6 +20,8 @@ export interface LeadRowModel {
   session: HistorySessionItem | null;
   decoration?: WorkspaceSessionDecoration;
   selected: boolean;
+  /** Its team's or swarm's progress, when it leads one. */
+  teamBadge?: ReactNode;
 }
 
 interface LeadRowsProps {
@@ -216,6 +218,7 @@ function LeadRow({
             <span ref={nameRef} className="min-w-0 flex-1 truncate text-sm font-medium leading-tight">{name}</span>
           )}
           {!started && <span className="shrink-0 text-[11px] text-muted-foreground">{t('lead.entryNone')}</span>}
+          {row.teamBadge}
           {lead.openAsks > 0 && (
             <button
               // A new count pops in, so a fresh ask catches the eye.

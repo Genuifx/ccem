@@ -86,6 +86,7 @@ import { loadFromRemote, readAllStdin, resolveLoadCredentials } from './remote.j
 import { CCEM_BOT_BIND_SKILL_CONTENT } from './bot-bind-skill.js';
 import { CCEM_CRON_SKILL_CONTENT } from './cron-skill.js';
 import { registerCronCommands } from './cronCommands.js';
+import { registerTeamCommands } from './teamCommands.js';
 import {
   getOrUpdateDesktopRoutes,
   parseDesktopRoutes,
@@ -1618,6 +1619,8 @@ desktopCmd
     const result = await requestDesktopControl('ccem.workspace.openSession', { link });
     outputDesktopResult(result, opts);
   });
+
+registerTeamCommands(desktopCmd);
 
 // usage 命令 - 显示使用统计并刷新缓存
 program
