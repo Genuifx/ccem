@@ -519,7 +519,7 @@ pub(crate) fn repoint_lead(app: &AppHandle, native: &NativeRuntimeManager, from:
 /// Runs once at startup, before any session can report.
 pub(crate) fn reconcile_after_restart() {
     let needed = read_state().is_ok_and(|mut state| {
-        state.teams.iter_mut().fold(false, |any, team| team.interrupt_for_restart() || any)
+        state.teams.iter_mut().any(|team| team.interrupt_for_restart())
     });
     if !needed {
         return;
