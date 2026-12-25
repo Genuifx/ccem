@@ -190,7 +190,7 @@ fn mobile_list_sessions(manager: &ExternalControlManager, params: Value) -> Resu
         .filter(|session| session_matches(session, &filter))
         .collect::<Vec<_>>();
     let total = sessions.len();
-    sessions.sort_by(|a, b| b.updated_at.cmp(&a.updated_at));
+    sessions.sort_by_key(|session| std::cmp::Reverse(session.updated_at));
     sessions.truncate(limit);
     let items = sessions
         .into_iter()

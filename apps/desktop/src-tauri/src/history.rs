@@ -907,12 +907,15 @@ pub(crate) fn merge_ccem_system_notices_into_messages(
     }
 }
 
+/// The source it was found in, its messages and its compact segments.
+type LegacyConversationDetail = (Option<&'static str>, Vec<ConversationMessage>, Vec<CompactSegment>);
+
 /// Load conversation detail for legacy sources only (sync).
 fn load_legacy_conversation_detail(
     session_id: &str,
     source_hint: Option<&'static str>,
     codex_isolated: Option<bool>,
-) -> Result<(Option<&'static str>, Vec<ConversationMessage>, Vec<CompactSegment>), String> {
+) -> Result<LegacyConversationDetail, String> {
     if source_hint.is_none() || matches!(source_hint, Some(SOURCE_CLAUDE | SOURCE_CODEX)) {
         match codex_isolated {
             Some(mode) => agent_home::prepare_agent_homes_for_mode(mode)?,
