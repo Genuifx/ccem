@@ -26,6 +26,9 @@
             document.documentElement.classList.add('light');
           }
         } catch (e) {}
+        // Same grid as dotGap() in src/lib/dotField.ts, so the dots never jump.
+        document.documentElement.style.setProperty('--dot-gap', Math.min(20, Math.max(10,
+          Math.round(Math.sqrt(innerWidth * innerHeight / 9500)))) + 'px');
       })();
     </script>
     <style>
@@ -59,67 +62,20 @@
         display: none;
       }
       .ccem-boot {
-        position: relative;
-        display: grid;
         width: 100%;
         min-height: 100%;
-        place-items: center;
-        overflow: hidden;
-        color: hsl(0 0% 90%);
-        background: hsl(210 12% 7%);
-      }
-      .ccem-boot-center {
-        position: relative;
-        display: flex;
-        flex-direction: column;
-        align-items: center;
-        gap: 15px;
-      }
-      .ccem-boot-aura {
-        position: absolute;
-        width: 240px;
-        height: 240px;
-        top: -77px;
-        background: radial-gradient(closest-side, hsl(211 85% 52% / 0.26), transparent);
-      }
-      .ccem-boot-logo {
-        position: relative;
-        z-index: 1;
-        width: 86px;
-        height: 86px;
-        border-radius: 21px;
-        object-fit: cover;
-      }
-      .ccem-boot-brand {
-        position: relative;
-        color: hsl(0 0% 90% / 0.86);
-        font-size: 13px;
-        font-weight: 700;
-        letter-spacing: 0.18em;
-        line-height: 1;
-        text-indent: 0.18em;
+        background: radial-gradient(circle, hsl(0 0% 90% / 0.1) 0.75px, transparent 1.25px)
+          0 0 / var(--dot-gap, 10px) var(--dot-gap, 10px) hsl(210 12% 7%);
       }
       .light .ccem-boot {
-        color: hsl(220 18% 14%);
-        background: hsl(210 34% 97%);
-      }
-      .light .ccem-boot-aura {
-        background: radial-gradient(closest-side, hsl(211 100% 62% / 0.28), transparent);
-      }
-      .light .ccem-boot-brand {
-        color: hsl(220 18% 14% / 0.78);
+        background-color: hsl(210 34% 97%);
+        background-image: radial-gradient(circle, hsl(220 18% 14% / 0.13) 0.75px, transparent 1.25px);
       }
     </style>
   </head>
   <body>
     <div id="root">
-      <div class="ccem-boot" data-tauri-drag-region aria-label="CCEM loading">
-        <div class="ccem-boot-center">
-          <div class="ccem-boot-aura" aria-hidden="true"></div>
-          <img src="/logo.png" alt="CCEM" class="ccem-boot-logo" />
-          <div class="ccem-boot-brand" aria-hidden="true">CCEM</div>
-        </div>
-      </div>
+      <div class="ccem-boot" data-tauri-drag-region aria-label="CCEM loading"></div>
     </div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
