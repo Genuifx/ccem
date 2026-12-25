@@ -60,7 +60,7 @@ async function setup(t, invoke, content = '[Open report](ccem-file://preview?pat
           <button ref={workspaceReviewTriggerRef} onClick={() => setReview(true)}>Review</button>
           <MarkdownRenderer content={props.content} />
           <WorkspaceReviewPopover {...props} isOpen={review} onOpenChange={setReview} isRefreshingGit={false} onRefreshGit={() => {}} />
-          <WorkspaceSidePanel controller={panel} width={50} onResizeStart={() => {}} onSelectBrowser={() => panel.open('browser')}><div id="retained-browser" hidden={panel.tab !== 'browser'}>Retained browser</div></WorkspaceSidePanel>
+          <WorkspaceSidePanel controller={panel} width={50} onResizeStart={() => {}} onSelectBrowser={() => panel.open('browser')} onCloseBrowser={props.onCloseBrowser && (() => props.onCloseBrowser(panel))}><div id="retained-browser" hidden={panel.tab !== 'browser'}>Retained browser</div></WorkspaceSidePanel>
         </WorkspaceFileLinkContext.Provider></WorkspaceSidePanelContext.Provider></TooltipProvider></LocaleProvider>;
       }
       export { act, createBrowserActivationController };
@@ -103,6 +103,26 @@ async function setup(t, invoke, content = '[Open report](ccem-file://preview?pat
   t.after(async () => { await root.unmount(); dom.window.close(); await fs.rm(tempDir, { recursive: true, force: true }); stop(); });
   return { root, props, click, byText, view, settle, act, createBrowserActivationController };
 }
+
+test('the open page closes from its own tab; the panel stays and the button leaves with the page', async (t) => {
+  const h = await setup(t, async () => file('x'));
+  const pageClose = () => document.querySelector('[data-ccem-browser-page-close]');
+  const panel = () => document.querySelector('[data-ccem-workspace-side-panel]').dataset.ccemWorkspaceSidePanel;
+  let closed = 0;
+  const live = { ...h.props, onCloseBrowser: (controller) => { closed += 1; controller.open('browse'); } };
+  await h.root.render(live);
+  await h.act(async () => { h.root.panel().open('browse'); });
+  assert.equal(pageClose(), null, 'not offered beside an unselected tab');
+  await h.act(async () => { h.root.panel().open('browser'); });
+  assert.equal(pageClose()?.getAttribute('aria-label'), '关闭网页');
+  assert.equal(pageClose().closest('[role="tab"]'), null, 'a button must not nest inside the tab');
+  await h.click(pageClose());
+  assert.equal(closed, 1);
+  assert.equal(panel(), 'browse');
+  await h.root.render({ ...live, onCloseBrowser: undefined });
+  await h.act(async () => { h.root.panel().open('browser'); });
+  assert.equal(pageClose(), null, 'nothing to close without a page');
+});
 
 test('changes stays in the side panel; source opens in browse and preserves per-tab files', async (t) => {
   const calls = [];

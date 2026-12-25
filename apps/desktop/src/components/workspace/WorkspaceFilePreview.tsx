@@ -81,7 +81,7 @@ export function DiffPreview({
         {Array.from({ length: 9 }).map((_, index) => (
           <div
             key={index}
-            className="h-3 rounded bg-surface-raised/60"
+            className="h-3 rounded bg-foreground/[0.07]"
             style={{ width: `${58 + ((index * 29) % 39)}%` }}
           />
         ))}
@@ -105,12 +105,12 @@ export function DiffPreview({
         </p>
         <div className="flex flex-wrap items-center justify-center gap-2">
           {onViewCommitDiff ? (
-            <Button variant="outline" size="sm" className="h-7 rounded-full px-2.5 text-[10px]" onClick={onViewCommitDiff}>
+            <Button variant="outline" size="sm" className="h-7 rounded-full px-3 text-xs" onClick={onViewCommitDiff}>
               {t('workspace.reviewViewCommitDiff')}
             </Button>
           ) : null}
           {onViewSource ? (
-            <Button variant="outline" size="sm" className="h-7 rounded-full px-2.5 text-[10px]" onClick={onViewSource}>
+            <Button variant="outline" size="sm" className="h-7 rounded-full px-3 text-xs" onClick={onViewSource}>
               {sourceLabel ?? t('workspace.filesSource')}
             </Button>
           ) : null}
@@ -120,9 +120,9 @@ export function DiffPreview({
   }
 
   return (
-    <div className="py-1 font-mono text-[11px] leading-[1.55]">
+    <div className="pb-4 font-mono text-xs leading-[1.65]">
       {diff.commit ? (
-        <div className="flex items-center gap-1.5 border-b border-border-subtle/40 px-3 py-1.5 font-sans text-[10px] text-muted-foreground">
+        <div className="flex items-center gap-1.5 border-b border-border-subtle/40 px-4 py-2 font-sans text-[11px] text-muted-foreground">
           <GitBranch className="h-3 w-3 shrink-0" />
           {t('workspace.reviewCommitDiffSource', { sha: diff.commit })}
         </div>
@@ -139,14 +139,14 @@ export function DiffPreview({
               'flex min-w-0',
               addition && 'bg-success/10',
               deletion && 'bg-destructive/10',
-              hunk && 'bg-primary/8 text-primary/80',
+              hunk && 'my-1 bg-foreground/[0.035] py-0.5 text-[11px] text-muted-foreground first:mt-0',
               meta && 'text-muted-foreground/50',
             )}
           >
-            <span className="w-7 shrink-0 select-none pr-1 text-right text-[9px] tabular-nums text-muted-foreground/35">
+            <span className="w-8 shrink-0 select-none pr-1 text-right text-[10px] leading-[1.98] tabular-nums text-muted-foreground/60">
               {hunk || meta ? '' : line.old_line ?? ''}
             </span>
-            <span className="w-7 shrink-0 select-none border-r border-border-subtle/40 pr-1.5 text-right text-[9px] tabular-nums text-muted-foreground/35">
+            <span className="w-8 shrink-0 select-none border-r border-border-subtle/40 pr-1.5 text-right text-[10px] leading-[1.98] tabular-nums text-muted-foreground/60">
               {hunk || meta ? '' : line.new_line ?? ''}
             </span>
             {!hunk && !meta ? (
@@ -157,8 +157,8 @@ export function DiffPreview({
             <span
               className={cn(
                 'min-w-0 flex-1 whitespace-pre-wrap break-words px-1 pr-3',
-                addition && 'text-success',
-                deletion && 'text-muted-foreground line-through decoration-destructive/40',
+                addition && 'text-foreground',
+                deletion && 'text-foreground/70',
                 !addition && !deletion && !hunk && !meta && 'text-foreground/80',
               )}
             >

@@ -1,10 +1,12 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, type CSSProperties } from 'react';
 import {
+  ArrowLeft,
   CheckCircle2,
   CircleAlert,
   LoaderCircle,
   Users,
 } from '@/lib/lucide-react';
+import { Button } from '@/components/ui/button';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { useLocale } from '@/locales';
 import type {
@@ -23,6 +25,7 @@ import { WorkspaceTranscriptList } from './WorkspaceTranscriptList';
 import type { WorkspaceReviewModel } from './workspaceReview';
 import { getSubagentDisplayMeta, resolveSubagentSelection } from './workspaceSubagents';
 import { WorkspaceFilesPanel } from './WorkspaceFilesPanel';
+import { useGlideHighlight } from './useGlideHighlight';
 
 export type WorkspaceReviewDetailPage = 'files' | 'agents';
 
@@ -44,6 +47,8 @@ interface WorkspaceReviewDetailsProps {
   externalScope?: 'changes' | 'browse';
 }
 
+const COMPACT_AGENTS_WIDTH = 620;
+
 function AgentsDetail({
   onLoadSubagents,
   isLive,
@@ -58,6 +63,24 @@ function AgentsDetail({
   const inFlightRef = useRef(false);
   const canLoad = Boolean(onLoadSubagents);
   const loadRef = useRef(onLoadSubagents);
+  const { lensRef, glide } = useGlideHighlight();
+  const rootRef = useRef<HTMLDivElement | null>(null);
+  const [compact, setCompact] = useState(false);
+  const [detailOpen, setDetailOpen] = useState(false);
+
+  // Side by side needs room; a narrow panel shows the list, then one agent.
+  useEffect(() => {
+    const node = rootRef.current;
+    if (!node || typeof ResizeObserver === 'undefined') return undefined;
+    const measure = () => {
+      const width = node.getBoundingClientRect().width;
+      if (width > 0) setCompact(width < COMPACT_AGENTS_WIDTH);
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, []);
 
   useEffect(() => {
     loadRef.current = onLoadSubagents;
@@ -111,69 +134,101 @@ function AgentsDetail({
   const selectedDisplay = selected ? getSubagentDisplayMeta(selected, selectedIndex) : null;
 
   return (
-    <div className="flex min-h-0 flex-1" data-review-page="agents">
-      <div className="flex w-[min(290px,38%)] shrink-0 flex-col border-r border-border-subtle/50">
-        <ScrollArea className="min-h-0 flex-1">
-          {error && subagents.length === 0 ? (
-            <p className="px-4 py-5 text-xs text-destructive">{error}</p>
-          ) : subagents.length === 0 ? (
-            <p className="px-4 py-5 text-xs text-muted-foreground">
-              {loading ? t('workspace.reviewLoading') : t('workspace.reviewNoSubagents')}
-            </p>
-          ) : (
-            <div className="py-1.5">
-              {subagents.map((agent, index) => {
-                const display = getSubagentDisplayMeta(agent, index);
-                const active = agent.agentId === selectedAgentId;
-                return (
-                  <button
-                    key={agent.agentId}
-                    type="button"
-                    onClick={() => {
-                      setSelectedAgentId(agent.agentId);
-                      setAgentDetail(null);
-                      void load(agent.agentId);
-                    }}
-                    className={cn(
-                      'flex w-full items-start gap-2.5 px-3 py-2.5 text-left transition-colors',
-                      active ? 'bg-primary/10' : 'hover:bg-surface-raised/55',
-                    )}
-                  >
-                    {display.running ? (
-                      <LoaderCircle className="mt-0.5 h-4 w-4 shrink-0 animate-spin text-primary" />
-                    ) : display.failed ? (
-                      <CircleAlert className="mt-0.5 h-4 w-4 shrink-0 text-destructive" />
-                    ) : (
-                      <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-success" />
-                    )}
-                    <span className="min-w-0 flex-1">
-                      <span className="block truncate text-xs font-medium">{display.name}</span>
-                      <span className="block truncate text-[10px] text-muted-foreground">{display.subtitle}</span>
-                    </span>
-                  </button>
-                );
-              })}
+    <div ref={rootRef} className="flex min-h-0 flex-1" data-review-page="agents">
+      {subagents.length === 0 ? (
+        <div className="ccem-side-empty">
+          {loading && !error ? (
+            <div role="status" aria-label={t('workspace.reviewLoading')} className="w-40 space-y-3">
+              {[80, 100, 60].map((width, index) => (
+                <div key={index} className="ccem-side-skeleton" style={{ width: `${width}%`, animationDelay: `${index * 70}ms` }} />
+              ))}
             </div>
+          ) : (
+            <>
+              <Users className="h-6 w-6 text-muted-foreground/40" />
+              <p className={cn('text-xs', error ? 'text-destructive' : 'text-muted-foreground')}>{error ?? t('workspace.reviewNoSubagents')}</p>
+            </>
           )}
+        </div>
+      ) : null}
+      <div className={cn(
+        'shrink-0 flex-col',
+        subagents.length === 0 || (compact && detailOpen) ? 'hidden' : 'flex',
+        compact ? 'w-full' : 'w-[min(290px,38%)] border-r border-border-subtle/60',
+      )}>
+        <ScrollArea className="min-h-0 flex-1">
+          <div className="ccem-side-list !pt-2" {...glide}>
+            <span ref={lensRef} aria-hidden="true" className="ccem-side-lens" />
+            {subagents.map((agent, index) => {
+              const display = getSubagentDisplayMeta(agent, index);
+              return (
+                <button
+                  key={agent.agentId}
+                  type="button"
+                  data-glide-row
+                  aria-pressed={!compact && agent.agentId === selectedAgentId}
+                  onClick={() => {
+                    setDetailOpen(true);
+                    if (agent.agentId === selectedAgentId) return;
+                    setSelectedAgentId(agent.agentId);
+                    setAgentDetail(null);
+                    void load(agent.agentId);
+                  }}
+                  className="ccem-side-row !h-auto !items-start py-2.5"
+                  style={{ '--order': Math.min(index, 14) } as CSSProperties}
+                >
+                  {display.running ? (
+                    <LoaderCircle className="mt-0.5 h-4 w-4 shrink-0 animate-spin text-primary" />
+                  ) : display.failed ? (
+                    <CircleAlert className="mt-0.5 h-4 w-4 shrink-0 text-destructive" />
+                  ) : (
+                    <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-success" />
+                  )}
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate font-medium">{display.name}</span>
+                    <span className="mt-0.5 block truncate text-[11px] text-muted-foreground">{display.subtitle}</span>
+                  </span>
+                </button>
+              );
+            })}
+          </div>
         </ScrollArea>
       </div>
-      <div className="flex min-w-0 flex-1 flex-col">
+      <div className={cn(
+        'min-w-0 flex-1 flex-col',
+        subagents.length === 0 || (compact && !detailOpen) ? 'hidden' : 'flex',
+        compact && 'ccem-preview-enter',
+      )}>
         {selected && selectedDisplay ? (
           <>
-            <div className="shrink-0 border-b border-border-subtle/40 px-4 py-3">
-              <div className="flex items-center gap-2">
-                <p className="min-w-0 flex-1 truncate text-sm font-semibold">{selectedDisplay.name}</p>
-                <span className={cn(
-                  'rounded px-1.5 py-0.5 text-[10px] font-medium',
-                  selected.status === 'running' && 'bg-primary/10 text-primary',
-                  selected.status === 'completed' && 'bg-success/10 text-success',
-                  selected.status === 'failed' && 'bg-destructive/10 text-destructive',
-                )}>
-                  {selectedDisplay.statusLabel}
-                </span>
+            <div className="ccem-preview-header !h-auto !items-start py-3">
+              {compact ? (
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  className="ccem-side-icon-button -mt-1 h-8 w-8"
+                  aria-label={t('workspace.reviewBackToAgents')}
+                  title={t('workspace.reviewBackToAgents')}
+                  onClick={() => setDetailOpen(false)}
+                >
+                  <ArrowLeft className="h-4 w-4" />
+                </Button>
+              ) : null}
+              <div className="min-w-0 flex-1 px-1">
+                <div className="flex items-center gap-2">
+                  <p className="min-w-0 flex-1 truncate text-[13px] font-semibold">{selectedDisplay.name}</p>
+                  <span className={cn(
+                    'shrink-0 rounded-full px-2 py-0.5 text-[11px] font-medium',
+                    selected.status === 'running' && 'bg-primary/10 text-primary',
+                    selected.status === 'completed' && 'bg-success/10 text-success',
+                    selected.status === 'failed' && 'bg-destructive/10 text-destructive',
+                  )}>
+                    {selectedDisplay.statusLabel}
+                  </span>
+                </div>
+                <p className="mt-0.5 text-[11px] text-muted-foreground">{selectedDisplay.detail}</p>
+                {selected.resultSummary ? <p className="mt-1.5 line-clamp-2 text-xs text-muted-foreground">{selected.resultSummary}</p> : null}
               </div>
-              <p className="mt-1 text-[11px] text-muted-foreground">{selectedDisplay.detail}</p>
-              {selected.resultSummary ? <p className="mt-1.5 line-clamp-2 text-[11px] text-muted-foreground">{selected.resultSummary}</p> : null}
             </div>
             <ScrollArea className="min-h-0 flex-1">
               <div className="overflow-x-clip px-4 py-3">
@@ -190,8 +245,8 @@ function AgentsDetail({
             </ScrollArea>
           </>
         ) : (
-          <div className="flex flex-1 flex-col items-center justify-center gap-2 px-6 text-center">
-            <Users className="h-6 w-6 text-muted-foreground/35" />
+          <div className="ccem-side-empty">
+            <Users className="h-6 w-6 text-muted-foreground/40" />
             <p className="text-xs text-muted-foreground">{t('workspace.reviewSelectSubagent')}</p>
           </div>
         )}

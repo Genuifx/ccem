@@ -27,7 +27,7 @@ test('workspace browser renders as a retained sidebar sibling of the workspace c
   assert.match(workspaceSource, /const browserPanelOpen = activeVisibleBrowserTarget !== null/);
   assert.match(
     workspaceSource,
-    /<WorkspaceStatusStrip[\s\S]*browserOpen=\{sidePanelOpen\}[\s\S]*onToggleBrowser=\{browserWorkspaceReady && !isSplitView \? \(\) => toggleSidePanel\(skillsContext\.workingDir, workspaceReviewModel\?\.changedFiles\.length \?\? 0\) : undefined\}/,
+    /<WorkspaceStatusStrip[\s\S]*browserOpen=\{sidePanelOpen && !sidePanelClosing\}[\s\S]*onToggleBrowser=\{browserWorkspaceReady && !isSplitView \? \(\) => toggleSidePanel\(skillsContext\.workingDir, workspaceReviewModel\?\.changedFiles\.length \?\? 0\) : undefined\}/,
   );
   assert.match(
     workspaceSource,
@@ -121,11 +121,11 @@ test('browser panel exposes only Mode 2 sidebar chrome and native surface IPC', 
     /backend:\s*'preview'|backend === 'preview'|browser_open|browser_set_visible|usePreviewSurfaceMutation/i,
   );
 
-  // Surface-close and popup-close actions moved from the removed tab strip into
-  // the navigation toolbar; the recovery/cleanup/popup/crashed status texts are
+  // The side panel owns the only close button. Popup close lives in the
+  // navigation toolbar; the recovery/cleanup/popup/crashed status texts are
   // on-demand elements of that same toolbar with unchanged predicates.
   assert.match(browserPanelChromeSource, /workspace\.browserPopupClose/);
-  assert.match(browserPanelChromeSource, /loginBrowserControl\.closeBrowser/);
+  assert.doesNotMatch(browserPanelChromeSource, /closeBrowser/);
   assert.match(browserPanelChromeSource, /data-ccem-browser-recovery-status=/);
   assert.match(browserPanelChromeSource, /sessionStatus === 'cleanup_required'/);
   assert.match(browserPanelChromeSource, /lifecycle === 'failed' \|\| lifecycle === 'closed'/);

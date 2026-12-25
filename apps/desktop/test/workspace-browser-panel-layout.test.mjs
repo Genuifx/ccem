@@ -31,40 +31,29 @@ async function importLayoutModule() {
   return import(pathToFileURL(outputPath).href);
 }
 
-test('browser sidebar width clamps to the supported range', async () => {
+test('side panel width keeps the user preference and is capped by its share of the window', async () => {
   const {
-    BROWSER_PANEL_DEFAULT_WIDTH_PERCENT,
-    BROWSER_PANEL_MAX_WIDTH_PERCENT,
-    BROWSER_PANEL_MIN_WIDTH_PERCENT,
-    clampBrowserPanelWidthPercent,
+    SIDE_PANEL_DEFAULT_WIDTH,
+    SIDE_PANEL_MIN_WIDTH,
+    normalizeSidePanelWidth,
+    resolveSidePanelWidth,
   } = await importLayoutModule();
 
-  assert.equal(BROWSER_PANEL_DEFAULT_WIDTH_PERCENT, 50);
-  assert.equal(BROWSER_PANEL_MAX_WIDTH_PERCENT, 60);
-  assert.equal(BROWSER_PANEL_MIN_WIDTH_PERCENT, 30);
-  assert.equal(clampBrowserPanelWidthPercent('70'), 60);
-  assert.equal(clampBrowserPanelWidthPercent(12), 30);
-  assert.equal(clampBrowserPanelWidthPercent('not-a-width'), 50);
+  assert.equal(normalizeSidePanelWidth(null), SIDE_PANEL_DEFAULT_WIDTH);
+  assert.equal(normalizeSidePanelWidth('not-a-width'), SIDE_PANEL_DEFAULT_WIDTH);
+  assert.equal(normalizeSidePanelWidth('120'), SIDE_PANEL_MIN_WIDTH);
+  assert.equal(normalizeSidePanelWidth('900'), 900);
+  assert.equal(resolveSidePanelWidth(900, 1000), 600);
+  assert.equal(resolveSidePanelWidth(500, 1000), 500);
+  assert.equal(resolveSidePanelWidth(500, 400), SIDE_PANEL_MIN_WIDTH);
+  assert.equal(resolveSidePanelWidth(500, 0), 500, 'a hidden layout has no width to cap by');
 });
 
-test('browser sidebar resize derives width from the left border drag point', async () => {
-  const { calculateBrowserPanelWidthPercent } = await importLayoutModule();
+test('side panel resize derives width from the drag point', async () => {
+  const { calculateSidePanelWidth } = await importLayoutModule();
+  const at = (pointerClientX) => calculateSidePanelWidth({ layoutWidth: 1000, layoutRight: 1000, pointerClientX });
 
-  assert.equal(calculateBrowserPanelWidthPercent({
-    layoutWidth: 1000,
-    layoutRight: 1000,
-    pointerClientX: 500,
-  }), 50);
-
-  assert.equal(calculateBrowserPanelWidthPercent({
-    layoutWidth: 1000,
-    layoutRight: 1000,
-    pointerClientX: 200,
-  }), 60);
-
-  assert.equal(calculateBrowserPanelWidthPercent({
-    layoutWidth: 1000,
-    layoutRight: 1000,
-    pointerClientX: 850,
-  }), 30);
+  assert.equal(at(500), 500);
+  assert.equal(at(200), 600);
+  assert.equal(at(850), 360);
 });

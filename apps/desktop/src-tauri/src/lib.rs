@@ -68,6 +68,7 @@ mod session_provenance;
 mod session_references;
 mod session_titles;
 mod shared_memory;
+mod side_panel_window;
 mod skills;
 mod slash_commands;
 mod startup;
@@ -6074,6 +6075,7 @@ pub fn run_desktop_app() -> i32 {
     );
 
     let builder = builder
+        .manage(side_panel_window::SidePanelWindowState::default())
         .manage(Arc::new(startup::StartupState::default()))
         .manage(session_manager.clone())
         .manage(interactive_runtime_manager.clone())
@@ -6697,6 +6699,7 @@ pub fn run_desktop_app() -> i32 {
             save_image_dialog,
             copy_image_to_clipboard,
             window_control,
+            side_panel_window::set_side_panel_window,
             quit_app
         ])
         .on_window_event(|window, event| {

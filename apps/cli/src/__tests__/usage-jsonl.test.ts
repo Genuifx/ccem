@@ -72,6 +72,33 @@ describe('JSONL usage accounting', () => {
     return result;
   }
 
+  async function waitForUsageCache() {
+    await vi.waitFor(() => expect(usage.getUsageStatsFromCache()?.total.inputTokens).toBeGreaterThan(0));
+  }
+
+  it('uses cached prices offline without suppressing a subsequent online refresh', async () => {
+    await writeSession([message('offline')]);
+    await writeFile(join(home, '.ccem', 'model-prices.json'), JSON.stringify({
+      [model]: { input_cost_per_token: 0.001, output_cost_per_token: 0.005 },
+    }));
+    const stats = await usage.getUsageStats(undefined, { offline: true });
+    await waitForUsageCache();
+    expect(stats.total).toMatchObject({ ...tokens, cost: 0.2 });
+    expect(fetch).not.toHaveBeenCalled();
+    await usage.loadPrices();
+    expect(fetch).toHaveBeenCalledOnce();
+  });
+
+  it('can report daily usage offline with no cached price file', async () => {
+    await writeSession([message('offline')]);
+    const rows = await usage.getDailyModelUsage({ offline: true });
+    await waitForUsageCache();
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ model, ...tokens });
+    expect(rows[0].cost).toBeGreaterThan(0);
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
   it('groups deduplicated responses by local day and normalized model', async () => {
     const row = (id: string, hour: number, name: string) => ({
       ...message(id), timestamp: new Date(2026, 11, 21, hour, 30).toISOString(),

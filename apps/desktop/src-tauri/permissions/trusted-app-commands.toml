@@ -292,5 +292,6 @@ commands.allow = [
   "save_image_dialog",
   "copy_image_to_clipboard",
   "window_control",
+  "set_side_panel_window",
   "quit_app",
 ]
