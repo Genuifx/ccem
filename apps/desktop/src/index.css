@@ -1312,7 +1312,8 @@ button.team-mate:focus-visible .team-mate-mark {
   fill: none;
   stroke-linecap: round;
   stroke-linejoin: round;
-  transform-origin: 8px 8px;
+  /* Of the viewBox. A length would become rem and drift off the center when the app zooms. */
+  transform-origin: 50% 50%;
   transition:
     transform 420ms cubic-bezier(0.3, 1.35, 0.5, 1) var(--dot-lag, 0ms),
     opacity 250ms var(--dot-lag, 0ms),

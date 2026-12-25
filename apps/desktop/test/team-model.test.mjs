@@ -191,3 +191,26 @@ test('a team stands where the conversation formed it', async () => {
   assert.deepEqual(keys(items.slice(2), [mark('team-9', 2)]), ['told', 'look', 'end']);
   assert.equal(withTeams(items, []), items);
 });
+
+test('running teams and the latest one stay below the last message', async () => {
+  const { splitTeams } = await load('team', 'teamPlacement.ts');
+  const team = (id, status) => ({ id, status });
+  const split = (teams) => {
+    const { tail, placed } = splitTeams(teams);
+    return [tail.map(({ id }) => id), placed.map(({ id }) => id)];
+  };
+  assert.deepEqual(split([]), [[], []]);
+  // Ended, and still the latest: it stays.
+  assert.deepEqual(split([team('new', 'finished')]), [['new'], []]);
+  // Newest first in, reading order out; what ended earlier goes back up.
+  assert.deepEqual(
+    split([team('new', 'active'), team('ended', 'closed'), team('held', 'paused'), team('old', 'finished')]),
+    [['held', 'new'], ['ended', 'old']],
+  );
+});
+
+test('a dot turns around its own center at every app zoom', async () => {
+  const css = await fs.readFile(path.resolve(import.meta.dirname, '..', 'src', 'index.css'), 'utf8');
+  // Lengths become rem at build time and grow with the zoom; the drawing's own units do not.
+  assert.match(css, /\.task-dot > \* \{[^}]*transform-origin: 50% 50%;/);
+});

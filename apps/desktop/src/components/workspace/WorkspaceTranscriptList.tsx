@@ -12,7 +12,7 @@ import { WorkspaceNextStepsCard, type NextStepActions } from './WorkspaceNextSte
 import type { WorkspaceNextSteps } from './workspaceNextSteps';
 import { useTeamsContext } from '@/components/team/TeamsContext';
 import { teamSessionKeys } from '@/components/team/teamModel';
-import { withTeams, type TeamMark } from '@/components/team/teamPlacement';
+import { splitTeams, withTeams, type TeamMark } from '@/components/team/teamPlacement';
 import type { TurnLiveProgress } from './workspaceEventTranscript';
 import { ccemMotion, clearMotionProps, gsap, shouldReduceMotion, useGSAP } from '@/lib/gsapMotion';
 import {
@@ -328,7 +328,7 @@ interface WorkspaceTranscriptListProps {
   /** Post-turn suggestions, rendered below the todo list once the turn is idle. */
   nextSteps?: WorkspaceNextSteps | null;
   nextStepActions?: NextStepActions;
-  /** The session this is, so the teams it leads show where they were formed. */
+  /** The session this is, so the teams it leads show in it. */
   sessionKey?: string;
 }
 
@@ -379,8 +379,9 @@ export const WorkspaceTranscriptList = memo(function WorkspaceTranscriptList({
   const ownTeams = sessionKey
     ? teamsContext?.teams.filter((team) => teamSessionKeys(team.lead).includes(sessionKey))
     : undefined;
+  const { tail: tailTeams, placed: placedTeams } = splitTeams(ownTeams ?? []);
   // Teams change every few seconds; where they stand does not.
-  const teamMarks = JSON.stringify(ownTeams?.map(({ id, createdAt }): TeamMark => ({ id, createdAt })) ?? []);
+  const teamMarks = JSON.stringify(placedTeams.map(({ id, createdAt }): TeamMark => ({ id, createdAt })));
   const transcriptItems = useMemo(
     () => withTeams(buildWorkspaceTranscriptItems(mergedMessages), JSON.parse(teamMarks) as TeamMark[]),
     [mergedMessages, teamMarks],
@@ -937,7 +938,7 @@ export const WorkspaceTranscriptList = memo(function WorkspaceTranscriptList({
         }
 
         if (item.type === 'team') {
-          const team = ownTeams?.find((candidate) => candidate.id === item.teamId);
+          const team = placedTeams.find((candidate) => candidate.id === item.teamId);
           return (
             <div
               key={item.key}
@@ -1011,6 +1012,12 @@ export const WorkspaceTranscriptList = memo(function WorkspaceTranscriptList({
     {!isAwaitingResponse && nextSteps && nextSteps.suggestions.length > 0 && nextStepActions ? (
       <WorkspaceNextStepsCard nextSteps={nextSteps} actions={nextStepActions} />
     ) : null}
+    {/* Outside the list: as its last item a card would hide every append from the tail checks above. */}
+    {teamsContext ? tailTeams.map((team) => (
+      <div key={team.id} data-team-tail="true" className="mt-4 w-full">
+        <teamsContext.Flow team={team} onOpenSessionLink={teamsContext.onOpenSessionLink} />
+      </div>
+    )) : null}
     </>
   );
 });

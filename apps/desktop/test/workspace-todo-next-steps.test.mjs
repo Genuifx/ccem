@@ -46,6 +46,7 @@ function importHarness() {
           import { renderToStaticMarkup } from 'react-dom/server';
           import { LocaleProvider } from '@/locales';
           import { TooltipProvider } from '@/components/ui/tooltip';
+          import { TeamsContext } from '@/components/team/TeamsContext';
           import { buildWorkspaceTranscriptItems, WorkspaceTranscriptList } from '@/components/workspace/WorkspaceTranscriptList';
           export * from '@/components/workspace/sessionLineage';
           export * from '@/components/workspace/workspaceNextSteps';
@@ -65,11 +66,13 @@ function importHarness() {
             });
           }
 
-          export function renderTranscript(props) {
+          export function renderTranscript(props, teams = []) {
             installNodeGlobals();
+            const Flow = ({ team }) => React.createElement('i', null, 'card:' + team.id);
             return renderToStaticMarkup(React.createElement(LocaleProvider, null,
               React.createElement(TooltipProvider, null,
-                React.createElement(WorkspaceTranscriptList, props))));
+                React.createElement(TeamsContext.Provider, { value: { teams, Flow, onOpenSessionLink() {} } },
+                  React.createElement(WorkspaceTranscriptList, props)))));
           }
         `,
         resolveDir: desktopDir,
@@ -293,4 +296,27 @@ test('nests children (and grandchildren) under a present parent and survives cyc
     { childKey: 'claude:other', parentKey: 'claude:p', proposalId: null },
   ]);
   assert.deepEqual([...map.entries()], [['next:a:0', ['claude:native-1', 'claude:provider-1']]]);
+});
+
+test('the team card stays below every new message, the live status and the todo list', async () => {
+  const { renderTranscript } = await importHarness();
+  const lead = { runtimeId: 'r', provider: 'claude', providerSessionId: 'p', codexIsolated: false };
+  const team = (id, status, second) => ({ id, status, lead, createdAt: new Date(second * 1000).toISOString() });
+  const at = (message, second) => ({ ...message, timestamp: second * 1000 });
+  const messages = [at(user('u1', 'first ask'), 1), at(assistant('a1', 'first reply'), 5), at(user('u2', 'later ask'), 20)];
+  const props = {
+    messages, sessionKey: 'claude:p', isAwaitingResponse: true,
+    todos: todos([{ text: 'open todo', status: 'in_progress' }]),
+  };
+  const order = (html, ...texts) => {
+    const places = texts.map((text) => html.indexOf(text));
+    assert.ok(places.every((place) => place >= 0), `${texts} in ${html}`);
+    assert.deepEqual(places, [...places].sort((a, b) => a - b), String(texts));
+  };
+  const running = renderTranscript(props, [team('now', 'active', 3)]);
+  order(running, 'first reply', 'later ask', 'workspace-pending-response', 'data-workspace-todo-list', 'card:now');
+  // A later team takes the place; the ended one goes back to where it was formed.
+  const next = renderTranscript(props, [team('now', 'active', 21), team('ended', 'finished', 3)]);
+  order(next, 'first ask', 'card:ended', 'first reply', 'later ask', 'card:now');
+  assert.equal(next.split('card:').length, 3);
 });

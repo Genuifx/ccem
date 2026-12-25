@@ -1,11 +1,26 @@
 import type { ConversationMessageData } from '@/features/conversations/types';
 import type { ToolDigestEntry } from '@/components/workspace/WorkspaceMessageBubble';
 import type { WorkspaceTranscriptItem } from '@/components/workspace/WorkspaceTranscriptList';
+import type { TeamView } from '@/types/team';
+import { isTeamOpen } from './teamModel';
 
 /** A team the open session leads, and when it was formed. */
 export interface TeamMark {
   id: string;
   createdAt: string;
+}
+
+/**
+ * What runs, and the latest team even once it ended, stays below the last message.
+ * Earlier teams go back to where they were formed, so finished cards never pile up there.
+ * Takes the teams newest first; `tail` reads oldest first, like the conversation.
+ */
+export function splitTeams<T extends Pick<TeamView, 'status'>>(teams: readonly T[]): { tail: T[]; placed: T[] } {
+  const atTail = (team: T, index: number) => index === 0 || isTeamOpen(team);
+  return {
+    tail: teams.filter(atTail).reverse(),
+    placed: teams.filter((team, index) => !atTail(team, index)),
+  };
 }
 
 const FORMS_TEAM = /\b(team\s+create|swarm\s+start)\b/;
@@ -49,7 +64,7 @@ function placeOf(items: WorkspaceTranscriptItem[], mark: TeamMark): number | nul
   return timed.find(({ time }) => time > born)?.index ?? items.length;
 }
 
-/** Puts every team where the conversation formed it. */
+/** Puts each of these teams where the conversation formed it. */
 export function withTeams(items: WorkspaceTranscriptItem[], marks: readonly TeamMark[]): WorkspaceTranscriptItem[] {
   const places = marks
     .map((mark) => ({ mark, at: placeOf(items, mark) }))
