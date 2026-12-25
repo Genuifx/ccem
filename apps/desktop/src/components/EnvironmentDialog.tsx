@@ -91,6 +91,8 @@ interface EnvironmentDialogProps {
   onOpenChange: (open: boolean) => void;
   mode: "add" | "edit";
   environment?: Environment;
+  /** Opens a new environment with this preset already filled in. */
+  initialPreset?: string;
   /** Existing environment names used to suggest unique copy names. */
   existingNames?: string[];
   onSave: (env: Environment) => void;
@@ -113,6 +115,7 @@ export function EnvironmentDialog({
   onOpenChange,
   mode,
   environment,
+  initialPreset,
   existingNames = [],
   onSave,
   onServerSync,
@@ -136,6 +139,27 @@ export function EnvironmentDialog({
   const [serverSecret, setServerSecret] = React.useState("");
   const [serverLoading, setServerLoading] = React.useState(false);
   const [serverPasteCommand, setServerPasteCommand] = React.useState("");
+
+  const handlePresetSelect = (presetKey: string) => {
+    const preset = ENV_PRESETS[presetKey];
+    if (!preset) {
+      return;
+    }
+
+    setSelectedPreset(presetKey);
+    setName(presetKey);
+    setBaseUrl(preset.ANTHROPIC_BASE_URL ?? "");
+    setDefaultOpusModel(preset.ANTHROPIC_DEFAULT_OPUS_MODEL ?? "");
+    setDefaultSonnetModel(
+      preset.ANTHROPIC_DEFAULT_SONNET_MODEL ??
+        preset.ANTHROPIC_DEFAULT_OPUS_MODEL ??
+        ""
+    );
+    setDefaultHaikuModel(preset.ANTHROPIC_DEFAULT_HAIKU_MODEL ?? "");
+    setRuntimeModel(preset.ANTHROPIC_MODEL ?? "opus");
+    setSubagentModel("");
+    setActiveTab("manual");
+  };
 
   const isCopyMode = mode === "add" && Boolean(environment);
 
@@ -196,28 +220,14 @@ export function EnvironmentDialog({
     setServerLoading(false);
     setSelectedPreset(null);
     setShowAdvanced(false);
-  }, [environment, existingNames, mode, open]);
 
-  const handlePresetSelect = (presetKey: string) => {
-    const preset = ENV_PRESETS[presetKey];
-    if (!preset) {
-      return;
+    if (initialPreset) {
+      handlePresetSelect(initialPreset);
+      if (existingNames.includes(initialPreset)) {
+        setName(suggestCopiedEnvironmentName(initialPreset, existingNames));
+      }
     }
-
-    setSelectedPreset(presetKey);
-    setName(presetKey);
-    setBaseUrl(preset.ANTHROPIC_BASE_URL ?? "");
-    setDefaultOpusModel(preset.ANTHROPIC_DEFAULT_OPUS_MODEL ?? "");
-    setDefaultSonnetModel(
-      preset.ANTHROPIC_DEFAULT_SONNET_MODEL ??
-        preset.ANTHROPIC_DEFAULT_OPUS_MODEL ??
-        ""
-    );
-    setDefaultHaikuModel(preset.ANTHROPIC_DEFAULT_HAIKU_MODEL ?? "");
-    setRuntimeModel(preset.ANTHROPIC_MODEL ?? "opus");
-    setSubagentModel("");
-    setActiveTab("manual");
-  };
+  }, [environment, existingNames, initialPreset, mode, open]);
 
   const handleServerSync = async () => {
     if (!onServerSync) {
@@ -515,6 +525,13 @@ export function EnvironmentDialog({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
         className={`flex flex-col ${mode === "add" ? "sm:max-w-[560px]" : "sm:max-w-[520px]"}`}
+        onOpenAutoFocus={(event) => {
+          // A preset fills in everything but the key.
+          const token = initialPreset ? document.getElementById("authToken") : null;
+          if (!token) return;
+          event.preventDefault();
+          token.focus();
+        }}
       >
         <DialogHeader>
           <DialogTitle>

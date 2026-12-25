@@ -33,6 +33,8 @@ import { shallow } from 'zustand/shallow';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { scheduleAfterFirstPaint } from '@/lib/idle';
 import { StartupSplash } from '@/components/layout/StartupSplash';
+import { Onboarding } from '@/components/onboarding/Onboarding';
+import { useOnboarding } from '@/components/onboarding/useOnboarding';
 import { useStartup } from '@/hooks/useStartup';
 import type { PetOpenSessionRequest } from '@/types/pet';
 import { AppUpdateProvider } from '@/components/app-update/AppUpdateProvider';
@@ -128,6 +130,7 @@ function AppContent() {
   const [dialogOpen, setDialogOpen] = useState(false);
   const [dialogMode, setDialogMode] = useState<'add' | 'edit'>('add');
   const [editingEnvName, setEditingEnvName] = useState<string | undefined>();
+  const [onboardingPreset, setOnboardingPreset] = useState<string | null>(null);
   const [pendingDeleteEnv, setPendingDeleteEnv] = useState<string | null>(null);
   const [confirmingDelete, setConfirmingDelete] = useState(false);
   // Synchronous re-entry guard: React state can't block a second confirm within
@@ -182,6 +185,7 @@ function AppContent() {
     launchClaudeCode,
     openInteractiveSessionInTerminal,
     addEnvironment,
+    switchEnvironment,
     updateEnvironment,
     deleteEnvironment,
     loadFromRemote,
@@ -266,6 +270,7 @@ function AppContent() {
 
   const { ready: startupReady, phase: startupPhase } = useStartup(refreshCriticalData);
   useLeadAttention(startupReady);
+  const onboarding = useOnboarding(startupReady, environments);
   // A committed startup screen proves renderer liveness even while native
   // recovery is pending. useStartup still gates access to the workspace.
   useWebcontentLifecycle(true);
@@ -779,6 +784,21 @@ function AppContent() {
     });
   }, [launchClaudeCode, launchClient, runLaunchOnce]);
 
+  const { close: closeOnboarding } = onboarding;
+  const handleOnboardingComplete = useCallback((preset: string | null) => {
+    closeOnboarding();
+    if (!preset) return;
+    setOnboardingPreset(preset);
+    setDialogMode('add');
+    setEditingEnvName(undefined);
+    setDialogOpen(true);
+  }, [closeOnboarding]);
+
+  const handleEnvDialogOpenChange = (open: boolean) => {
+    setDialogOpen(open);
+    if (!open) setOnboardingPreset(null);
+  };
+
   // Environment CRUD handlers
   const handleAddEnv = () => {
     setDialogMode('add');
@@ -828,6 +848,11 @@ function AppContent() {
     try {
       if (dialogMode === 'add') {
         await addEnvironment(env);
+        // Connecting a provider in the introduction means "use this one".
+        // addEnvironment reports its own failures, so check that it landed.
+        if (onboardingPreset && useAppStore.getState().environments.some((item) => item.name === env.name)) {
+          await switchEnvironment(env.name);
+        }
       } else {
         await updateEnvironment(env, editingEnvName);
       }
@@ -844,7 +869,9 @@ function AppContent() {
     return env;
   };
 
-  const existingEnvNames = environments.map((env) => env.name);
+  // Stable while the list is: the dialog reseeds its form when this changes, which
+  // would wipe a half-typed key.
+  const existingEnvNames = useMemo(() => environments.map((env) => env.name), [environments]);
 
   // Render current non-workspace page. Workspace stays mounted so its local UI state
   // survives tab switches instead of remounting on every return.
@@ -931,19 +958,23 @@ function AppContent() {
           {startupSplashVisible ? (
             <StartupSplash
               exiting={startupReady}
+              handoff={onboarding.open}
               phase={startupPhase}
               onExitComplete={handleStartupSplashExitComplete}
             />
           ) : null}
+
+          {onboarding.open ? <Onboarding onComplete={handleOnboardingComplete} /> : null}
 
           {/* Environment Dialog */}
           {dialogOpen ? (
             <Suspense fallback={null}>
               <EnvironmentDialogComponent
                 open={dialogOpen}
-                onOpenChange={setDialogOpen}
+                onOpenChange={handleEnvDialogOpenChange}
                 mode={dialogMode}
                 environment={getEditingEnv()}
+                initialPreset={onboardingPreset ?? undefined}
                 existingNames={existingEnvNames}
                 onSave={handleSaveEnv}
                 onServerSync={loadFromRemote}

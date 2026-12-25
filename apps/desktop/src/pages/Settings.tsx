@@ -10,6 +10,7 @@ import { toast } from 'sonner';
 import { PERMISSION_PRESETS } from '@ccem/core/browser';
 import type { PermissionModeName } from '@ccem/core/browser';
 import { SettingsRouterSection } from '@/components/SettingsRouterSection';
+import { REPLAY_ONBOARDING_EVENT } from '@/components/onboarding/firstRun';
 import { AgentProfilesSettings } from '@/components/AgentProfilesSettings';
 import { useLocale } from '../locales';
 import { SettingsSkeleton } from '@/components/ui/skeleton-states';
@@ -1004,6 +1005,9 @@ export function Settings() {
         </Button>
         <Button variant="outline" size="sm" className="active:scale-[0.97] transition-transform" onClick={() => handleOpenExternal(`${CCEM_REPO_URL}/issues`)}>
           {t('settings.feedback')}
+        </Button>
+        <Button variant="outline" size="sm" className="active:scale-[0.97] transition-transform" onClick={() => window.dispatchEvent(new Event(REPLAY_ONBOARDING_EVENT))}>
+          {t('settings.replayOnboarding')}
         </Button>
       </div>
     </div>

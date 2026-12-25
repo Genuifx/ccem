@@ -1018,8 +1018,6 @@
   min-height: 100vh;
   place-items: center;
   overflow: hidden;
-  color: hsl(0 0% 90%);
-  background: hsl(210 12% 7%);
 }
 
 .startup-splash[data-exiting='true'] {
@@ -1029,26 +1027,9 @@
   pointer-events: none;
 }
 
-.startup-splash-center {
-  position: relative;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 15px;
-  padding: 0;
-}
-
-.startup-logo-aura {
-  position: absolute;
-  width: 240px;
-  height: 240px;
-  top: -77px;
-  background: radial-gradient(closest-side, hsl(211 85% 52% / 0.26), transparent);
-}
-
 .startup-progress {
   position: absolute;
-  top: calc(100% + 28px);
+  top: 68%;
   width: 208px;
 }
 
@@ -1076,88 +1057,6 @@
 :root[data-performance-mode='reduced'] .progress-indeterminate {
   animation: none;
   transform: translateX(100%);
-}
-
-.startup-logo {
-  position: relative;
-  z-index: 1;
-  width: 86px;
-  height: 86px;
-  border-radius: 21px;
-  object-fit: cover;
-}
-
-.startup-brand {
-  position: relative;
-  font-size: 13px;
-  font-weight: 700;
-  letter-spacing: 0.18em;
-  line-height: 1;
-  color: hsl(var(--foreground) / 0.86);
-  text-indent: 0.18em;
-}
-
-.light .startup-splash {
-  color: hsl(220 18% 14%);
-  background: hsl(210 34% 97%);
-}
-
-.light .startup-splash-center {
-  color: hsl(220 18% 14%);
-}
-
-.light .startup-logo-aura {
-  background: radial-gradient(closest-side, hsl(211 100% 62% / 0.28), transparent);
-}
-
-.light .startup-brand {
-  color: hsl(220 18% 14% / 0.78);
-}
-
-@keyframes startup-liquid-drift {
-  from {
-    transform: translate3d(-2%, -1%, 0) rotate(-4deg) scale(1);
-  }
-  to {
-    transform: translate3d(2%, 1.5%, 0) rotate(4deg) scale(1.06);
-  }
-}
-
-@keyframes startup-sheen {
-  0% {
-    transform: translateX(-38%) rotate(-8deg);
-    opacity: 0;
-  }
-  22% {
-    opacity: 0.42;
-  }
-  58%,
-  100% {
-    transform: translateX(38%) rotate(-8deg);
-    opacity: 0;
-  }
-}
-
-@keyframes startup-card-breathe {
-  0%,
-  100% {
-    transform: translateY(0) scale(1);
-  }
-  50% {
-    transform: translateY(-2px) scale(1.012);
-  }
-}
-
-@keyframes startup-aura-breathe {
-  0%,
-  100% {
-    opacity: 0.42;
-    transform: scale(0.96);
-  }
-  50% {
-    opacity: 0.68;
-    transform: scale(1.08);
-  }
 }
 
 /* === Card Stagger Animation === */
@@ -3582,9 +3481,7 @@ html[data-native-browser-hole='true'] [data-ccem-native-browser-viewport]::befor
 :root[data-performance-mode='reduced'] .chart-bar,
 :root[data-performance-mode='reduced'] .milestone-achieved,
 :root[data-performance-mode='reduced'] .heatmap-enter,
-:root[data-performance-mode='reduced'] .msg-enter,
-:root[data-performance-mode='reduced'] .startup-splash-center,
-:root[data-performance-mode='reduced'] .startup-logo-aura {
+:root[data-performance-mode='reduced'] .msg-enter {
   animation: none !important;
 }
 

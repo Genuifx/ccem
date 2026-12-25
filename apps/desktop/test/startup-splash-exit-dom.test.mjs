@@ -66,25 +66,7 @@ const harnessPlugin = {
       return {
         loader: 'js',
         resolveDir: desktopDir,
-        contents: `
-          import { useLayoutEffect } from 'react';
-          export const ccemMotion = {
-            duration: { quick: 0.18 },
-            ease: { soft: 'none', standard: 'none' },
-          };
-          export const gsap = {
-            killTweensOf() {},
-            fromTo() {},
-            timeline() {
-              // Deliberately never calls onComplete. This models a hidden
-              // WebView whose requestAnimationFrame/GSAP ticker is suspended.
-              return { to() { return this; } };
-            },
-          };
-          export function shouldReduceMotion() { return false; }
-          export function useGSAP(callback, config = {}) {
-            useLayoutEffect(callback, config.dependencies ?? []);
-          }
+        contents: `export function shouldReduceMotion() { return false; }
         `,
       };
     });
@@ -160,10 +142,19 @@ async function importHarness() {
   return { ...imported, tempDir };
 }
 
-function installDom() {
+function installDom({ canvas = false } = {}) {
   const dom = new JSDOM('<!doctype html><html><body><div id="root"></div></body></html>', {
     url: 'http://localhost/',
   });
+  // jsdom has no canvas. The stub never runs an animation frame, like a hidden WebView.
+  dom.window.HTMLCanvasElement.prototype.getContext = function getContext() {
+    if (!canvas) return null;
+    return {
+      canvas: this, fillText() {}, fillRect() {}, clearRect() {}, fill() {}, setTransform() {},
+      measureText: () => ({ width: 40 }),
+      getImageData: (_x, _y, width, height) => ({ data: new Uint8ClampedArray(width * height * 4) }),
+    };
+  };
   const previous = new Map();
   class TestMessageChannel {
     constructor() {
@@ -178,6 +169,9 @@ function installDom() {
     Object.defineProperty(globalThis, name, { configurable: true, writable: true, value });
   };
   expose('window', dom.window);
+  expose('getComputedStyle', dom.window.getComputedStyle.bind(dom.window));
+  expose('requestAnimationFrame', () => 1);
+  expose('cancelAnimationFrame', () => {});
   expose('self', dom.window);
   expose('document', dom.window.document);
   expose('navigator', dom.window.navigator);
@@ -198,7 +192,7 @@ function installDom() {
   };
 }
 
-test('fast startup removes the splash without a timer or a second animated window', async (t) => {
+test('the splash leaves at once when there is no canvas to animate', async (t) => {
   const { container, restore } = installDom();
   const harness = await (importedHarnessPromise ??= importHarness());
   const mounted = harness.mount(container);
@@ -211,8 +205,8 @@ test('fast startup removes the splash without a timer or a second animated windo
   assert.equal(mounted.exitCalls(), 1);
 });
 
-test('slow startup exits even when the GSAP ticker is suspended', async (t) => {
-  const { container, restore } = installDom();
+test('the farewell ends on a timer even when animation frames are suspended', async (t) => {
+  const { container, restore } = installDom({ canvas: true });
   const harness = await (importedHarnessPromise ??= importHarness());
   const clock = virtualClock();
   const mounted = harness.mount(container);
@@ -221,11 +215,11 @@ test('slow startup exits even when the GSAP ticker is suspended', async (t) => {
     clock.restore();
     restore();
   });
-  await clock.advance(3000, harness.act);
-  assert.ok(container.querySelector('[data-startup-phase]'));
   mounted.exit();
   assert.equal(mounted.exitCalls(), 0);
-  await clock.advance(850, harness.act);
+  // The app under the farewell is already usable.
+  assert.equal(container.querySelector('.startup-splash').dataset.leaving, 'true');
+  await clock.advance(500, harness.act);
   assert.equal(mounted.exitCalls(), 1);
 });
 
@@ -283,7 +277,6 @@ test('progress appears at 3 seconds, follows the current stage, and disappears o
   assert.equal(container.querySelector('[role="status"]').textContent, 'startup.restoringSessions');
   mounted.exit();
   assert.equal(container.querySelector('[role="progressbar"]'), null);
-  await clock.advance(800, harness.act);
   assert.equal(mounted.exitCalls(), 1);
 });
 

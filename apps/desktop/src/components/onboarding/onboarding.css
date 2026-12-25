@@ -1,0 +1,60 @@
+/* The idle grid. index.html paints the same one before React loads. */
+.dot-scene {
+  --dot-idle: hsl(0 0% 90% / 0.1);
+  color: hsl(0 0% 90%);
+}
+
+.light .dot-scene {
+  --dot-idle: hsl(220 18% 14% / 0.13);
+  color: hsl(220 18% 14%);
+}
+
+.dot-scene-backdrop {
+  position: absolute;
+  inset: 0;
+  background-color: hsl(210 12% 7%);
+  background-image: radial-gradient(circle, var(--dot-idle) 0.75px, transparent 1.25px);
+  background-size: var(--dot-gap, 10px) var(--dot-gap, 10px);
+}
+
+.light .dot-scene-backdrop {
+  background-color: hsl(210 34% 97%);
+}
+
+.dot-scene-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+/* Leaving: the app shows through at once while the dots settle on its outline. */
+.dot-scene[data-leaving='true'] {
+  pointer-events: none;
+}
+
+.dot-scene[data-leaving='true'] .dot-scene-backdrop {
+  opacity: 0;
+  transition: opacity 260ms ease-out 60ms;
+}
+
+.dot-scene[data-leaving='true'] .dot-scene-canvas {
+  opacity: 0;
+  transition: opacity 220ms ease-in 240ms;
+}
+
+.dot-focus-in {
+  animation: dot-focus-in 420ms cubic-bezier(0.2, 0.8, 0.2, 1) backwards;
+}
+
+@keyframes dot-focus-in {
+  from { opacity: 0; filter: blur(10px); transform: translateY(6px); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dot-focus-in { animation: none; }
+}
+
+:root[data-performance-mode='reduced'] .dot-focus-in {
+  animation: none;
+}
