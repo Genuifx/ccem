@@ -130,16 +130,15 @@ IDE: `sync_vscode_projects`, `sync_jetbrains_projects`, `open_directory_dialog`
 
 ## macOS Integration
 
-- `titleBarStyle: "Overlay"` + `transparent: true` for custom title bar
+- `titleBarStyle: "Overlay"` for custom title bar
 - Traffic lights positioned at `(24, 20)` inset
-- `NSVisualEffectMaterial::Sidebar` vibrancy via `window-vibrancy`
+- Solid main window background matching the page's `--background`. No vibrancy: the page is opaque and hides it, but macOS still re-blurs the whole window every frame (about 3 W of GPU on a 4K screen while anything animates)
 - `tauri-plugin-decorum` for window decoration
 - `objc2`/`objc2-app-kit` for native clipboard
-- `performance_mode = "reduced"` setting skips vibrancy, uses solid background
 
 ## Key Rust Dependencies
 
-`tauri 2`, `serde/serde_json`, `chrono`, `reqwest`, `aes/cbc/scrypt`, `rand`, `base64`, `quick-xml`, `dirs`, `window-vibrancy`, `tauri-plugin-decorum`, `tauri-plugin-autostart`, `tauri-plugin-shell`, `tauri-plugin-mcp-bridge`
+`tauri 2`, `serde/serde_json`, `chrono`, `reqwest`, `aes/cbc/scrypt`, `rand`, `base64`, `quick-xml`, `dirs`, `tauri-plugin-decorum`, `tauri-plugin-autostart`, `tauri-plugin-shell`, `tauri-plugin-mcp-bridge`
 
 ## Teams and swarms
 

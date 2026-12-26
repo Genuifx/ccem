@@ -658,7 +658,6 @@ dependencies = [
  "toml 0.9.11+spec-1.1.0",
  "tungstenite",
  "urlencoding",
- "window-vibrancy 0.7.1",
  "windows 0.61.3",
  "windows-sys 0.61.2",
  "x25519-dalek",
@@ -5577,7 +5576,7 @@ dependencies = [
  "url",
  "webkit2gtk",
  "webview2-com",
- "window-vibrancy 0.6.0",
+ "window-vibrancy",
  "windows 0.61.3",
 ]
 
@@ -6902,21 +6901,6 @@ dependencies = [
  "objc2-foundation 0.3.2",
  "raw-window-handle",
  "windows-sys 0.59.0",
- "windows-version",
-]
-
-[[package]]
-name = "window-vibrancy"
-version = "0.7.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "010797bd7c40396fbc59d3105089fed0885fe267a0ef4a0a4646df54e28647f6"
-dependencies = [
- "objc2 0.6.4",
- "objc2-app-kit 0.3.2",
- "objc2-core-foundation",
- "objc2-foundation 0.3.2",
- "raw-window-handle",
- "windows-sys 0.60.2",
  "windows-version",
 ]
 

@@ -207,45 +207,34 @@ enum WindowControlAction {
     ExitFullscreen,
 }
 
+/// The page's own `--background`, for the moments the page lets the window through.
 #[cfg(target_os = "macos")]
-fn should_use_reduced_window_effects(settings: &DesktopSettings) -> bool {
-    settings.performance_mode == "reduced"
-        || matches!(
-            std::env::var("VITE_PERF_MODE").ok().as_deref(),
-            Some("reduced")
-        )
-}
-
-#[cfg(target_os = "macos")]
-fn reduced_window_background_color(settings: &DesktopSettings) -> Color {
-    match settings.theme.as_str() {
-        "light" => Color(242, 245, 249, 255),
-        _ => Color(22, 24, 29, 255),
+fn window_background_color(light: bool) -> Color {
+    if light {
+        Color(251, 250, 249, 255)
+    } else {
+        Color(29, 28, 27, 255)
     }
 }
 
+/// No vibrancy here: the page is opaque, so nobody would see it, yet macOS blurs what is
+/// behind the whole window again on every frame. On a 4K screen that was most of the GPU load.
 #[cfg(target_os = "macos")]
 fn sync_macos_window_appearance(
     main_window: &tauri::WebviewWindow,
     settings: &DesktopSettings,
 ) -> Result<(), String> {
-    use tauri_plugin_decorum::WebviewWindowExt;
-    use window_vibrancy::{apply_vibrancy, clear_vibrancy, NSVisualEffectMaterial};
-
-    let _ = clear_vibrancy(main_window);
-
-    if should_use_reduced_window_effects(settings) {
-        let _ = main_window.set_background_color(Some(reduced_window_background_color(settings)));
-        return Ok(());
-    }
-
-    let _ = main_window.set_background_color(None);
+    let light = match settings.theme.as_str() {
+        "light" => true,
+        "dark" => false,
+        _ => matches!(main_window.theme(), Ok(tauri::Theme::Light)),
+    };
+    // The window alone: the webview stays clear so the embedded browser below it can show.
     main_window
-        .make_transparent()
-        .map_err(|error| format!("Failed to enable window transparency: {}", error))?;
-    apply_vibrancy(main_window, NSVisualEffectMaterial::Sidebar, None, None)
-        .map_err(|error| format!("Failed to apply vibrancy: {}", error))?;
-    Ok(())
+        .as_ref()
+        .window()
+        .set_background_color(Some(window_background_color(light)))
+        .map_err(|error| format!("Failed to set the window background: {}", error))
 }
 
 fn generate_session_id() -> String {
