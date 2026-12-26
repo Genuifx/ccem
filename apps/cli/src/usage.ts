@@ -221,14 +221,17 @@ function tokenCount(value: unknown): number {
 }
 
 // Existing caches may include malformed counters even for logs no longer on disk.
-function repairCachedUsage(cache: UsageCache): UsageCache {
+function repairCachedUsage(cache: UsageCache, prices?: Record<string, ModelPrice>): UsageCache {
+  // Refresh reports with one price table, including entries whose logs have rotated.
+  // The synchronous menu preview keeps the last saved estimates.
+  const resolved = new Map<string, ModelPrice>();
   for (const file of Object.values(cache.files)) {
     for (const { usage, model } of file.stats.entries) {
       const input = tokenCount(usage.inputTokens);
       const output = tokenCount(usage.outputTokens);
       const read = tokenCount(usage.cacheReadTokens);
       const creation = tokenCount(usage.cacheCreationTokens);
-      if (input === usage.inputTokens && output === usage.outputTokens &&
+      if (!prices && input === usage.inputTokens && output === usage.outputTokens &&
           read === usage.cacheReadTokens && creation === usage.cacheCreationTokens &&
           Number.isFinite(usage.cost)) continue;
 
@@ -236,7 +239,13 @@ function repairCachedUsage(cache: UsageCache): UsageCache {
       usage.outputTokens = output;
       usage.cacheReadTokens = read;
       usage.cacheCreationTokens = creation;
-      usage.cost = calculateCost(usage, getModelPrice(model, pricesCache ?? DEFAULT_PRICES));
+      const name = typeof model === 'string' ? model : 'unknown';
+      let price = resolved.get(name);
+      if (!price) {
+        price = getModelPrice(name, prices ?? pricesCache ?? DEFAULT_PRICES);
+        resolved.set(name, price);
+      }
+      usage.cost = calculateCost(usage, price);
     }
   }
   return cache;
@@ -260,7 +269,7 @@ function loadCacheSync(): UsageCache | null {
 }
 
 // 加载缓存 (Async)
-async function loadCacheAsync(): Promise<UsageCache | null> {
+async function loadCacheAsync(prices: Record<string, ModelPrice>): Promise<UsageCache | null> {
   try {
     const cachePath = getCachePath();
     const content = await fsPromises.readFile(cachePath, 'utf-8');
@@ -268,7 +277,7 @@ async function loadCacheAsync(): Promise<UsageCache | null> {
 
     if (data.version !== 3 && data.version !== CACHE_VERSION) return null;
 
-    return repairCachedUsage(data);
+    return repairCachedUsage(data, prices);
   } catch {
     return null;
   }
@@ -469,7 +478,7 @@ async function loadUsageEntries(options: UsageOptions, signal?: AbortSignal): Pr
   const files = await discoverClaudeUsageFiles(CLAUDE_PROJECTS_DIRS);
   if (signal?.aborted) throw new Error('Aborted');
 
-  const cache = await loadCacheAsync();
+  const cache = await loadCacheAsync(prices);
 
   // 构建新的缓存
   const newCache: UsageCache = {

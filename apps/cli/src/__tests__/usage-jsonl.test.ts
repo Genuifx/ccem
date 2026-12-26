@@ -89,6 +89,23 @@ describe('JSONL usage accounting', () => {
     expect(fetch).toHaveBeenCalledOnce();
   });
 
+  it('refreshes cached estimates when prices change without losing archived usage', async () => {
+    const file = await writeSession([message('repriced')]);
+    const initial = await readStats();
+    expect(initial.total.cost).toBeCloseTo(0.00069, 9);
+    await writeFile(join(home, '.ccem', 'model-prices.json'), JSON.stringify({
+      [model]: { input_cost_per_token: 0.001, output_cost_per_token: 0.005 },
+    }));
+    vi.mocked(fetch).mockClear();
+    const rows = await usage.getDailyModelUsage({ offline: true });
+    expect(rows).toMatchObject([{ model, ...tokens, cost: 0.2 }]);
+    await vi.waitFor(() => expect(usage.getUsageStatsFromCache()?.total.cost).toBe(0.2));
+    expect(fetch).not.toHaveBeenCalled();
+
+    await rm(file);
+    expect((await readStats()).total).toEqual(initial.total);
+  });
+
   it('can report daily usage offline with no cached price file', async () => {
     await writeSession([message('offline')]);
     const rows = await usage.getDailyModelUsage({ offline: true });
