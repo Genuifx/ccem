@@ -1,5 +1,11 @@
 # ccem
 
+## 2.134.0
+
+### Minor Changes
+
+- perf(desktop): drop the window blur nobody could see
+
 ## 2.133.0
 
 ### Minor Changes
