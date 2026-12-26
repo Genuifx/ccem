@@ -1,5 +1,11 @@
 # ccem
 
+## 2.133.0
+
+### Minor Changes
+
+- fix(desktop): keep the team card at the bottom and its dots round when zoomed
+
 ## 2.132.0
 
 ### Minor Changes

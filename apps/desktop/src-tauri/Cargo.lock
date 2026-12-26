@@ -602,7 +602,7 @@ dependencies = [
 
 [[package]]
 name = "ccem-desktop"
-version = "2.132.0"
+version = "2.133.0"
 dependencies = [
  "aes",
  "aes-gcm",
