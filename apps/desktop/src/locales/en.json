@@ -1846,6 +1846,7 @@
     "waitsFor": "after {tasks}",
     "waitsForMany": "Waits for {count} tasks",
     "openSession": "Open the session for “{name}”",
+    "fullSession": "See the full session",
     "stopTeam": "Stop team",
     "stopSwarm": "Stop swarm",
     "stop": "Stop",

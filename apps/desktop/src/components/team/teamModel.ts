@@ -116,6 +116,14 @@ export function boardTasks(team: Pick<TeamView, 'mode' | 'tasks'>): TeamTask[] {
     .map(({ task }) => task);
 }
 
+/** A swarm's list under one label per status; a team's board stays one list. */
+export function boardGroups(team: Pick<TeamView, 'mode' | 'tasks'>): Array<{ status: TeamTaskStatus | null; tasks: TeamTask[] }> {
+  const tasks = boardTasks(team);
+  const statuses = [...new Set(tasks.map((task) => task.status))];
+  if (team.mode === 'team' || statuses.length < 2) return tasks.length > 0 ? [{ status: null, tasks }] : [];
+  return statuses.map((status) => ({ status, tasks: tasks.filter((task) => task.status === status) }));
+}
+
 /** The session behind a task: its worker, or its owner. */
 export function taskSession(team: Pick<TeamView, 'members' | 'lead'>, task: TeamTask): TeamSession | null {
   if (task.worker) return task.worker;
@@ -211,6 +219,37 @@ export function teamElapsed(team: Pick<TeamView, 'status' | 'tasks' | 'createdAt
   const ends = team.tasks.map((task) => Date.parse(task.finishedAt ?? '')).filter(Number.isFinite);
   const end = team.status === 'active' ? now : ends.length > 0 ? Math.max(...ends) : NaN;
   return Number.isFinite(start) && Number.isFinite(end) ? Math.max(0, end - start) : null;
+}
+
+/** How long a task has run, or ran, in ms. Null before it starts. */
+export function taskElapsed(task: Pick<TeamTask, 'status' | 'startedAt' | 'finishedAt'>, now: number): number | null {
+  const start = Date.parse(task.startedAt ?? '');
+  const end = task.status === 'running' ? now : Date.parse(task.finishedAt ?? '');
+  return Number.isFinite(start) && Number.isFinite(end) ? Math.max(0, end - start) : null;
+}
+
+/** The first sentence-bearing line of a Markdown result, as plain text. A heading or a "here is what I found:" only when there is nothing else. */
+export function resultHeadline(result: string | null | undefined): string {
+  let fallback = '';
+  let fenced = false;
+  for (const raw of (result ?? '').split('\n')) {
+    const line = raw.trim();
+    if (/^(```|~~~)/.test(line)) {
+      fenced = !fenced;
+      continue;
+    }
+    // Rules, tables and code say nothing on one line.
+    if (fenced || !line || /^([-*_=]\s*){3,}$/.test(line) || line.startsWith('|')) continue;
+    const text = line
+      .replace(/^(?:>\s*|#{1,6}\s+|[-*+]\s+|\d+[.)]\s+)+/, '')
+      .replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1')
+      .replace(/\*\*|__|`/g, '')
+      .trim();
+    if (!text) continue;
+    if (!/^#{1,6}\s/.test(line) && !/[:：]$/.test(text)) return text;
+    fallback ||= text;
+  }
+  return fallback;
 }
 
 /** "4:20", or "1:04:20" past an hour. */

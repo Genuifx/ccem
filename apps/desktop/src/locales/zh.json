@@ -1846,6 +1846,7 @@
     "waitsFor": "等 {tasks}",
     "waitsForMany": "等 {count} 个任务",
     "openSession": "打开「{name}」的会话",
+    "fullSession": "查看完整会话",
     "stopTeam": "停下团队",
     "stopSwarm": "停下蜂群",
     "stop": "停下",

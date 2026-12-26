@@ -214,3 +214,29 @@ test('a dot turns around its own center at every app zoom', async () => {
   // Lengths become rem at build time and grow with the zoom; the drawing's own units do not.
   assert.match(css, /\.task-dot > \* \{[^}]*transform-origin: 50% 50%;/);
 });
+
+test('the task list says what came of a task, not how it was formatted', async () => {
+  const { resultHeadline } = await loadModel();
+  assert.equal(resultHeadline('### 核心结论\n\n---\n\n- **主因**：`WindowServer` 见 [日志](file:///x)'), '主因：WindowServer 见 日志');
+  assert.equal(resultHeadline('| a | b |\n|---|---|\n```sh\nls\n```\n1. 找到了'), '找到了');
+  assert.equal(resultHeadline('执行了审计：\n\n- 只有 1 处'), '只有 1 处');
+  assert.equal(resultHeadline('## 只有标题'), '只有标题');
+  assert.equal(resultHeadline('snake_case 和 2 * 3 不动'), 'snake_case 和 2 * 3 不动');
+  assert.equal(resultHeadline(null), '');
+});
+
+test('a swarm groups its list by status; one status or a team needs no labels', async () => {
+  const { boardGroups, taskElapsed } = await loadModel();
+  const tasks = [task('a', 'done'), task('b', 'failed'), task('c', 'done'), task('d', 'running')];
+  const groups = (extra) => boardGroups(team(extra)).map(({ status, tasks: own }) => [status, own.map(({ id }) => id)]);
+  assert.deepEqual(groups({ mode: 'swarm', tasks }), [['running', ['d']], ['failed', ['b']], ['done', ['a', 'c']]]);
+  assert.deepEqual(groups({ mode: 'swarm', tasks: [tasks[0], tasks[2]] }), [[null, ['a', 'c']]]);
+  assert.deepEqual(groups({ mode: 'team', tasks }), [[null, ['a', 'b', 'c', 'd']]]);
+  assert.deepEqual(groups({}), []);
+
+  const at = (seconds) => new Date(seconds * 1000).toISOString();
+  assert.equal(taskElapsed(task('a', 'done', { startedAt: at(0), finishedAt: at(9) }), 60_000), 9_000);
+  // A retry still carries the end of its last run.
+  assert.equal(taskElapsed(task('a', 'running', { startedAt: at(20), finishedAt: at(9) }), 60_000), 40_000);
+  assert.equal(taskElapsed(task('a', 'pending'), 60_000), null);
+});
