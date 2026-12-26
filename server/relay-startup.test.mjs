@@ -1,5 +1,5 @@
 // Process-level checks: relay stays unmounted by default; CCEM_RELAY=1
-// generates a 0600 owner token, serves /app and accepts host sockets.
+// generates an owner token (0600 on POSIX), serves /app and accepts host sockets.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
@@ -58,7 +58,10 @@ test('CCEM_RELAY=1 generates a private owner token and serves the relay', async 
   const tokenFile = path.join(proc.dataDir, 'owner-token');
   const token = fs.readFileSync(tokenFile, 'utf8').trim();
   assert.match(token, /^rt_/);
-  assert.equal(fs.statSync(tokenFile).mode & 0o777, 0o600);
+  // Node's Windows mode bits do not describe NTFS ACLs.
+  if (process.platform !== 'win32') {
+    assert.equal(fs.statSync(tokenFile).mode & 0o777, 0o600);
+  }
   assert.ok(proc.output().includes(token), 'token printed once at generation');
 
   const app = await fetch(`http://127.0.0.1:${port}/app/`);
