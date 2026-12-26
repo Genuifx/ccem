@@ -1,5 +1,11 @@
 # ccem
 
+## 2.135.0
+
+### Minor Changes
+
+- fix(cli): refresh cached usage estimates when model prices change
+
 ## 2.134.0
 
 ### Minor Changes
