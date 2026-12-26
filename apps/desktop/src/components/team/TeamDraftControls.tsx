@@ -63,7 +63,7 @@ export function TeamDraftPill({ draft, onDraftChange }: { draft: TeamDraft; onDr
   const { t } = useLocale();
   const Icon = draft.mode === 'swarm' ? Workflow : Users;
   const detail = [
-    draft.mode === 'swarm' ? t('team.draftConcurrency', { count: draft.concurrency }) : null,
+    draft.mode === 'swarm' && draft.concurrency !== 'auto' ? t('team.draftConcurrency', { count: draft.concurrency }) : null,
     draft.choices.length === 1
       ? choiceLabel(draft.choices[0]!, [])
       : draft.choices.length > 1 ? t('team.draftModels', { count: draft.choices.length }) : null,
@@ -212,10 +212,10 @@ function TeamDraftOptions({ draft, onDraftChange }: { draft: TeamDraft; onDraftC
         {mode === 'swarm' && (
           <>
             <span className="text-xs text-muted-foreground">{t('team.draftParallel')}</span>
-            <Segmented
+            <Segmented<TeamDraft['concurrency']>
               label={t('team.draftParallel')}
               value={draft.concurrency}
-              options={SWARM_CONCURRENCY.map((count) => ({ value: count as number, name: String(count) }))}
+              options={SWARM_CONCURRENCY.map((count) => ({ value: count, name: count === 'auto' ? t('team.draftAuto') : String(count) }))}
               onChange={(concurrency) => onDraftChange({ ...draft, concurrency })}
             />
           </>

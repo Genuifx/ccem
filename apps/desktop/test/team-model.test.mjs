@@ -116,6 +116,11 @@ test('a team request rides along without showing in the user\'s message', async 
   const sent = withTeamRequest('给每个模块补测试', swarm);
   assert.equal(extractTaggedUserRequest(sent), '给每个模块补测试');
   assert.match(sent, /swarm start .* --concurrency 6 --provider claude --env 'It'\\''s mine' --json/);
+  assert.match(sent, /用户指定的/);
+  // Left alone, the number is the lead's to fill in: without the flag the backend would settle on its own.
+  const auto = withTeamRequest('x', createTeamDraft('swarm'));
+  assert.match(auto, /swarm start .* --concurrency 并行数 --json/);
+  assert.match(auto, /并行数由你定，1 到 8/);
 
   // A picked skill's wrapper is joined, never nested.
   const skills = '<selected_skills>\n<skill name="x"></skill>\n</selected_skills>\n\n<user_request>\n做页面\n</user_request>';

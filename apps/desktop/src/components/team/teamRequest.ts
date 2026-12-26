@@ -6,14 +6,14 @@ export interface TeamDraft {
   mode: TeamMode;
   /** Empty: the same provider and model as the session that leads. */
   choices: AgentChoice[];
-  /** Swarm only. */
-  concurrency: number;
+  /** Swarm only. 'auto': the session that leads decides. */
+  concurrency: number | 'auto';
 }
 
-export const SWARM_CONCURRENCY = [1, 2, 4, 6, 8] as const;
+export const SWARM_CONCURRENCY = ['auto', 1, 2, 4, 6, 8] as const;
 const MAX_TEAM_MODELS = 4;
 
-export const createTeamDraft = (mode: TeamMode): TeamDraft => ({ mode, choices: [], concurrency: 4 });
+export const createTeamDraft = (mode: TeamMode): TeamDraft => ({ mode, choices: [], concurrency: 'auto' });
 
 /** A swarm runs all its workers on one model. */
 export const maxChoices = (mode: TeamMode) => (mode === 'swarm' ? 1 : MAX_TEAM_MODELS);
@@ -43,10 +43,14 @@ const SHARED_RULES = [
 function instructions(draft: TeamDraft): string {
   const flags = draft.choices.map(choiceFlags);
   if (draft.mode === 'swarm') {
+    const auto = draft.concurrency === 'auto';
     return [
       '用户要你为下面的请求开一个蜂群：把事拆成许多互不依赖的小任务，每个任务由一个 CCEM 会话并行完成。',
       '- 先弄清有哪些任务，写成 JSON 数组文件：[{"id":"a","title":"短标题","prompt":"完整交代"}]，确实要等别人结果的加 "after":["id"]。最多 200 个。',
-      `- 启动：\`ccem desktop swarm start --name "几个字的名字" --tasks 文件路径 --concurrency ${draft.concurrency}${flags[0] ? ` ${flags[0]}` : ''} --json\``,
+      `- 启动：\`ccem desktop swarm start --name "几个字的名字" --tasks 文件路径 --concurrency ${auto ? '并行数' : draft.concurrency}${flags[0] ? ` ${flags[0]}` : ''} --json\``,
+      auto
+        ? '- 并行数由你定，1 到 8 的整数：任务互不相干就多开，不必超过能同时开工的任务数；要抢同一批文件、端口或跑很重的构建就少开。用户在请求里说了数量就照用户的。'
+        : '- 并行数是用户指定的，不要改。',
       '- 全部结束后你会收到一条 [CCEM 蜂群汇总]，核对过再答复用户。',
       ...SHARED_RULES,
     ].join('\n');

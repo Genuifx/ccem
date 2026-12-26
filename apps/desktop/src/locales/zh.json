@@ -1869,6 +1869,7 @@
     "draftSameModel": "和这个会话一样",
     "draftChange": "换一个",
     "draftParallel": "同时跑",
+    "draftAuto": "自动",
     "draftConcurrency": "同时 {count} 个",
     "draftModels": "{count} 种模型",
     "draftRemove": "不组队了",

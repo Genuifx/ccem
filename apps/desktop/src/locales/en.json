@@ -1869,6 +1869,7 @@
     "draftSameModel": "Same as this session",
     "draftChange": "Change",
     "draftParallel": "At once",
+    "draftAuto": "Auto",
     "draftConcurrency": "{count} at once",
     "draftModels": "{count} models",
     "draftRemove": "Work alone instead",
