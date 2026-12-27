@@ -10,6 +10,7 @@ import {
   type AcpPermissionOption,
   type AcpPermissionRequestParams,
   type AcpPermissionResponse,
+  type AcpPromptResult,
   type AcpSessionUpdateParams,
 } from './agyAcpClient';
 import type { InputOperation } from './inputOperation';

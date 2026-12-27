@@ -37,6 +37,8 @@ mod history;
 mod interactive_runtime;
 #[cfg(test)]
 mod ipc_isolation_tests;
+#[cfg(all(test, target_os = "macos"))]
+mod launch_regression_tests;
 mod jsonl_watcher;
 mod native_event_log;
 #[cfg(target_os = "macos")]
@@ -7210,18 +7212,6 @@ mod tests {
             }),
             "the latest commit diff should contain the committed edit"
         );
-    }
-
-    #[test]
-    fn test_set_current_env_validates_existence() {
-        // 这个测试需要临时配置文件，暂时跳过
-        // 实际测试应该在集成测试中进行
-    }
-
-    #[test]
-    fn test_launch_claude_code_validates_env() {
-        // 这个测试需要完整的 Tauri 上下文，暂时跳过
-        // 实际测试应该在集成测试中进行
     }
 
     #[test]

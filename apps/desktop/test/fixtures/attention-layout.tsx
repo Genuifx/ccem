@@ -27,9 +27,17 @@ function events(): SessionEventRecord[] {
 mockWindows('main');
 mockIPC(async (command, args) => {
   state.calls.push({ command, args });
+  // Like native IPC, settle on a later task. A synchronous queue snapshot
+  // can indefinitely preempt React's pending session change during replay.
+  await new Promise<void>(resolve => window.setTimeout(resolve, 0));
   const records = events();
   if (command === 'get_settings') return { language: 'zh' };
-  if (command === 'get_native_session_event_page') return { events: records, source_available: true, gap_detected: false, has_more: false, decode_failure_count: 0, oversized_event_count: 0, oldest_available_seq: 1, snapshot_newest_seq: records.length };
+  if (command === 'get_native_session_event_page') {
+    const afterSeq = Number(args?.afterSeq ?? 0);
+    const events = records.filter(record => record.seq > afterSeq);
+    return { events, source_available: true, gap_detected: false, has_more: false, decode_failure_count: 0,
+      oversized_event_count: 0, oldest_available_seq: 1, snapshot_newest_seq: records.length, next_cursor: records.length };
+  }
   if (command === 'get_native_session_events') return { events: records, source_available: true, gap_detected: false, oldest_available_seq: 1, newest_available_seq: records.length };
   if (command === 'get_native_session_input_queue') return ['regular', 'mixed', 'crowded'].includes(state.scenario)
     ? Array.from({ length: state.scenario === 'crowded' ? 20 : 1 }, (_, i) => ({ client_message_id: `fixture-queue-${i}`, display_text: i === 0 ? '一条排队中消息：检查 transcript 最后一行' : `排队消息 ${i + 1}`, images: [], delivery_state: 'pending' })) : [];
@@ -53,7 +61,7 @@ function Fixture() {
       {['none', 'regular', 'plan', 'mixed', 'crowded'].map((name) => <button key={name} data-scenario={name} onClick={() => setScenario(name)}>{name}</button>)}
       <span>合成数据 · 实际 WorkspaceNativeSessionView</span>
     </nav>
-    <div className="min-h-0 flex-1"><WorkspaceNativeSessionView key={scenario} session={session} onStartNew={() => {}} /></div>
+    <div className="min-h-0 flex-1"><WorkspaceNativeSessionView key={scenario} session={session} onSessionUpdate={() => {}} onStartNew={() => {}} /></div>
   </main></TooltipProvider></LocaleProvider>;
 }
 createRoot(document.getElementById('root')!).render(<Fixture />);

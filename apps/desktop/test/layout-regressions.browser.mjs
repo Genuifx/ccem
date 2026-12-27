@@ -1,0 +1,465 @@
+// Run with the CI browser installed, or PLAYWRIGHT_CHANNEL=chrome for local Chrome.
+// pnpm test:browser
+import assert from 'node:assert/strict';
+import { after, before, test } from 'node:test';
+import tauri from '../src-tauri/tauri.conf.json' with { type: 'json' };
+import en from '../src/locales/en.json' with { type: 'json' };
+import zh from '../src/locales/zh.json' with { type: 'json' };
+import { layoutBrowser } from './helpers/layout-browser.mjs';
+
+let browser;
+before(async () => { browser = await layoutBrowser(); });
+after(async () => { await browser?.close(); });
+
+const button = (page, name) => page.getByRole('button', { name, exact: true });
+const viewport = '[data-radix-scroll-area-viewport]';
+const transcript = '.workspace-transcript-scroll ' + viewport;
+const paint = page => page.evaluate(() => new Promise(resolve =>
+  requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+
+// Playwright scrolls before clicking. Check the *user's* ability to reach the
+// control first, including clipping by ancestors or an overlapping surface.
+async function reachable(locator) {
+  await locator.waitFor();
+  const result = await locator.evaluate(el => {
+    const { x, y, width, height } = el.getBoundingClientRect();
+    const hit = document.elementFromPoint(x + width / 2, y + height / 2);
+    return { x, y, width, height, reachable: el.contains(hit) };
+  });
+  assert.ok(result.reachable, `${locator} is covered or offscreen: ${JSON.stringify(result)}`);
+  return result;
+}
+
+async function wheelToEdge(page, locator, end) {
+  const box = await reachable(locator);
+  await page.mouse.move(box.x + 10, box.y + box.height / 2);
+  await page.mouse.wheel(0, end ? 10_000 : -10_000);
+  await page.waitForFunction(({ el, end }) => {
+    const max = el.scrollHeight - el.clientHeight;
+    return max > 0 && Math.abs(el.scrollTop - (end ? max : 0)) < 2;
+  }, { el: await locator.elementHandle(), end });
+}
+
+test('sidebar survives collapse and distinguishes open from context menu at the pointer', async t => {
+  const page = await browser.open(t, 'project-tree-collapse?collapsed', 960, 620);
+  const expand = button(page, zh.workspace.expandSidebar);
+  const collapse = button(page, zh.workspace.collapseSidebar);
+  const project = page.getByRole('button', { name: /^Project 0\b/ });
+  const first = page.getByText('Conversation 0', { exact: true });
+  const second = page.getByText('Conversation 1', { exact: true });
+  const selection = page.getByTestId('selection');
+  const menu = page.getByRole('menu');
+  await expand.click();
+  await reachable(project);
+  if (await project.getAttribute('aria-expanded') === 'false') await project.click();
+  await first.click();
+  assert.equal(await selection.textContent(), 'claude:collapse-0');
+  assert.equal(await menu.count(), 0);
+  await collapse.click();
+  await first.waitFor({ state: 'hidden' });
+  await expand.click();
+  await reachable(project);
+  const row = await reachable(second);
+  const x = row.x + row.width / 2;
+  const y = row.y + row.height / 2;
+  await page.mouse.click(x, y, { button: 'right' });
+  await menu.waitFor();
+  await paint(page);
+  const popup = await menu.boundingBox();
+  assert.ok(Math.abs(popup.x - x) < 10 && Math.abs(popup.y - y) < 10, 'menu opens next to the pointer');
+  assert.equal(await selection.textContent(), 'claude:collapse-0');
+  await page.keyboard.press('Escape');
+  await menu.waitFor({ state: 'hidden' });
+  await second.click();
+  assert.equal(await selection.textContent(), 'claude:collapse-1');
+  await project.click();
+  await collapse.click();
+  await expand.click();
+  assert.equal(await project.getAttribute('aria-expanded'), 'false', 'explicit collapse survives a sidebar toggle');
+});
+
+test('workspace actions fit as the strip narrows and the search field leaves room to close', async t => {
+  const page = await browser.open(t, 'layout-regressions?toolbar');
+  const sidebar = page.locator('[data-ccem-workspace-sidebar-toggle]');
+  const search = page.locator('[data-ccem-workspace-search-trigger]');
+  const panel = page.locator('[data-ccem-workspace-browser-toggle]');
+  const wide = await reachable(search);
+  await sidebar.click();
+  const toggle = await reachable(sidebar);
+  const compose = await reachable(page.locator('[data-ccem-workspace-new-session]'));
+  assert.ok(Math.abs(compose.x - toggle.x - toggle.width) <= 1, 'titlebar actions sit edge to edge');
+  for (const width of [685, 515]) {
+    await page.setViewportSize({ width, height: 620 });
+    await paint(page);
+    const folded = await reachable(search);
+    assert.ok(folded.width < wide.width && Math.abs(folded.width - folded.height) <= 1, 'search folds to an icon');
+    const action = await reachable(panel);
+    assert.ok(action.x + action.width < width, 'side-panel action and shadow fit');
+    await panel.click();
+    await paint(page);
+    const after = await reachable(panel);
+    assert.ok(Math.abs(after.y - action.y) < 1, 'the controls stay aligned in side-panel mode');
+  }
+  await search.click();
+  const dialog = page.getByRole('dialog');
+  const field = await reachable(dialog.getByRole('textbox'));
+  const close = button(dialog, en.common.close);
+  const cross = await reachable(close);
+  assert.ok(field.x + field.width <= cross.x, 'search text cannot run under the close button');
+  await close.click();
+  await dialog.waitFor({ state: 'hidden' });
+});
+
+test('the composer grows, wraps long input, keeps a new line and clears after sending', async t => {
+  const page = await browser.open(t, 'layout-regressions?composer', 350, 550);
+  const model = page.getByTestId('composer-model-effort-trigger');
+  const engine = page.getByTestId('composer-engine-trigger');
+  await reachable(engine);
+  await reachable(model);
+  assert.notEqual(await model.getAttribute('aria-label'), await engine.getAttribute('aria-label'));
+  assert.ok((await model.boundingBox()).width > (await engine.boundingBox()).width,
+    'the narrow model picker keeps its own affordance beside the engine');
+  const editor = page.getByRole('textbox');
+  const empty = await reachable(editor);
+  await editor.click();
+  await page.keyboard.insertText('abcdefgh'.repeat(18));
+  await editor.press('Shift+Enter');
+  await page.keyboard.insertText('final line');
+  await paint(page);
+  const layout = await editor.evaluate(el => ({
+    height: el.clientHeight, width: el.clientWidth, fullWidth: el.scrollWidth, text: el.innerText,
+  }));
+  assert.ok(layout.height > empty.height + 20);
+  assert.ok(layout.fullWidth <= layout.width + 1, 'unbroken words wrap inside the editor');
+  assert.match(layout.text, /\nfinal line/);
+  await editor.press('Enter');
+  await page.getByRole('status').getByText(/final line/).waitFor();
+  await page.waitForFunction(el => el.innerText === '', await editor.elementHandle());
+  await paint(page);
+  assert.ok(Math.abs((await editor.boundingBox()).height - empty.height) <= 1, 'submission restores the empty height');
+});
+
+test('compact composer aligns both round actions with the shell corners', async t => {
+  const page = await browser.open(t, 'layout-regressions?composer&compact', 620, 480);
+  const shell = page.locator('[data-composer-shell-card]');
+  const card = await shell.boundingBox();
+  const radius = await shell.evaluate(el => parseFloat(getComputedStyle(el).borderTopLeftRadius));
+  const plus = await reachable(page.getByTestId('composer-quick-menu-trigger'));
+  const send = await button(page, 'Send').boundingBox();
+  assert.ok(Math.abs(plus.x + plus.width / 2 - card.x - radius) <= 1);
+  assert.ok(Math.abs(card.x + card.width - send.x - send.width / 2 - radius) <= 1);
+  assert.ok(Math.abs(card.y + card.height - send.y - send.height / 2 - radius) <= 1);
+});
+
+test('short windows keep the effort slider, last environment and nested menu reachable', async t => {
+  const page = await browser.open(t, 'layout-regressions?composer', 780, 420);
+  const trigger = page.getByTestId('composer-model-effort-trigger');
+  await trigger.click();
+  const menu = page.getByRole('menu');
+  const slider = await reachable(menu.getByRole('slider'));
+  assert.ok(slider.y >= 0);
+  const group = menu.getByRole('menuitem', { name: /Opus/ });
+  await group.hover();
+  const panel = menu.getByRole('group', { name: 'claude-opus-4-8' });
+  const nestedChoice = panel.getByRole('menuitem').last();
+  await nestedChoice.waitFor();
+  await paint(page);
+  const last = await reachable(nestedChoice);
+  const bounds = await panel.boundingBox();
+  assert.ok(last.y + last.height <= bounds.y + bounds.height + 1, 'the submenu does not clip its last row');
+  await nestedChoice.click();
+  await menu.waitFor({ state: 'hidden' });
+  assert.match(await trigger.getAttribute('aria-label'), /Environment 2/);
+  await trigger.click();
+  const list = page.locator('[data-ccem-composer-environment-scroll]');
+  await list.locator(':scope > [data-orientation="vertical"]').waitFor();
+  await wheelToEdge(page, list.locator(viewport), true);
+  const finalChoice = menu.getByRole('menuitem', { name: /Environment 19/ });
+  await reachable(finalChoice);
+  await finalChoice.click();
+  assert.match(await trigger.getAttribute('aria-label'), /Environment 19/);
+});
+
+test('usage is available before any events and clicking the ring pins it until dismissal', async t => {
+  const page = await browser.open(t, 'layout-regressions?composer&empty');
+  await page.clock.install();
+  const ring = button(page, en.workspace.usagePanelTitle);
+  await ring.click();
+  const empty = page.getByText(en.workspace.usagePanelEmpty);
+  await empty.waitFor();
+  await page.mouse.move(20, 20);
+  await page.clock.fastForward(1000);
+  await reachable(empty);
+  await page.keyboard.press('Escape');
+  await empty.waitFor({ state: 'hidden' });
+});
+
+test('hover opens usage, switching to composition pins the panel and renders distinct category colors', async t => {
+  const page = await browser.open(t, 'layout-regressions?composer');
+  await page.clock.install();
+  const ring = button(page, en.workspace.usagePanelTitle);
+  await ring.hover();
+  const composition = button(page, en.workspace.usagePanelViewComposition);
+  await composition.click();
+  assert.equal(await composition.getAttribute('aria-pressed'), 'true');
+  await page.mouse.move(20, 20);
+  await page.clock.fastForward(1000);
+  const chart = page.getByLabel(en.workspace.contextCompositionTitle, { exact: true });
+  await reachable(chart);
+  for (const light of [false, true]) {
+    await page.evaluate(light => document.documentElement.classList.toggle('light', light), light);
+    const colors = await chart.evaluate(el => Array.from(el.children, child => getComputedStyle(child).backgroundColor));
+    assert.equal(new Set(colors).size, 6, 'all six composition colors resolve');
+    assert.ok(!colors.includes('rgba(0, 0, 0, 0)'));
+  }
+  await page.mouse.click(20, 20);
+  await chart.waitFor({ state: 'hidden' });
+});
+
+test('a lone mention list has one scroll owner and the last file is selectable by wheel', async t => {
+  const page = await browser.open(t, 'composer-scroll', 640, 480);
+  const input = page.getByRole('textbox');
+  await input.pressSequentially('@file');
+  const options = page.getByRole('option');
+  await page.getByRole('option', { name: /file-07/ }).waitFor();
+  await input.press('ArrowDown');
+  const selected = page.getByRole('option', { name: /file-01/, selected: true });
+  await selected.waitFor();
+  assert.notEqual(await selected.evaluate(el => getComputedStyle(el).boxShadow), 'none',
+    'the selected row has a visible focus ring');
+  const owners = await options.first().evaluate(el => {
+    const scrollOwners = [];
+    for (let p = el.parentElement; p; p = p.parentElement) {
+      const style = getComputedStyle(p);
+      if (p.scrollHeight > p.clientHeight && /auto|scroll/.test(style.overflowY)) {
+        scrollOwners.push(style.scrollbarWidth);
+      }
+    }
+    return scrollOwners;
+  });
+  assert.deepEqual(owners, ['none'], 'only the custom scrollbar should appear');
+  const list = page.getByRole('listbox');
+  await list.locator(':scope > [data-orientation="vertical"]').waitFor();
+  await wheelToEdge(page, list.locator(viewport), true);
+  await reachable(options.last());
+  await options.last().click();
+  assert.match(await input.textContent(), /file-07/);
+  await list.waitFor({ state: 'hidden' });
+});
+
+test('a long question and queued messages keep separate, usable actions', async t => {
+  const page = await browser.open(t, 'composer-scroll', 640, 480);
+  await button(page, 'question-queue').click();
+  await wheelToEdge(page, page.locator('[data-composer-attention-scroll="interruption"]'), true);
+  const answer = button(page, 'Submit answer');
+  await reachable(answer);
+  await answer.click();
+  const remove = page.locator('[data-ccem-composer-queued-message="queue-2"] button');
+  await reachable(remove);
+  await remove.click();
+  assert.deepEqual(await page.evaluate(() => {
+    const { answers, removed } = window.composerScrollFixture;
+    return [answers, removed];
+  }), [1, ['queue-2']]);
+});
+
+test('queued messages leave the transcript tail reachable, while expanded plans can be collapsed without approval', async t => {
+  const page = await browser.open(t, 'attention-layout', 760, 640);
+  const log = page.locator(transcript);
+  const lastLine = page.getByText('Transcript 第 40 行', { exact: false });
+  await lastLine.waitFor();
+  const queue = page.locator('[data-ccem-composer-queue]');
+  await queue.waitFor();
+  const bounds = await log.boundingBox();
+  assert.ok(bounds.y + bounds.height <= (await queue.boundingBox()).y);
+  await wheelToEdge(page, log, false);
+  await wheelToEdge(page, log, true);
+  await reachable(lastLine);
+  await button(page, 'mixed').click();
+  const toggle = page.locator('[aria-controls^="plan-exit-body-"]');
+  await reachable(toggle);
+  await toggle.click();
+  assert.equal(await toggle.getAttribute('aria-expanded'), 'false');
+  await toggle.press('Enter');
+  assert.equal(await toggle.getAttribute('aria-expanded'), 'true');
+  const writes = await page.evaluate(() =>
+    window.attentionFixture.calls.filter(({ command }) => /^(send_|respond_|enqueue_)/.test(command)));
+  assert.deepEqual(writes, []);
+});
+
+test('macOS fullscreen lights and status controls share the native titlebar baseline', async t => {
+  const page = await browser.open(t, 'layout-regressions?toolbar&fullscreen');
+  const controls = page.getByRole('group', { name: en.common.windowControls });
+  const light = await reachable(button(controls, en.common.close));
+  const { x, y } = tauri.app.windows[0].trafficLightPosition;
+  // The native macOS overlay origin is 8 points above the web titlebar.
+  // See the measured offset in macos-window-chrome.test.mjs.
+  assert.equal(light.x, x);
+  assert.equal(light.y + 8, y);
+  const sidePanel = page.locator('[data-ccem-workspace-browser-toggle]');
+  for (const mode of ['normal', 'side panel']) {
+    const row = await reachable(page.locator('[data-ccem-workspace-sidebar-toggle]'));
+    assert.ok(row.x >= (await controls.boundingBox()).width + light.x, mode);
+    assert.ok(Math.abs(row.y + row.height / 2 - light.y - light.height / 2) < 1, mode);
+    await sidePanel.click();
+  }
+});
+
+test('starting a suggested session keeps the confirmation inside an actionable button', async t => {
+  const page = await browser.open(t, 'layout-regressions?steps', 380, 400);
+  await button(page, en.workspace.nextStepStartSession).click();
+  const started = button(page, en.workspace.nextStepStarted);
+  await reachable(started);
+  await started.click();
+  assert.equal(await page.getByRole('status').textContent(), 'child');
+});
+
+test('zoomed Markdown fits the transcript and wide code or tables scroll locally', async t => {
+  const page = await browser.open(t, 'layout-regressions', 420, 650);
+  const log = page.locator(transcript);
+  const item = page.getByRole('listitem').nth(9);
+  await item.waitFor();
+  const initial = await item.evaluate(el => parseFloat(getComputedStyle(el).fontSize));
+  for (let i = 0; i < 4; i++) await page.keyboard.press('ControlOrMeta+Equal');
+  await paint(page);
+  const zoomed = await item.evaluate(el => {
+    const style = getComputedStyle(el);
+    const context = document.createElement('canvas').getContext('2d');
+    context.font = style.fontSize + ' ' + style.fontFamily;
+    const left = el.getBoundingClientRect().left;
+    // An outside number must fit between the item's text and its paint clip.
+    let clipLeft = 0;
+    for (let p = el.parentElement; p; p = p.parentElement) {
+      const container = getComputedStyle(p);
+      if (container.overflowX !== 'visible' || container.contain.includes('paint')) {
+        clipLeft = Math.max(clipLeft, p.getBoundingClientRect().left);
+      }
+    }
+    return {
+      fontSize: parseFloat(style.fontSize), markerWidth: context.measureText('10. ').width,
+      gutter: left - clipLeft, numbered: style.listStyleType !== 'none',
+    };
+  });
+  assert.ok(zoomed.fontSize > initial * 1.25, 'zoom shortcut scales text through the production stylesheet');
+  assert.ok(zoomed.numbered && zoomed.gutter >= zoomed.markerWidth, JSON.stringify(zoomed));
+  assert.ok(await log.evaluate(el => el.scrollWidth <= el.clientWidth + 1), 'no transcript-wide scroll');
+  for (const local of [page.locator('pre'), page.getByRole('table').locator('..')]) {
+    assert.ok(await local.evaluate(el => el.scrollWidth > el.clientWidth && /auto|scroll/.test(getComputedStyle(el).overflowX)),
+      'long code lines and table cells remain reachable');
+  }
+  const prose = page.getByRole('paragraph').last();
+  assert.ok(await prose.evaluate(el => el.scrollWidth <= el.clientWidth + 1), 'unbroken text wraps');
+  await page.keyboard.press('ControlOrMeta+Digit0');
+  await page.waitForFunction(({ el, initial }) => parseFloat(getComputedStyle(el).fontSize) === initial,
+    { el: await item.elementHandle(), initial });
+  assert.equal(await page.evaluate(() => localStorage.getItem('ccem-zoom-level')), null);
+});
+
+test('history reaches the latest message, then loading older messages holds the reading position', async t => {
+  const page = await browser.open(t, 'layout-regressions?history', 650, 560);
+  const log = page.locator(transcript);
+  const last = page.getByText('Round 89 ', { exact: false });
+  await reachable(last);
+  const rows = page.locator('[data-transcript-item-key]');
+  const current = await rows.count();
+  const topRow = (await rows.first().innerText()).split('\n')[0];
+  const box = await reachable(log);
+  await page.mouse.move(box.x + 20, box.y + box.height / 2);
+  await page.mouse.wheel(0, -10_000);
+  await page.waitForFunction(n => document.querySelectorAll('[data-transcript-item-key]').length > n, current);
+  await paint(page);
+  const anchor = await reachable(page.getByText(topRow, { exact: true }));
+  assert.ok(anchor.y < 100, 'the original first row stays near the top after prepend');
+  await wheelToEdge(page, log, true);
+  await reachable(last);
+});
+
+test('hover exposes the actions for one message and keeps them reachable', async t => {
+  const page = await browser.open(t, 'layout-regressions?history', 650, 560);
+  for (const n of [86, 87]) {
+    const text = page.getByText('Round ' + n + ' ', { exact: false });
+    await text.hover();
+    const copy = button(page, en.workspace.copyMessage);
+    const hitTargets = await copy.evaluateAll(buttons => buttons.filter(el => {
+      const r = el.getBoundingClientRect();
+      return el.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
+    }).map(el => el.closest('[data-transcript-item-key]').textContent));
+    assert.equal(hitTargets.length, 1);
+    assert.match(hitTargets[0], new RegExp('Round ' + n + ' '));
+    const row = page.locator('[data-transcript-item-key]').filter({ has: text });
+    const action = button(row, en.workspace.copyMessage);
+    await action.hover();
+    await reachable(action);
+  }
+});
+
+test('a multi-node annotation keeps the selection clear and tracks its text while scrolling', async t => {
+  const page = await browser.open(t, 'layout-regressions?history', 650, 560);
+  const line = page.getByText('Round 86 ', { exact: false });
+  const start = await reachable(line.locator('strong'));
+  const end = await reachable(line.locator('em'));
+  await page.mouse.move(start.x + 1, start.y + start.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(end.x + end.width - 1, end.y + end.height / 2, { steps: 8 });
+  await page.mouse.up();
+  const colors = await reachable(page.locator('[data-workspace-annotation-color-bubble]'));
+  assert.ok(colors.y >= start.y + start.height || colors.y + colors.height <= start.y
+    || colors.x + colors.width <= start.x || colors.x >= end.x + end.width,
+  'annotation palette leaves the selected text visible');
+  await button(page, en.workspace.selectionAddToTask).click();
+  await page.getByText('bold words and more text', { exact: true }).waitFor();
+  const note = page.getByRole('textbox');
+  await note.fill('Remember this');
+  assert.ok(await note.evaluate(el => el.scrollHeight <= el.clientHeight + 1), 'short note has no scroll overflow');
+  await note.press('ControlOrMeta+Enter');
+  const mark = page.locator('[data-workspace-selection-highlight="saved"]').first();
+  await mark.waitFor();
+  const baseline = await mark.boundingBox();
+  assert.ok(Math.abs(baseline.y - start.y) < 6 && Math.abs(baseline.x - start.x) < 5, 'highlight starts on selected words');
+  await page.mouse.move(30, 220);
+  await page.mouse.wheel(0, -100);
+  await page.waitForFunction(({ el, y }) => el.getBoundingClientRect().y > y + 50,
+    { el: await line.elementHandle(), y: start.y });
+  const after = await reachable(line.locator('strong'));
+  assert.ok(Math.abs((await mark.boundingBox()).y - baseline.y - after.y + start.y) < 2,
+    'highlight moves by the same amount as the selected text');
+  const edit = button(page, en.workspace.composerAnnotationEdit);
+  await reachable(edit);
+  await edit.click();
+  assert.equal(await note.inputValue(), 'Remember this');
+});
+
+test('switching the settings language also translates an empty environment search', async t => {
+  const page = await browser.open(t, 'settings-profile', 1260, 760);
+  await page.getByText(en.settings.language, { exact: true }).waitFor();
+  const filter = page.getByPlaceholder(en.environments.searchPlaceholder, { exact: true });
+  await filter.fill('no-such-environment');
+  await page.getByText(en.environments.noResults, { exact: true }).waitFor();
+  await button(page, '中文').click();
+  await page.getByText(zh.settings.language, { exact: true }).waitFor();
+  await page.getByText(zh.environments.noResults, { exact: true }).waitFor();
+  await button(page, 'English').click();
+  await filter.clear();
+  await page.getByText('Test 0', { exact: true }).waitFor();
+  assert.equal(await page.getByText(en.environments.noResults, { exact: true }).count(), 0);
+});
+
+test('checking a Claude task profile never auto-repairs it and repair uses the displayed path', async t => {
+  const page = await browser.open(t, 'settings-profile?profile');
+  const calls = () => page.evaluate(() => window.profileCalls);
+  await button(page, en.cron.profileCheck).click();
+  const apply = button(page, en.cron.profileApply);
+  await apply.waitFor();
+  assert.equal(await apply.isEnabled(), false);
+  assert.deepEqual(await calls(), [{ command: 'inspect_claude_task_profile', args: { workingDir: '/project' } }]);
+  await page.getByRole('switch', { name: en.cron.profileTrustAction }).click();
+  await page.getByRole('switch', { name: /sample/ }).click();
+  await apply.click();
+  await page.getByText(en.cron.profileTrusted, { exact: true }).waitFor();
+  const requests = await calls();
+  assert.equal(requests.length, 2);
+  assert.deepEqual(requests[1], {
+    command: 'repair_claude_task_profile',
+    args: { workingDir: '/canonical/project', trustProject: true, skillNames: ['sample'] },
+  });
+});

@@ -327,7 +327,7 @@ const modeColors: Record<PermissionModeName, (s: string) => string> = {
 export const getPermModeChoices = (currentMode?: PermissionModeName | null, showCurrent = false) => {
   const modes: PermissionModeName[] = ['yolo', 'auto', 'dev', 'readonly', 'safe'];
 
-  const choices = modes.map(mode => {
+  const choices = modes.map<{ name: string; value: PermissionModeName | 'clear' | 'back'; short: string }>(mode => {
     const preset = PERMISSION_PRESETS[mode];
     const colorFn = modeColors[mode];
     const isCurrent = showCurrent && mode === currentMode;

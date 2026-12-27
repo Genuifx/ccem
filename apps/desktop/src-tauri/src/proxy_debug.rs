@@ -5618,24 +5618,55 @@ mod tests {
     }
 
     #[test]
-    fn redact_body_bytes_returns_truncated_json_unchanged() {
-        // Root cause proof: when the response is incomplete (upstream error,
-        // client disconnect, or buffer truncation), the assembled buffer may be
-        // malformed JSON. redact_body_bytes cannot parse it, so the raw bytes —
-        // including any partial secret value — pass through unchanged.
-        //
-        // This is why forward_response_stream skips writing the response body
-        // file when response_incomplete || log_partial is true.
-        let truncated = br#"{"type":"error","error":{"token":"sk-trunc-secret","data":"som"#;
-        let redacted = redact_body_bytes(truncated);
-        // The truncated JSON is NOT parseable, so it comes back as-is.
-        assert_eq!(redacted, truncated.to_vec());
-        // The raw token value IS present in the output — proving the vulnerability.
-        let text = String::from_utf8(redacted).unwrap();
-        assert!(
-            text.contains("sk-trunc-secret"),
-            "truncated JSON should pass through unchanged — this proves why we skip writing"
-        );
+    fn response_recording_forwards_verbatim_but_only_persists_complete_redacted_bodies() {
+        let first = br#"{"result":"ok","token":"fixture-"#;
+        let last = br#"secret"}"#;
+        for (end, partial) in [
+            (Ok(None), false),
+            (Err(ForwardReadError::Upstream("reset".into())), false),
+            (Err(ForwardReadError::ClientCancelled), false),
+            (Ok(None), true),
+        ] {
+            with_temp_proxy_dir(|| {
+                let manager = test_manager();
+                let (mut client, mut server) = loopback_pair();
+                let file = bodies_dir().join("response.bin");
+                let mut meta = test_forward_meta();
+                meta.is_sse = false;
+                meta.record_traffic = true;
+                meta.response_file_final = Some(file.clone());
+                let spool = Arc::new(super::LogSpoolState::default());
+                // Model an exhausted log buffer without allocating 50 MiB per test.
+                spool.partial.store(partial, Ordering::Relaxed);
+                let interrupted = end.is_err();
+                let mut chunks = vec![Ok(Some(first.to_vec()))];
+                if !interrupted {
+                    chunks.push(Ok(Some(last.to_vec())));
+                }
+                chunks.push(end);
+                let mut chunks = chunks.into_iter();
+                manager.forward_response_chunks(&mut server, Some(spool), None, meta, || {
+                    assert!(fs::read_dir(bodies_dir()).unwrap().next().is_none(),
+                        "a chunk reached disk before the response was complete");
+                    chunks.next().unwrap()
+                });
+                drop(server);
+                let record = read_record_by_id("test-request").unwrap();
+                assert_eq!(record.response_incomplete, interrupted);
+                assert_eq!(record.log_partial, partial);
+                if interrupted || partial {
+                    assert!(record.response_body_file.is_none());
+                    assert!(fs::read_dir(bodies_dir()).unwrap().next().is_none());
+                } else {
+                    let body = read_chunked_body(&mut client, &mut Vec::new(), 1024).unwrap();
+                    assert_eq!(body, [first.as_slice(), last.as_slice()].concat());
+                    assert!(record.response_body_file.is_some());
+                    let saved: serde_json::Value = serde_json::from_slice(&fs::read(file).unwrap()).unwrap();
+                    assert_eq!(saved["result"], "ok");
+                    assert_eq!(saved["token"], REDACTED_MARKER);
+                }
+            });
+        }
     }
 
     #[test]

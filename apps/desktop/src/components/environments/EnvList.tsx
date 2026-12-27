@@ -148,7 +148,7 @@ export function EnvList({
 
       {filter && filtered.length === 0 && (
         <p className="text-sm text-muted-foreground text-center py-6">
-          {t('common.noResults') || '没有匹配的环境'}
+          {t('environments.noResults')}
         </p>
       )}
     </div>

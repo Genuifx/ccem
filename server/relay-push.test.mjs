@@ -81,9 +81,12 @@ test('devices register a push subscription and the relay sends an encrypted, con
     assert.match(request.headers.authorization, /^vapid t=/);
     assert.ok(!request.body.includes(Buffer.from('Studio')), 'push body is encrypted');
 
-    // VAPID keys persist with private permissions.
-    const vapidFile = path.join(env.dataDir, 'vapid.json');
-    assert.equal(fs.statSync(vapidFile).mode & 0o777, 0o600);
+    const vapidStat = fs.statSync(path.join(env.dataDir, 'vapid.json'));
+    assert.ok(vapidStat.isFile(), 'VAPID keys persist on disk');
+    // Node's Windows mode bits do not describe NTFS ACLs.
+    if (process.platform !== 'win32') {
+      assert.equal(vapidStat.mode & 0o777, 0o600);
+    }
     again.close();
     host.close();
   } finally {

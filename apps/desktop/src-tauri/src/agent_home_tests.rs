@@ -554,24 +554,30 @@ fn process_environment_parser_keeps_paths_with_spaces_and_ignores_prompt_markers
 #[cfg(unix)]
 #[test]
 fn process_environment_probe_reads_only_owned_fixture_process() {
+    use std::io::Read;
     use std::process::{Command, Stdio};
     let (_temp, home, _base) = fixture();
     // macOS omits env for SIP-protected /bin/sleep even when we own it. Node
     // exercises the same observable process kind as the agent helpers.
-    let node = std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default())
-        .map(|directory| directory.join("node"))
-        .find(|path| path.is_file())
+    // PATH can resolve to a wrapper that itself needs PATH. Locate the actual
+    // executable before clearing the child's environment for the probe.
+    let node = Command::new("node")
+        .args(["-p", "process.execPath"])
+        .output()
         .expect("Node workspace runtime");
-    let mut child = Command::new(node)
-        .args(["-e", "setInterval(() => {}, 10000)"])
+    assert!(node.status.success(), "failed to resolve the Node executable");
+    let mut child = Command::new(String::from_utf8(node.stdout).unwrap().trim())
+        .args(["-e", "process.stdout.write('1'); setTimeout(() => {}, 10000)"])
         .env_clear()
         .env("HOME", &home)
         .env("CCEM_SESSION_ID", "fixture-owned")
         .stdin(Stdio::null())
-        .stdout(Stdio::null())
+        .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .spawn()
         .unwrap();
+    // Wait for exec to complete before taking the two ps snapshots.
+    let ready = child.stdout.take().unwrap().read_exact(&mut [0u8]);
     let pid = child.id().to_string();
     let command = Command::new("ps")
         .args(["ww", "-p", &pid, "-o", "command="])
@@ -581,6 +587,7 @@ fn process_environment_probe_reads_only_owned_fixture_process() {
         .output();
     let _ = child.kill();
     let _ = child.wait();
+    ready.expect("fixture Node child did not start");
     let command = command.unwrap();
     let expanded = expanded.unwrap();
     assert!(command.status.success());

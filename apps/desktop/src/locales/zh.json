@@ -1122,6 +1122,7 @@
     "disconnectChannel": "断开连接"
   },
   "environments": {
+    "noResults": "没有匹配的环境",
     "title": "环境管理",
     "description": "配置和管理你的 API 环境",
     "addEnv": "添加环境",
@@ -1403,6 +1404,7 @@
     "usageHint": "在 Claude Code 中使用此技能："
   },
   "settings": {
+    "language": "语言",
     "subtitle": "应用配置和偏好设置",
     "appearance": "外观",
     "theme": "主题",

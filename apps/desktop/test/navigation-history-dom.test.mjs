@@ -1574,7 +1574,7 @@ test('v3 perf: optimistic Back/Forward across live & cached history with stalled
       navMenuTo('settings');
       click('[data-testid="nav-history-back"]');
       await settle();
-      assert.equal(query('[data-testid="native-view-rt-perf-live-1"]'), liveA);
+      assert.ok(query('[data-testid="native-view-rt-perf-live-1"]') === liveA);
       assert.ok(liveA.closest('.hidden'), 'returning to the workspace lays out only the selected conversation');
     }
   }
@@ -1615,12 +1615,12 @@ test('v3 perf: optimistic Back/Forward across live & cached history with stalled
   const liveB = query('[data-testid="native-view-rt-perf-live-2"]');
   click('[data-testid="nav-history-back"]'); // B -> A (live)
   assert.ok(liveB.closest('.hidden'), 'B keeps its DOM but leaves the layout');
-  assert.equal(query('[data-testid="native-view-rt-perf-live-1"]').closest('.hidden'), null);
+  assert.ok(query('[data-testid="native-view-rt-perf-live-1"]').closest('.hidden') === null);
   assert.equal(query('[data-testid="native-view-rt-perf-live-1"]')?.dataset.visible, 'true', 'v3: live B->live A switches synchronously');
 
   click('[data-testid="nav-history-forward"]'); // A -> B (live)
-  assert.equal(query('[data-testid="native-view-rt-perf-live-2"]'), liveB);
-  assert.equal(liveB.closest('.hidden'), null);
+  assert.ok(query('[data-testid="native-view-rt-perf-live-2"]') === liveB);
+  assert.ok(liveB.closest('.hidden') === null);
   assert.equal(query('[data-testid="native-view-rt-perf-live-2"]')?.dataset.visible, 'true');
 
   click('[data-testid="nav-history-forward"]'); // B -> C (cached history)
@@ -1639,24 +1639,25 @@ test('v3 perf: optimistic Back/Forward across live & cached history with stalled
   assert.ok(elapsedMs < 250, `v3: 8 synchronous Back/Forward switches while IPCs are frozen took ${elapsedMs.toFixed(2)}ms (expected < 250ms, 0 blocking IPCs)`);
   console.log(`[v3-perf] 8-step live+history Back/Forward burst (IPCs frozen): total=${elapsedMs.toFixed(2)}ms, avg=${(elapsedMs / 8).toFixed(2)}ms/switch, blockingIPCs=0`);
 
-  // Also verify cross-page Back/Forward (Workspace -> Settings -> Cron -> History -> Environments) switches synchronously!
+  // Warm the cross-page history. Opening a Radix menu in jsdom is setup
+  // work, and its cost varies independently of replaying the history stack.
+  const setupT0 = performance.now();
+  for (const tab of ['settings', 'cron', 'history', 'environments']) {
+    navMenuTo(tab);
+    assert.equal(query('[data-active-tab]')?.dataset.activeTab, tab);
+  }
+  const setupMs = performance.now() - setupT0;
   const tabT0 = performance.now();
-  navMenuTo('settings');
-  navMenuTo('cron');
-  navMenuTo('history');
-  navMenuTo('environments');
-  click('[data-testid="nav-history-back"]'); // environments -> history
-  assert.equal(query('[data-active-tab]')?.dataset.activeTab, 'history');
-  click('[data-testid="nav-history-back"]'); // history -> cron
-  assert.equal(query('[data-active-tab]')?.dataset.activeTab, 'cron');
-  click('[data-testid="nav-history-back"]'); // cron -> settings
-  assert.equal(query('[data-active-tab]')?.dataset.activeTab, 'settings');
-  click('[data-testid="nav-history-forward"]'); // settings -> cron
-  assert.equal(query('[data-active-tab]')?.dataset.activeTab, 'cron');
-  click('[data-testid="nav-history-forward"]'); // cron -> history
-  assert.equal(query('[data-active-tab]')?.dataset.activeTab, 'history');
+  for (const [direction, tab] of [
+    ['back', 'history'], ['back', 'cron'], ['back', 'settings'],
+    ['forward', 'cron'], ['forward', 'history'], ['forward', 'environments'],
+    ['back', 'history'], ['back', 'cron'], ['forward', 'history'],
+  ]) {
+    click(`[data-testid="nav-history-${direction}"]`);
+    assert.equal(query('[data-active-tab]')?.dataset.activeTab, tab);
+  }
   const tabElapsedMs = performance.now() - tabT0;
-  console.log(`[v3-perf] 9-step cross-tab navigation + Back/Forward burst: total=${tabElapsedMs.toFixed(2)}ms, avg=${(tabElapsedMs / 9).toFixed(2)}ms/switch`);
+  console.log(`[v3-perf] menu setup=${setupMs.toFixed(2)}ms, 9 cross-tab Back/Forward switches=${tabElapsedMs.toFixed(2)}ms`);
   assert.ok(tabElapsedMs < 250, `v3: 9 cross-tab switches took ${tabElapsedMs.toFixed(2)}ms`);
 
   // Release background SWR gates cleanly so test exits cleanly.

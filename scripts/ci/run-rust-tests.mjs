@@ -5,7 +5,7 @@ import path from 'node:path';
 
 const relativeCwd = process.argv[2] ?? '.';
 const cwd = path.resolve(process.cwd(), relativeCwd);
-const child = spawn('cargo', ['test'], {
+const child = spawn('cargo', ['test', '--locked'], {
   cwd,
   shell: process.platform === 'win32',
   stdio: ['ignore', 'pipe', 'pipe'],
@@ -15,7 +15,7 @@ let output = '';
 
 function append(chunk, stream) {
   const text = chunk.toString();
-  output += text;
+  output = (output + text).slice(-64 * 1024);
   stream.write(chunk);
 }
 

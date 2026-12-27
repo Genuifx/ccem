@@ -1,5 +1,5 @@
-import { forkSession, query, type SDKUserMessage } from '@anthropic-ai/claude-agent-sdk';
-import { Codex } from '@openai/codex-sdk';
+import { forkSession, query, type SDKPartialAssistantMessage, type SDKUserMessage } from '@anthropic-ai/claude-agent-sdk';
+import { Codex, type ModelReasoningEffort } from '@openai/codex-sdk';
 import { randomUUID } from 'node:crypto';
 import { createInterface } from 'node:readline';
 import fs from 'node:fs';
@@ -47,7 +47,7 @@ import {
   type SessionHandoffRequest,
   type SessionHandoffResponse,
 } from './sessionHandoffMcp';
-import { normalizeClaudePermissionMode, normalizeCodexSandboxMode } from './permissionModes';
+import { normalizeClaudePermissionMode, normalizeCodexSandboxMode, sdkPermissionMode } from './permissionModes';
 import { createLocalImageInputs, cleanupTempFiles } from './imageInputs';
 import {
   buildCodexContextUsageFromTokenCount,
@@ -255,6 +255,8 @@ type HelperOutput =
       type: 'title_result';
       title: string | null;
     }
+  | { type: 'next_steps_result'; text: string }
+  | { type: 'background_task_stop_failed'; task_id: string; stop_request_id: string; error: string }
   | {
       type: 'settings_update_result';
       request_id: string;
@@ -2027,15 +2029,15 @@ function parseClaudeInteractiveToolPrompt(name: string, input: Record<string, un
   if (name.includes('AskUser') || name.includes('Question')) {
     const questions = Array.isArray(input.questions)
       ? input.questions
-        .map((value) => {
-          if (!value || typeof value !== 'object' || typeof value.question !== 'string') {
+        .map((value: unknown) => {
+          if (!value || typeof value !== 'object' || !('question' in value) || typeof value.question !== 'string') {
             return null;
           }
 
-          const options = Array.isArray(value.options)
+          const options = 'options' in value && Array.isArray(value.options)
             ? value.options
-              .map((option) => {
-                if (!option || typeof option !== 'object' || typeof option.label !== 'string') {
+              .map((option: unknown) => {
+                if (!option || typeof option !== 'object' || !('label' in option) || typeof option.label !== 'string') {
                   return null;
                 }
 
@@ -2046,36 +2048,27 @@ function parseClaudeInteractiveToolPrompt(name: string, input: Record<string, un
 
                 return {
                   label,
-                  description: typeof option.description === 'string' && option.description.trim()
+                  description: 'description' in option && typeof option.description === 'string' && option.description.trim()
                     ? option.description.trim()
                     : undefined,
-                  preview: typeof option.preview === 'string' && option.preview.trim()
+                  preview: 'preview' in option && typeof option.preview === 'string' && option.preview.trim()
                     ? option.preview.trim()
                     : undefined,
                 };
               })
-              .filter((option): option is {
-                label: string;
-                description?: string;
-                preview?: string;
-              } => Boolean(option))
+              .filter(option => option !== null)
             : [];
 
           return {
             question: value.question.trim(),
-            header: typeof value.header === 'string' && value.header.trim()
+            header: 'header' in value && typeof value.header === 'string' && value.header.trim()
               ? value.header.trim()
               : undefined,
-            multiSelect: value.multiSelect === true,
+            multiSelect: 'multiSelect' in value && value.multiSelect === true,
             options,
           };
         })
-        .filter((question): question is {
-          question: string;
-          header?: string;
-          multiSelect: boolean;
-          options: Array<{ label: string; description?: string; preview?: string }>;
-        } => Boolean(question))
+        .filter(question => question !== null)
       : [];
 
     return {
@@ -2438,7 +2431,7 @@ async function waitForPermission(
 }
 
 function handleClaudePartialEvent(
-  rawEvent: Record<string, unknown>,
+  rawEvent: SDKPartialAssistantMessage['event'],
   backgroundOwned = false,
 ) {
   if (backgroundOwned) {
@@ -2453,7 +2446,7 @@ function handleClaudePartialEvent(
     return;
   }
 
-  const delta = rawEvent.delta as Record<string, unknown> | undefined;
+  const delta = rawEvent.delta;
   if (!delta || typeof delta.type !== 'string') {
     return;
   }
@@ -3049,7 +3042,10 @@ async function applyClaudePermissionSettingsCommand(command: UpdateSettingsComma
     return true;
   }
   browserEvaluateApprovedForSession = false;
-  await applyClaudePermissionModeToQuery(currentClaudeQuery, command.perm_mode!);
+  const activeQuery = currentClaudeQuery;
+  await applyClaudePermissionModeToQuery(activeQuery && {
+    setPermissionMode: mode => activeQuery.setPermissionMode(sdkPermissionMode(mode)),
+  }, command.perm_mode!);
   applySettingsCommand(command);
   return true;
 }
@@ -3181,7 +3177,7 @@ function buildClaudeQueryOptions(handoffOwner?: { snapshot: ClaudeQuerySnapshot 
       ),
       initCommand.router,
     ),
-    canUseTool: async (toolName: string, input: unknown, options: ClaudeToolPermissionOptions) => {
+    canUseTool: async (toolName: string, input: Record<string, unknown>, options: ClaudePermissionRequestOptions) => {
       const backgroundTaskId = resolveClaudeBackgroundTaskId(
         options.toolUseID,
         options.agentID,
@@ -3198,7 +3194,7 @@ function buildClaudeQueryOptions(handoffOwner?: { snapshot: ClaudeQuerySnapshot 
             : 'foreground';
           browserToolBridge.recordOwner(
             browserToolName,
-            input as Record<string, unknown>,
+            input,
             owner,
           );
         }
@@ -3259,6 +3255,7 @@ function buildClaudeQueryOptions(handoffOwner?: { snapshot: ClaudeQuerySnapshot 
       return rememberBrowserOwner(await waitForPermission(toolName, input, options));
     },
     ...permission,
+    permissionMode: sdkPermissionMode(permission.permissionMode),
   };
 }
 
@@ -3434,7 +3431,7 @@ async function consumeClaudeMessages() {
       }
 
       if (message.type === 'stream_event') {
-        const event = (message as { event?: Record<string, unknown> }).event;
+        const event = message.event;
         if (event) {
           const backgroundOwned = isClaudeBackgroundOwnedMessage(message);
           if (!backgroundOwned && !claudeMessageParentToolUseId(message)) {
@@ -3443,7 +3440,7 @@ async function consumeClaudeMessages() {
               claudeInputOperation?.markOutputDelta(claudeDeltaText(event.delta));
             } else if (event.type === 'message_delta') {
               claudeInputOperation?.recordResponseOutputTokens(
-                (event.usage as { output_tokens?: unknown } | undefined)?.output_tokens);
+                event.usage?.output_tokens);
             }
           }
           handleClaudePartialEvent(event, backgroundOwned);
@@ -3467,8 +3464,8 @@ async function consumeClaudeMessages() {
           claudeLastAssistantMessageUuid = assistantMessageUuid;
         }
         // Emit token_usage per unique message (parallel tool calls share the same id)
-        const msgId = (message as { message?: { id?: string; usage?: Record<string, unknown> } }).message?.id;
-        const msgUsage = (message as { message?: { id?: string; usage?: Record<string, unknown> } }).message?.usage;
+        const msgId = message.message?.id;
+        const msgUsage = message.message?.usage;
         if (msgId && !claudeSeenMessageIds.has(msgId) && msgUsage) {
           claudeSeenMessageIds.add(msgId);
           const outputTokens = typeof msgUsage.output_tokens === 'number' ? msgUsage.output_tokens : 0;
@@ -4502,6 +4499,19 @@ function summarizeCodexItem(item: Record<string, unknown>) {
   return summarizeUnknown(item);
 }
 
+function codexEffort(value: string): ModelReasoningEffort {
+  switch (value) {
+    case 'minimal':
+    case 'low':
+    case 'medium':
+    case 'high':
+    case 'xhigh':
+      return value;
+    default:
+      throw new Error('Unsupported Codex reasoning effort');
+  }
+}
+
 async function ensureCodexThread() {
   if (!initCommand) {
     throw new Error('Native runtime helper not initialized');
@@ -4526,7 +4536,7 @@ async function ensureCodexThread() {
       skipGitRepoCheck: true,
       sandboxMode: sandbox.sandboxMode,
       approvalPolicy: sandbox.approvalPolicy,
-      ...(initCommand.effort ? { modelReasoningEffort: initCommand.effort } : {}),
+      ...(initCommand.effort ? { modelReasoningEffort: codexEffort(initCommand.effort) } : {}),
       ...(initCommand.model != null ? { model: initCommand.model } : {}),
     };
     codexThread = currentProviderSessionId

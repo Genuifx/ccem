@@ -27,7 +27,7 @@ async function importPermissionModesModule() {
 }
 
 test('maps ccem permission names to Claude Agent SDK permission modes', async () => {
-  const { normalizeClaudePermissionMode } = await importPermissionModesModule();
+  const { normalizeClaudePermissionMode, sdkPermissionMode } = await importPermissionModesModule();
 
   assert.deepEqual(normalizeClaudePermissionMode('yolo'), {
     permissionMode: 'bypassPermissions',
@@ -48,7 +48,12 @@ test('maps ccem permission names to Claude Agent SDK permission modes', async ()
   assert.deepEqual(normalizeClaudePermissionMode('manual'), {
     permissionMode: 'manual',
     allowDangerouslySkipPermissions: false,
-  });  assert.deepEqual(normalizeClaudePermissionMode('auto'), {
+  });
+  assert.equal(sdkPermissionMode('manual'), 'default');
+  for (const mode of ['default', 'acceptEdits', 'plan', 'dontAsk', 'auto', 'bypassPermissions']) {
+    assert.equal(sdkPermissionMode(mode), mode);
+  }
+  assert.deepEqual(normalizeClaudePermissionMode('auto'), {
     permissionMode: 'auto',
     allowDangerouslySkipPermissions: false,
   });

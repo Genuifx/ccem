@@ -163,8 +163,8 @@ test.after(async () => {
 
 test('workspace omits the permanent global sidebar even with the legacy expanded preference', async (t) => {
   await start(t);
-  assert.equal(sidebar(), null, 'global navigation does not occupy a second column');
-  assert.equal(menu(), null);
+  assert.ok(sidebar() === null, 'global navigation does not occupy a second column');
+  assert.ok(menu() === null);
   assert.equal(shell().style.getPropertyValue('--ccem-sidebar-shell-width'), '0px');
   const draft = query('input');
   draft.value = 'keep my current draft';
@@ -175,9 +175,9 @@ test('workspace omits the permanent global sidebar even with the legacy expanded
   assert.equal(menu().querySelectorAll('[data-sidebar-nav-item]').length, 10);
   assert.equal(shell().style.getPropertyValue('--ccem-sidebar-shell-width'), '0px');
   await press('Escape');
-  assert.equal(menu(), null);
-  assert.equal(document.activeElement, trigger(), 'Escape returns focus to the opener');
-  assert.equal(query('input'), draft, 'opening navigation does not remount the workspace');
+  assert.ok(menu() === null);
+  assert.ok(document.activeElement === trigger(), 'Escape returns focus to the opener');
+  assert.ok(query('input') === draft, 'opening navigation does not remount the workspace');
   assert.equal(draft.value, 'keep my current draft');
   assert.equal(localStorage.getItem('ccem-sidebar-state'), 'expanded');
 });
@@ -187,8 +187,8 @@ test('every page uses the same top-left menu and never a permanent sidebar colum
   await click(trigger());
   await click(query('[data-testid="nav-environments"]'));
   assert.equal(page(), 'environments');
-  assert.equal(menu(), null);
-  assert.equal(sidebar(), null, 'normal pages keep the full width');
+  assert.ok(menu() === null);
+  assert.ok(sidebar() === null, 'normal pages keep the full width');
   assert.ok(trigger(), 'the same menu button stays in place on normal pages');
 
   await click(trigger());
@@ -199,14 +199,14 @@ test('every page uses the same top-left menu and never a permanent sidebar colum
   );
   await click(query('[data-testid="nav-workspace"]'));
   assert.equal(page(), 'workspace');
-  assert.equal(menu(), null);
-  assert.equal(sidebar(), null);
-  assert.equal(query('[data-testid="collapsed-workspace-shortcut"]'), null, 'no separate home shortcut');
+  assert.ok(menu() === null);
+  assert.ok(sidebar() === null);
+  assert.ok(query('[data-testid="collapsed-workspace-shortcut"]') === null, 'no separate home shortcut');
 
   await click(trigger());
   mounted.navigate('history'); // The same route change can also come from a global shortcut.
   await settle();
-  assert.equal(menu(), null, 'a shortcut departure cannot leave a stale menu open');
+  assert.ok(menu() === null, 'a shortcut departure cannot leave a stale menu open');
   assert.equal(localStorage.getItem('ccem-sidebar-state'), 'expanded');
 });
 
@@ -218,7 +218,7 @@ test('Cmd/Ctrl+B no longer opens navigation; it belongs to the page list toggle'
     act(() => document.body.focus());
     const event = await press('b', { metaKey: true }, document.body);
     assert.equal(event.defaultPrevented, false, `${tab}: the layout leaves Cmd+B to the page`);
-    assert.equal(menu(), null);
+    assert.ok(menu() === null);
   }
 });
 
@@ -233,10 +233,10 @@ test('clicking outside dismisses navigation and leaves workspace content interac
     draft.focus();
   });
   await settle();
-  assert.equal(menu(), null);
-  assert.equal(document.activeElement, draft);
+  assert.ok(menu() === null);
+  assert.ok(document.activeElement === draft);
   assert.equal(page(), 'workspace');
   await click(trigger());
   await click(query('[data-testid="nav-workspace"]'));
-  assert.equal(menu(), null, 'selecting the current page also closes the menu');
+  assert.ok(menu() === null, 'selecting the current page also closes the menu');
 });

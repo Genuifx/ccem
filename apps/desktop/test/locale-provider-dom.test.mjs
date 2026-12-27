@@ -61,6 +61,9 @@ async function importLocaleHarness() {
             root.render(<LocaleProvider><LocaleProbe /></LocaleProvider>);
           });
           return {
+            translate(key, params) {
+              return latestLocale.t(key, params);
+            },
             captureHydration() {
               return latestLocale.captureLanguageHydration();
             },
@@ -201,6 +204,21 @@ function deferred() {
   });
   return { promise, resolve, reject };
 }
+
+test('the locale provider interpolates counters before and after a language change', async () => {
+  await withLocaleProbe(async ({ harness, mounted }) => {
+    await harness.flushLocaleEffects();
+    assert.equal(mounted.translate('settings.language'), '语言');
+    assert.equal(mounted.translate('environments.enabledCount', { count: 0 }), '已启用 0 个');
+    await mounted.selectLanguageAndWait('en');
+    assert.equal(mounted.translate('settings.language'), 'Language');
+    assert.equal(mounted.translate('environments.enabledCount', { count: 24 }), 'Enabled 24');
+  }, {
+    beforeMount() {
+      globalThis.__ccemLocaleInvoke = async command => command === 'get_settings' ? { language: 'zh' } : undefined;
+    },
+  });
+});
 
 test('backend language hydrates the provider and replaces the legacy cache', async () => {
   await withLocaleProbe(async ({ container, harness }) => {
