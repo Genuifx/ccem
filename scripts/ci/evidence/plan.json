@@ -1,14 +1,6 @@
 [
   {
-    "lane": "pair-0"
-  },
-  {
-    "lane": "pair-1"
-  },
-  {
-    "lane": "pair-2"
-  },
-  {
-    "lane": "pair-3"
+    "lane": "rust",
+    "os": "macos-latest"
   }
 ]

@@ -56,6 +56,18 @@ jobs:
         with:
           components: clippy
           targets: x86_64-pc-windows-msvc
+      - if: matrix.lane == 'rust'
+        uses: dtolnay/rust-toolchain@stable
+      - if: matrix.lane == 'rust'
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: 'apps/desktop/src-tauri -> target'
+          shared-key: regression-evidence-v1
+          cache-on-failure: true
+      - if: matrix.lane == 'rust'
+        run: |
+          brew install tmux
+          pnpm --filter @ccem/desktop build
       - name: Run paired checks
         run: python3 -B scripts/ci/evidence/measure.py
       - name: Save comparisons

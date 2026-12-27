@@ -1,0 +1,113 @@
+"""Compile once on the hosted runner. Every test gets a fresh process with one selected fault."""
+import json
+import os
+from pathlib import Path
+import re
+import subprocess as sp
+import tempfile
+from evidence import BY_HASH, CASES, ROOT, digest, record
+
+CRATE = ROOT / "apps/desktop/src-tauri"
+SOURCE = CRATE / "src"
+texts, variants = {}, {}
+
+
+def edit(commit, test, file, old, new, count=1):
+    i = BY_HASH[commit]
+    assert "#FAULT#" in new and old and new != old
+    assert not file.endswith(("_tests", "/tests"))
+    if file not in texts:
+        texts[file] = (SOURCE / (file + ".rs")).read_text()
+    total = texts[file].count(old)
+    if not total or (count == 1 and total > 1):
+        raise ValueError(f"{i}: expected one anchor in {file}, got {total}: {old[:90]}")
+    name, patches = variants.setdefault(i, (test, []))
+    assert test == name
+    patches.append([file, old, new, count])
+    branch = new.replace("#FAULT#", f"crate::evidence_variant({i})")
+    texts[file] = texts[file].replace(old, branch, count)
+
+
+def expr(commit, test, file, old, new, count=1):
+    edit(commit, test, file, old, "(if #FAULT# { " + new + " } else { " + old + " })", count)
+
+
+def remove(commit, test, file, old, count=1):
+    edit(commit, test, file, old, "if !#FAULT# { " + old + " }", count)
+
+
+def at(commit, test, file, function, code):
+    src = texts.get(file) or (SOURCE / (file + ".rs")).read_text()
+    start = src.index("fn " + function + "(")
+    signature = src[start:src.index("{", start) + 1]
+    edit(commit, test, file, signature, signature + "\n if #FAULT# { " + code + " }\n")
+
+
+def build(root):
+    import rust_cases  # register the reviewed changes
+    for file, src in texts.items():
+        (SOURCE / (file + ".rs")).write_text(src)
+    # The fixture which launches a child with env_clear() must see the same switch.
+    # No test source is changed, even for tests that spawn the same test binary.
+    with open(SOURCE / "lib.rs", "a") as lib:
+        lib.write(r'''
+#[cfg(test)]
+fn evidence_variant(id: u32) -> bool {
+    static ID: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
+    let selected = ID.get_or_init(|| std::fs::read_to_string("ROOT/selected").unwrap().parse().unwrap());
+    if *selected != id { return false; }
+    static REACHED: std::sync::Once = std::sync::Once::new();
+    REACHED.call_once(|| std::fs::write("ROOT/reached", id.to_string()).unwrap());
+    true
+}
+'''.replace("ROOT", str(root)))
+    print(f"Registered {len(variants)} variants", flush=True)
+    args = ["cargo", "test", "--locked", "--lib", "--no-run", "--message-format=json-render-diagnostics"]
+    result = sp.run(args, cwd=CRATE, stdout=sp.PIPE, text=True, check=True, timeout=3000)
+    binaries = [m["executable"] for m in map(json.loads, result.stdout.splitlines())
+                if m["reason"] == "compiler-artifact" and m["executable"] and m["profile"]["test"]]
+    assert len(binaries) == 1
+    return binaries[0]
+
+
+def exercise(exe, test, root, selected):
+    (root / "selected").write_text(str(selected))
+    signal = root / "reached"
+    signal.unlink(missing_ok=True)
+    with tempfile.TemporaryDirectory() as home:
+        env = {k: os.environ[k] for k in ("PATH", "LANG", "TMPDIR", "TZ", "USER") if k in os.environ}
+        env.update(HOME=home, CCEM_REQUIRE_TMUX_TESTS="1", SHELL="/bin/sh")
+        try:
+            result = sp.run([exe, "--exact", test, "--nocapture"], cwd=CRATE, env=env,
+                            stdout=sp.PIPE, stderr=sp.STDOUT, timeout=35, text=True, errors="replace")
+        except sp.TimeoutExpired:
+            return 124, False, []
+    log = result.stdout
+    locations = []
+    for file, line in re.findall(r"panicked at (src/[\w./-]+\.rs):(\d+):\d+", log):
+        source = (CRATE / file).read_text().splitlines()[int(line) - 1].strip()
+        kind = re.search(r"\b(assert(?:_eq|_ne)?!|expect\(|unwrap(?:_err)?\(|panic!)", source)
+        locations.append([file, int(line), kind[1] if kind else "custom"])
+    reached = signal.is_file() and signal.read_text() == str(selected)
+    clean = "test result: ok. 1 passed;" in log and test + " ... ok" in log
+    return result.returncode, reached if selected else (clean and not signal.exists()), locations
+
+
+def run():
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        binary = build(root)
+        names = [r[:-6] for r in sp.check_output([binary, "--list"], cwd=CRATE, text=True).splitlines()
+                 if r.endswith(": test")]
+        for i, (short, patches) in sorted(variants.items()):
+            matches = [n for n in names if n == short or n.endswith("::" + short)]
+            if len(matches) != 1:
+                record(i, "rust-fault", short, None, None, False, matches=matches)
+                continue
+            test = matches[0]
+            good, passed, _ = exercise(binary, test, root, 0)
+            bad, active, locations = exercise(binary, test, root, i)
+            detected = passed and active and bad == 101 and any(loc[2].startswith("assert") for loc in locations)
+            record(i, "rust-fault", test, good, bad, detected, passed=passed, active=active,
+                   failures=locations, patch=digest(json.dumps(patches).encode()),
+                   paths=sorted(set(p[0] + ".rs" for p in patches)))
