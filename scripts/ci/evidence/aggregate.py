@@ -90,7 +90,10 @@ def detected(row):
         return (row["base"] == advisories.control_revision(row["id"]) and
                 advisories.matched(row["id"], row["fixed"], row["parent_audit"]))
     if kind in METHODS["release"] | METHODS["mac-release"]:
-        return (hashed(row["test_sha256"]) and row["expected"]
+        tests = row.get("tests", [])
+        matched = (len(tests) == 2 and bool(tests[0]) and tests[0] == tests[1]
+                   if row["path"].endswith(".test.mjs") else not tests)
+        return (matched and hashed(row["test_sha256"]) and row["expected"]
                 and row["diagnostic"] == ["pass", "expected rejection"])
     if kind in METHODS["pair"]:
         base = row["commit"] if kind == "parent" else SHA
@@ -124,6 +127,23 @@ def detected(row):
     return False
 
 
+def distinct_faults(rows):
+    # Two different tests failing on an identical injected change are only
+    # one reproduction. Preserve repeated bugs at distinct historical sites.
+    seen = {}
+    for i, row in rows.items():
+        if not row["method"].endswith("-fault") or not row["caught"]:
+            continue
+        if "patch" in row:
+            key = row["patch"]
+            require(hashed(key), f"Invalid change digest for {i}")
+        else:
+            key = tuple(row["body"])
+            require(len(key) == 2 and key[0] != key[1] and all(map(hashed, key)), f"Invalid input pair for {i}")
+        require(key not in seen, f"Repeated fault for {seen.get(key)} and {i}")
+        seen[key] = i
+
+
 def collect(folder, owners):
     results = {}
     paths = list(folder.glob("*.jsonl"))
@@ -143,6 +163,7 @@ def collect(folder, owners):
                     f"Unexpected method {i}")
             results[i] = row
     require(set(results) == set(owners), f"Missing results {sorted(owners.keys() - results.keys())}")
+    distinct_faults(results)
     return results
 
 

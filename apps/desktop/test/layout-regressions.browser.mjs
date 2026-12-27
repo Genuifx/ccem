@@ -358,6 +358,30 @@ test('the streak chart shows all seven dates inside its popup and the chart pale
   assert.ok(!colors.includes('rgba(0, 0, 0, 0)'));
 });
 
+test('analytics shows measured totals without inventing a model split while details load', async t => {
+  const page = await browser.open(t, 'analytics-layout?mode=reduced', 1100, 1000);
+  await page.waitForFunction(() => window.__analyticsFixture.requests.length === 1);
+  await page.locator('.recharts-area-curve').first().waitFor();
+  const chart = page.locator('.recharts-wrapper').first();
+  const popup = page.locator('.recharts-tooltip-wrapper').first();
+  const hoverToday = async () => {
+    const box = await chart.boundingBox();
+    await page.mouse.move(box.x + box.width - 10, box.y + 60);
+    await popup.getByText('888.1M', { exact: true }).first().waitFor();
+  };
+  await hoverToday();
+  assert.doesNotMatch(await popup.textContent(), /official|GLM-4|DeepSeek/);
+  assert.ok(await popup.getByText(zh.analytics.totalTokens, { exact: true }).isVisible());
+
+  await page.mouse.move(1, 1);
+  await page.evaluate(() => window.__analyticsFixture.resolve(0, 'actual-model'));
+  await page.getByText(zh.analytics.modelBreakdownLoading).waitFor({ state: 'hidden' });
+  await hoverToday();
+  await popup.getByText('actual-model', { exact: true }).waitFor();
+  assert.equal(await popup.getByText('888.1M', { exact: true }).count(), 2,
+    'the measured model total agrees with the chart total');
+});
+
 test('workspace actions fit as the strip narrows and the search field leaves room to close', async t => {
   const page = await browser.open(t, 'layout-regressions?toolbar');
   const sidebar = page.locator('[data-ccem-workspace-sidebar-toggle]');
@@ -890,6 +914,35 @@ test('history reaches the latest message, then loading older messages holds the 
   assert.ok(anchor.y < 100, 'the original first row stays near the top after prepend');
   await wheelToEdge(page, log, true);
   await reachable(last);
+});
+
+test('the outgoing copy action sits below the bubble and copies just the request', async t => {
+  const page = await browser.open(t, 'layout-regressions?outgoing', 650, 540);
+  const request = 'Please copy this exact request';
+  const text = page.getByText(request, { exact: true });
+  await text.hover();
+  const bottom = await text.evaluate(el => {
+    for (let node = el; node; node = node.parentElement) {
+      const style = getComputedStyle(node);
+      if (parseFloat(style.borderRadius) > 0 && parseFloat(style.paddingBottom) > 0) {
+        return node.getBoundingClientRect().bottom;
+      }
+    }
+  });
+  assert.ok(Number.isFinite(bottom), 'the request has a painted bubble');
+  const copy = button(page, en.workspace.copyMessage);
+  await waitForPopup(page, copy);
+  assert.ok((await reachable(copy)).y >= bottom - 1, 'the copy action must stay outside the bubble');
+  // Keep the user's actual clipboard outside the test boundary.
+  await page.evaluate(() => {
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText: async content => { window.copiedRequest = content; } },
+    });
+  });
+  await copy.click();
+  await button(page, en.workspace.copied).waitFor();
+  assert.equal(await page.evaluate(() => window.copiedRequest), request);
 });
 
 test('hover exposes the actions for one message and keeps them reachable', async t => {

@@ -99,7 +99,8 @@ test('manual desktop releases default to draft and forward the explicit input to
     .filter(step => step.run?.includes('publish-draft-github-release.mjs'));
   assert.equal(publish.length, 1);
   assert.equal(publish[0].env.DESIRED_DRAFT.replace(/\s+/g, ''),
-    "${{github.event_name=='workflow_dispatch'&&inputs.draft||'false'}}");
+    "${{github.event_name=='workflow_dispatch'&&inputs.draft||'false'}}",
+    'draft mode must preserve the explicit dispatch choice');
 });
 
 test('workflow pnpm setup has one version source', async () => {

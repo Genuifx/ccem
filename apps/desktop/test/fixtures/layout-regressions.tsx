@@ -142,13 +142,18 @@ function message(content: string, i: number): ConversationMessageData {
     isCompactBoundary: false, timestamp: session.timestamp + i * 1000,
   };
 }
-const messages = query.has('history')
-  ? Array.from({ length: 90 }, (_, i) => message('Round ' + i + ' **bold words** and *more text*.', i))
-  : query.has('paragraphs')
-    ? [message('**First paragraph**\n\n*Second paragraph*', 0)]
-    : query.has('reflow')
-      ? [message('An introduction that wraps when this pane gets narrow. **Selected words**.', 0)]
-      : [message(markdown, 0)];
+function transcriptMessages(): ConversationMessageData[] {
+  if (query.has('outgoing')) return [{ ...message('Please copy this exact request', 0), msgType: 'user' }];
+  if (query.has('history')) {
+    return Array.from({ length: 90 }, (_, i) => message('Round ' + i + ' **bold words** and *more text*.', i));
+  }
+  if (query.has('paragraphs')) return [message('**First paragraph**\n\n*Second paragraph*', 0)];
+  if (query.has('reflow')) {
+    return [message('An introduction that wraps when this pane gets narrow. **Selected words**.', 0)];
+  }
+  return [message(markdown, 0)];
+}
+const messages = transcriptMessages();
 
 function ThinkingStream() {
   const [lines, setLines] = useState(40);

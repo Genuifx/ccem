@@ -4,9 +4,10 @@ use crate::{config, terminal, tmux::TmuxManager};
 use std::{env, fs, os::unix::fs::PermissionsExt, path::Path, process::Command, sync::Arc};
 use tauri::Manager;
 
+pub(super) const GUI_HOME: &str = "CCEM_GUI_FIXTURE_HOME";
+
 fn in_gui_home(check: impl FnOnce(&Path)) {
-    const CHILD: &str = "CCEM_GUI_FIXTURE_HOME";
-    if let Some(home) = env::var_os(CHILD) {
+    if let Some(home) = env::var_os(GUI_HOME) {
         let home = Path::new(&home);
         assert_eq!(config::get_ccem_dir(), home.join(".ccem"));
         check(home);
@@ -25,7 +26,7 @@ fn in_gui_home(check: impl FnOnce(&Path)) {
             "--nocapture",
         ])
         .env_clear()
-        .env(CHILD, home.path())
+        .env(GUI_HOME, home.path())
         .env("HOME", home.path())
         .env("SHELL", "/bin/false")
         .env("PATH", home.path().join("bin"))
@@ -67,6 +68,53 @@ fn gui_launch_discovers_tools_outside_inherited_path() {
         assert_eq!(windows.len(), 1);
         assert_eq!(windows[0].window_index, 2);
         assert_eq!(windows[0].session_attached_clients, 1);
+    });
+}
+
+#[test]
+fn gui_launch_prefers_the_newest_compatible_claude() {
+    in_gui_home(|home| {
+        let manifest: serde_json::Value =
+            serde_json::from_str(include_str!("../resources/claude-runtime-manifest.json")).unwrap();
+        let old = semver::Version::parse(manifest["minimumSystemVersion"].as_str().unwrap()).unwrap();
+        let new = semver::Version::new(old.major, old.minor, old.patch + 1);
+        let first = home.join(".local/bin/claude");
+        let preferred = home.join("bin/claude");
+        for (path, version) in [(&first, old), (&preferred, new)] {
+            script(
+                path,
+                &format!(
+                    r#"case "$1" in
+                        --version) echo '{version} (Claude Code)' ;;
+                        --help) echo '--input-format --output-format --permission-mode --resume' ;;
+                        *) exit 1 ;;
+                    esac"#
+                ),
+            );
+        }
+        let mut env = std::collections::HashMap::new();
+        let path = terminal::prepare_claude_runtime_env(&mut env).unwrap();
+        assert_eq!(Path::new(&path), preferred);
+        assert_eq!(env.get("CCEM_CLAUDE_PATH"), Some(&path));
+    });
+}
+
+#[test]
+fn gui_launch_compares_codex_versions_across_install_locations() {
+    in_gui_home(|home| {
+        let preferred = home.join("bin/codex");
+        script(&home.join(".local/bin/codex"), "echo 'codex-cli 1.2.0-beta.2'");
+        script(&preferred, "echo 'codex-cli 1.2.0-beta.10'");
+        assert_eq!(terminal::resolve_codex_path().as_deref(), preferred.to_str());
+    });
+}
+
+#[test]
+fn gui_launch_discovers_codex_in_the_user_applications_folder() {
+    in_gui_home(|home| {
+        let bundled = home.join("Applications/Codex.app/Contents/Resources/codex");
+        script(&bundled, "echo 'codex-cli 1.2.0'");
+        assert_eq!(terminal::resolve_codex_path().as_deref(), bundled.to_str());
     });
 }
 

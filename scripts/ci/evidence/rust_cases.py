@@ -21,12 +21,16 @@ edit('a90900ee','build_cron_claude_command_uses_one_shot_cli_flags',c,'.env("PAT
 edit('0693b562','expand_cron_working_dir_expands_home_only_for_home_prefix',c,'if working_dir == "~" {','if #FAULT# { return working_dir.replacen("~", home.to_str().unwrap(), 1); } if working_dir == "~" {')
 expr('4d554ccd','test_build_tmux_attach_command',t,'format!("{} attach-session -t \'{}\'", tmux, escaped_target)','format!("\'{}\' attach-session -t \'{}\'", tmux, escaped_target)')
 at('e6958b58','production_candidates_prefer_bundled_resources_over_source_path','native_helper_resource','native_helper_candidate_paths','return vec![source_path];')
-at('ff7b5d4d','highest_versioned_binary_wins_over_path_order',t,'select_highest_versioned_binary_path','return paths.first().cloned();')
+# The Claude launcher now has its own resolver. Restore first-found selection
+# in the live probe loop, not in the old generic version helper.
+edit('ff7b5d4d', 'gui_launch_prefers_the_newest_compatible_claude', 'claude_runtime',
+     'for candidate in probed {', 'for candidate in probed { if #FAULT# { best = candidate; break; }')
 at('09a98eb0','helper_env_path_preserves_api_vars_and_adds_user_path',n,'merge_helper_env_path','return;')
 at('9b8ba6e7','orphan_detection_marks_untracked_dedicated_sessions_for_cleanup',m,'orphaned_managed_tmux_targets','return Vec::new();')
 remove('53449cf1','orphan_detection_preserves_attached_dedicated_sessions',m,'if window.session_attached_clients > 0 {\n            continue;\n        }')
 at('8790ec38','attach_target_candidates_try_persisted_target_first_without_duplicates',m,'attach_target_candidates_for_runtime','return target_candidates_for_runtime(runtime_id, session_prefix);')
-at('bd335f3b','codex_app_bundle_candidates_include_system_and_user_apps',t,'codex_app_bundle_candidates','return Vec::new();')
+remove('bd335f3b', 'gui_launch_discovers_codex_in_the_user_applications_folder', t,
+       'candidates.extend(codex_app_bundle_candidates(&home));')
 edit('b60b855a','helper_env_path_merges_windows_paths_without_splitting_drive_letters',n,'let mut parts = Vec::new();\n    for value in [primary, secondary] {','let separator = if #FAULT# { \':\' } else { separator }; let mut parts = Vec::new(); for value in [primary, secondary] {')
 at('af6b42db','build_sse_reduced_collects_chat_completion_deltas',p,'collect_chat_completion_text_fragments','return Vec::new();')
 remove('dea557c2','build_sse_reduced_collects_chat_completion_delta_text',p,'if let Some(text) = choice.pointer("/delta/text").and_then(|v| v.as_str()) {\n            output.push(text.to_string());\n            continue;\n        }')
@@ -46,7 +50,8 @@ for commit, data in [('1ed74501', 'chunk.to_vec()'), ('e3e19e1f', 'redact_body_b
          'if #FAULT# { fs::write(meta.response_file_final.as_ref().unwrap().with_extension("tmp"), '
          + data + ').unwrap(); } ' + before)
 expr('618c00d6',redaction,p,'response_incomplete || log_partial','false')
-expr('8c98dec1','target_parsing_uses_window_index_not_renamable_window_name',m,'format!("{}:{}", session_name, window_index)','format!("{}:{}", session_name, window_name)',-1)
+expr('8c98dec1', 'target_parsing_uses_window_index_not_renamable_window_name', m,
+     'format!("{}:{}", session_name, window_index)', 'format!("{}:{}", session_name, window_name)', 2)
 expr('c0096f9a',gui,m,"line.split('|')","line.split('\\t')")
 
 edit('7ee28575',config,'config','let raw: RawCcemConfig = serde_json::from_value(original_value.clone())',
@@ -122,8 +127,9 @@ edit(*case(152), 'format!(\n        r#"你是企业微信机器人普通用户�
      'let policy = if #FAULT# { "" } else { policy }; format!(\n        r#"你是企业微信机器人普通用户准入审核器')
 edit(*case(155), 'if pending_handoff_terminal.is_some()\n                    && self.current_record',
      'if !#FAULT# && pending_handoff_terminal.is_some()\n                    && self.current_record')
-expr(*case(159, test="highest_versioned_binary_compares_prerelease_components"),
-     'version.parsed > best_version.parsed', 'index < *best_index')
+expr(*case(159, test="gui_launch_compares_codex_versions_across_install_locations"),
+     'select_highest_versioned_binary(collect_binary_candidates("codex", &candidates))',
+     'resolve_binary_path("codex", &candidates).map(|path| VersionedBinarySelection { path, version: None })')
 at(*case(168, test="launch_healthcheck_captures_exited_pane_and_cleans_session"),
    'verify_target_survived_launch', 'return self.inspect_target(target);')
 # The original scanner had neither a visited-directory nor a file identity check.

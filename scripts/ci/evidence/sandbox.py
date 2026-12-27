@@ -110,6 +110,23 @@ def tap(output, pattern):
     return result
 
 
+def release_test(output, pattern, expected):
+    """Release gates may deliberately throw. Match only the selected test's diagnostic."""
+    matches = []
+    for found in re.finditer(r"^(not )?ok \d+ - ([^\n]+)\n((?:[ \t].*\n)*)", output + "\n", re.M):
+        failed, title, detail = found.groups()
+        if not re.search(pattern, title) or re.search(r"\s+# (?:SKIP|TODO)\b", title, re.I):
+            continue
+        if not failed:
+            matches.append((title, "pass"))
+        elif (re.search(r"(?m)^\s+failureType: ['\"]testCodeFailure['\"]", detail)
+              and re.search(expected, detail, re.I)):
+            matches.append((title, "expected rejection"))
+        else:
+            matches.append((title, "wrong failure"))
+    return matches[0] if len(matches) == 1 else (None, "no unique runnable test")
+
+
 def vitest(output, pattern):
     results = {}
     for line in output.splitlines():
@@ -155,7 +172,7 @@ def evaluate(src, file, title, report_title=None, trace=None):
     if trace is not None and status:
         # Capture the failure stack in the measured harness. Never publish
         # raw exception messages, fixture contents or paths outside the repo.
-        frames = re.findall(r"(?:at |❯ )[^\n]{0,300}?" + re.escape(rel) + r":(\d+):\d+", output)
+        frames = re.findall(r"(?:at |❯ |file:///repo/)[^\n]{0,300}?" + re.escape(rel) + r":(\d+):\d+", output)
         trace.extend(dict.fromkeys(int(line) for line in frames[:5]))
     if status and "ERR_TEST_FAILURE" in scores.values():
         print("INCOMPATIBLE", file, failure_type(output))

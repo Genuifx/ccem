@@ -9,6 +9,14 @@
     "title": "each session shows its own permission mode independently of the global default",
     "file": "apps/desktop/test/layout-regressions.browser.mjs"
   },
+  "17": {
+    "reason": "Restore the 60/25/15 split into invented providers when the chart has no measured per-model usage",
+    "edits": [
+      ["apps/desktop/src/components/analytics/AnalyticsInsights.tsx","breakdown: toBreakdown(activeBreakdown?.[bucketKey]),","breakdown: activeBreakdown ? toBreakdown(activeBreakdown[bucketKey]) : {\n          official: Math.floor((usage.inputTokens + usage.outputTokens) * 0.6),\n          'GLM-4': Math.floor((usage.inputTokens + usage.outputTokens) * 0.25),\n          DeepSeek: Math.floor((usage.inputTokens + usage.outputTokens) * 0.15),\n        },",2]
+    ],
+    "title": "analytics shows measured totals without inventing a model split while details load",
+    "file": "apps/desktop/test/layout-regressions.browser.mjs"
+  },
   "19": {
     "reason": "Drop the Tailwind chart palette",
     "edits": [
@@ -121,6 +129,16 @@
     "edits": [
       ["apps/desktop/src/components/trigger-popover.tsx","const path = kind === 'skill' ? getSuggestionPath(suggestion) : null","const path = null"]
     ]
+  },
+  "163": {
+    "reason": "Restore the timestamp and copy bar inside the painted user bubble",
+    "edits": [
+      ["apps/desktop/src/components/workspace/WorkspaceMessageBubble.tsx","className=\"relative ml-auto max-w-[78%] min-w-[220px] pb-6\"","className=\"relative ml-auto max-w-[78%] min-w-[220px]\""],
+      ["apps/desktop/src/components/workspace/WorkspaceMessageBubble.tsx","className=\"rounded-[24px] border border-border/30 bg-[hsl(var(--chat-assistant-bg)/0.7)] px-5 py-4 text-foreground\"","className=\"relative rounded-[24px] border border-border/30 bg-[hsl(var(--chat-assistant-bg)/0.7)] px-5 pt-4 pb-10 text-foreground\""],
+      ["apps/desktop/src/components/workspace/WorkspaceMessageBubble.tsx","            </div>\n            <MessageMetaBar\n              message={message}\n              isUser\n              visible={showMessageActions}\n              t={t}\n              onRewindFiles={onRewindFiles}\n            />","            <MessageMetaBar\n              message={message}\n              isUser\n              visible={showMessageActions}\n              t={t}\n              onRewindFiles={onRewindFiles}\n            />\n            </div>"]
+    ],
+    "title": "the outgoing copy action sits below the bubble and copies just the request",
+    "file": "apps/desktop/test/layout-regressions.browser.mjs"
   },
   "173": {
     "reason": "Leave multi-launch visible at the 880px minimum window width",

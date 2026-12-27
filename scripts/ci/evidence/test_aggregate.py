@@ -6,7 +6,8 @@ import unittest
 from unittest.mock import patch
 
 from aggregate import ATTEMPT, CASES, MINIMUM, RUN, SHA, collect, credited, detected, enforce, schedule, signal
-from sandbox import tap
+from aggregate import distinct_faults
+from sandbox import release_test, tap
 
 SAMPLE = dict(id=55, commit=CASES[55]["commit"], parent="b" * 40, lane="pair-0",
               head=SHA, run=RUN, attempt=ATTEMPT, method="parent", check="behavior",
@@ -81,6 +82,28 @@ class HistoricalRateTests(unittest.TestCase):
         self.assertEqual(tap(child.format("hookFailed") + suite, "suite"), {"suite": "harness failure"})
         unrelated = child.format("testCodeFailure") + suite.replace("suite", "other")
         self.assertEqual(tap(unrelated + suite, "suite"), {"suite": "harness failure"})
+
+    def test_release_rejection_cannot_match_the_title_or_another_case(self):
+        case = "not ok 1 - check OUT_DIR\n  failureType: 'testCodeFailure'\n  error: 'other'\n"
+        failure = case.replace("other", "invalid OUT_DIR")
+        self.assertEqual(release_test(failure, "check", "OUT_DIR"), ("check OUT_DIR", "expected rejection"))
+        self.assertEqual(release_test(case, "check", "OUT_DIR")[1], "wrong failure")
+        self.assertEqual(release_test(case + failure, "check", "OUT_DIR")[0], None)
+        self.assertEqual(release_test(failure.replace("testCodeFailure", "hookFailed"),
+                                     "check", "OUT_DIR")[1], "wrong failure")
+        row = dict(SAMPLE, method="release-input", path="gate.test.mjs", expected="OUT_DIR",
+                   diagnostic=["pass", "expected rejection"], tests=["build", "build"])
+        self.assertTrue(detected(row))
+        self.assertFalse(detected(dict(row, tests=["build", "other"])))
+        self.assertFalse(detected(dict(row, tests=[])))
+
+    def test_two_checks_of_the_same_injected_fault_count_only_once(self):
+        patch = dict(method="node-fault", caught=True, patch="a" * 64)
+        inputs = dict(method="workflow-fault", caught=True, body=["b" * 64, "c" * 64])
+        distinct_faults({1: patch, 2: inputs})
+        for fault in (patch, inputs):
+            with self.assertRaises(ValueError):
+                distinct_faults({1: fault, 2: dict(fault, check="a different test")})
 
     def test_require_one_result_from_this_attempt_per_case(self):
         history = (SAMPLE["commit"] + " " + SAMPLE["parent"]).encode()

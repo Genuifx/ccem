@@ -21,14 +21,17 @@ def edit(commit, test, file, old, new, count=1):
     assert not file.endswith(("_tests", "/tests"))
     if file not in texts:
         texts[file] = (SOURCE / (file + ".rs")).read_text()
-    total = texts[file].count(old)
-    if not total or (count == 1 and total > 1):
-        raise ValueError(f"{i}: expected one anchor in {file}, got {total}: {old[:90]}")
+    # Inline tests can contain the same expression as the production code.
+    # Never change those expected values or take the first N of N+1 matches.
+    source, marker, tests = texts[file].partition("\n#[cfg(test)]\nmod tests {")
+    total = source.count(old)
+    if total != count:
+        raise ValueError(f"{i}: expected {count} anchors in {file}, got {total}: {old[:90]}")
     name, patches = variants.setdefault(i, (test, []))
     assert test == name
     patches.append([file, old, new, count])
     branch = new.replace("#FAULT#", f"crate::evidence_variant({i})")
-    texts[file] = texts[file].replace(old, branch, count)
+    texts[file] = source.replace(old, branch) + marker + tests
 
 
 def expr(commit, test, file, old, new, count=1):
