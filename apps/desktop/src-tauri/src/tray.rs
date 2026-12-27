@@ -67,7 +67,7 @@ const TRAY_SESSION_TITLE_MAX_CHARS: usize = 80;
 /// working or attention-needing ones always show.
 const TRAY_IDLE_SESSION_MAX_AGE_HOURS: i64 = 12;
 
-fn tray_session_title(summary: &NativeSessionSummary) -> Option<String> {
+pub(crate) fn tray_session_title(summary: &NativeSessionSummary) -> Option<String> {
     summary
         .display_title
         .as_deref()
@@ -94,7 +94,7 @@ fn clean_tray_session_title(text: &str) -> Option<String> {
     Some(line.chars().take(TRAY_SESSION_TITLE_MAX_CHARS).collect())
 }
 
-fn tray_session_is_relevant(summary: &NativeSessionSummary, now: chrono::DateTime<chrono::Utc>) -> bool {
+pub(crate) fn tray_session_is_relevant(summary: &NativeSessionSummary, now: chrono::DateTime<chrono::Utc>) -> bool {
     if !summary.is_active || summary.status == "stopped" {
         return false;
     }
@@ -299,22 +299,12 @@ fn build_tray_menu(app: &AppHandle) -> Result<Menu<tauri::Wry>, tauri::Error> {
     // Active sessions submenu (dynamic)
     let sessions_submenu = build_sessions_menu(app)?;
 
-    // Today's stats (non-clickable, placeholder for now)
-    // TODO: Wire to real analytics data via update_tray_stats() when usage tracking is implemented
-    let stats_item = MenuItem::with_id(
-        app,
-        "stats",
-        "📊 今日: -- tokens · $--.--",
-        false,
-        None::<&str>,
-    )?;
-
     // Main action items
-    let launch_item = MenuItem::with_id(app, "launch", "🚀 启动 Claude Code", true, None::<&str>)?;
+    let launch_item = MenuItem::with_id(app, "launch", "启动 Claude Code", true, None::<&str>)?;
     let open_window_item =
-        MenuItem::with_id(app, "open_window", "🏠 打开主窗口", true, None::<&str>)?;
-    let settings_item = MenuItem::with_id(app, "settings", "⚙️ 设置", true, None::<&str>)?;
-    let quit_item = MenuItem::with_id(app, "quit", "❌ 退出", true, None::<&str>)?;
+        MenuItem::with_id(app, "open_window", "打开主窗口", true, None::<&str>)?;
+    let settings_item = MenuItem::with_id(app, "settings", "设置", true, None::<&str>)?;
+    let quit_item = MenuItem::with_id(app, "quit", "退出", true, None::<&str>)?;
 
     // Build complete menu
     Menu::with_items(
@@ -325,8 +315,6 @@ fn build_tray_menu(app: &AppHandle) -> Result<Menu<tauri::Wry>, tauri::Error> {
             &env_submenu,
             &perm_submenu,
             &sessions_submenu,
-            &PredefinedMenuItem::separator(app)?,
-            &stats_item,
             &PredefinedMenuItem::separator(app)?,
             &launch_item,
             &open_window_item,
@@ -396,14 +384,33 @@ impl TrayCockpitAnchor {
     }
 }
 
+pub(crate) fn show_main_window(app: &AppHandle) {
+    if let Some(window) = app.get_window("main") {
+        let _ = window.show();
+        let _ = window.unminimize();
+        let _ = window.set_focus();
+    }
+}
+
 pub fn create_tray(app: &AppHandle) -> Result<TrayIcon, tauri::Error> {
     let menu = build_tray_menu(app)?;
 
-    TrayIconBuilder::with_id(TRAY_ID)
+    let tray = TrayIconBuilder::with_id(TRAY_ID)
         .icon(app.default_window_icon().unwrap().clone())
         .menu(&menu)
         .show_menu_on_left_click(false)
         .on_tray_icon_event(|tray, event| {
+            #[cfg(target_os = "macos")]
+            if crate::tray_native::is_active() {
+                if let TrayIconEvent::Click { button: MouseButton::Left, button_state, .. } = event {
+                    // Like every menu bar item, open on mouse down.
+                    match button_state {
+                        MouseButtonState::Down => crate::tray_native::toggle(),
+                        MouseButtonState::Up => crate::tray_native::sync_highlight(),
+                    }
+                }
+                return;
+            }
             if let TrayIconEvent::Click {
                 button: MouseButton::Left,
                 button_state: MouseButtonState::Up,
@@ -425,11 +432,7 @@ pub fn create_tray(app: &AppHandle) -> Result<TrayIcon, tauri::Error> {
                 let _ = app.emit("tray-launch-claude", ());
             }
             "open_window" => {
-                if let Some(window) = app.get_window("main") {
-                    let _ = window.show();
-                    let _ = window.unminimize();
-                    let _ = window.set_focus();
-                }
+                show_main_window(app);
             }
             "settings" => {
                 if let Some(window) = app.get_window("main") {
@@ -470,7 +473,12 @@ pub fn create_tray(app: &AppHandle) -> Result<TrayIcon, tauri::Error> {
             }
             _ => {}
         })
-        .build(app)
+        .build(app)?;
+    #[cfg(target_os = "macos")]
+    if !crate::tray_native::install(app, &tray) {
+        eprintln!("Native tray panel unavailable; using the web panel");
+    }
+    Ok(tray)
 }
 
 pub fn hide_tray_cockpit(app: &AppHandle) -> Result<(), String> {
@@ -578,6 +586,11 @@ fn toggle_tray_cockpit(app: &AppHandle, anchor: TrayCockpitAnchor) -> Result<(),
 
 #[tauri::command]
 pub fn open_tray_cockpit(app: AppHandle, x: Option<f64>, y: Option<f64>) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    if crate::tray_native::is_active() {
+        crate::tray_native::toggle();
+        return Ok(());
+    }
     if TRAY_COCKPIT_BUILDING.load(Ordering::SeqCst) {
         return Ok(());
     }

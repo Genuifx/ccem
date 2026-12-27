@@ -24,6 +24,9 @@ fn main() {
         }
         println!("cargo:rustc-env=CCEM_APPLE_SIGNING_IDENTITY={signing_identity}");
     }
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
+        build_native_tray();
+    }
     let windows_msvc = std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows")
         && std::env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc");
     let tauri_attributes = if windows_msvc {
@@ -44,5 +47,56 @@ fn main() {
         // manifest for every Windows MSVC executable, including that harness.
         println!("cargo:rustc-link-arg=/MANIFEST:EMBED");
         println!("cargo:rustc-link-arg=/MANIFESTINPUT:{}", manifest.display());
+    }
+}
+
+/// Compile the SwiftUI menu bar panel (`native/tray`) into a static library.
+///
+/// The target stays at the app's minimum macOS even though the panel itself
+/// needs macOS 14: the compiler then insists on availability checks and links
+/// newer symbols weakly, so the app still starts on older systems.
+fn build_native_tray() {
+    use std::{path::PathBuf, process::Command};
+
+    println!("cargo:rerun-if-changed=native/tray");
+    let run = |command: &mut Command| {
+        let output = command
+            .output()
+            .unwrap_or_else(|error| panic!("Xcode command line tools are required: {error}"));
+        assert!(
+            output.status.success(),
+            "{command:?} failed:\n{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        String::from_utf8_lossy(&output.stdout).trim().to_string()
+    };
+    let arch = match std::env::var("CARGO_CFG_TARGET_ARCH").as_deref() {
+        Ok("aarch64") => "arm64",
+        _ => "x86_64",
+    };
+    let sdk = run(Command::new("xcrun").args(["--sdk", "macosx", "--show-sdk-path"]));
+    let swiftc = PathBuf::from(run(Command::new("xcrun").args(["--find", "swiftc"])));
+    let out = PathBuf::from(std::env::var("OUT_DIR").expect("Cargo output directory"));
+    let mut sources: Vec<_> = std::fs::read_dir("native/tray")
+        .expect("native/tray")
+        .filter_map(|entry| Some(entry.ok()?.path()))
+        .filter(|path| path.extension().is_some_and(|extension| extension == "swift"))
+        .collect();
+    sources.sort();
+    run(Command::new(&swiftc)
+        .args(["-emit-library", "-static", "-parse-as-library", "-O", "-whole-module-optimization"])
+        .args(["-swift-version", "5", "-module-name", "CCEMTray", "-sdk", &sdk])
+        .args(["-target", &format!("{arch}-apple-macosx10.15")])
+        .args(&sources)
+        .arg("-o")
+        .arg(out.join("libccem_tray.a")));
+
+    println!("cargo:rustc-link-search=native={}", out.display());
+    println!("cargo:rustc-link-lib=static=ccem_tray");
+    // The Swift runtime ships with macOS; these are its link stubs and the
+    // small compatibility archives for older systems.
+    println!("cargo:rustc-link-search=native={sdk}/usr/lib/swift");
+    if let Some(toolchain) = swiftc.parent().and_then(|bin| bin.parent()) {
+        println!("cargo:rustc-link-search=native={}/lib/swift/macosx", toolchain.display());
     }
 }

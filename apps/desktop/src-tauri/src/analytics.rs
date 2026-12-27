@@ -1938,7 +1938,7 @@ pub async fn get_cached_usage_streak() -> Result<Option<u32>, String> {
     }).await
 }
 
-fn read_tray_usage_stats() -> Option<UsageStats> {
+pub(crate) fn read_tray_usage_stats() -> Option<UsageStats> {
     if let Some(stats) = usage_stats_memo()
         .try_lock()
         .ok()

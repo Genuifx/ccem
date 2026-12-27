@@ -436,7 +436,9 @@ Costs come from the usage records ccem can read and known model prices. Where a 
 
 ![Tray Cockpit](./screenshots/tray-cockpit.webp)
 
-A menu-bar mini dashboard showing the current env and permission mode, today's tokens and cost, an hourly or daily trend, the split by model type, active projects, upcoming cron tasks, health checks (tmux, bridge, cron, version) and quick-launch buttons.
+A native macOS menu-bar panel for the three things you check most. Type a line to message a Lead or start a session in a project, see which sessions are working or waiting for you (and answer a Lead's question on the spot), and read today's cost with an hourly or daily trend. The icon shows a dot when something needs you. Right-click it to switch the environment or permission mode.
+
+The native panel needs macOS 14 or later. Windows and older macOS versions keep the earlier dashboard panel.
 
 ## Also in the Box
 

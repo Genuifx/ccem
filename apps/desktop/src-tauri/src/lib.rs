@@ -81,6 +81,8 @@ mod updater_replacement_smoke;
 
 mod tmux;
 mod tray;
+#[cfg(target_os = "macos")]
+mod tray_native;
 mod unified_runtime;
 mod unified_session;
 mod user_prompt_display;
@@ -1714,6 +1716,20 @@ fn reject_native_browser_activation(
         return Err("Browser activation is restricted to the trusted main window.".to_string());
     }
     native_state.reject_browser_activation(&runtime_id, &request_id, &reason)
+}
+
+/// `send_native_session_input` for in-app callers with plain text (the tray).
+#[cfg(target_os = "macos")]
+pub(crate) fn send_user_input(app: &tauri::AppHandle, runtime_id: &str, text: &str) -> Result<(), String> {
+    let native_state = app.state::<Arc<NativeRuntimeManager>>();
+    {
+        let mutations = app.state::<Arc<config::EnvironmentMutationCoordinator>>();
+        let _mutation_guard = mutations.lock()?;
+        native_state.send_user_message(app, runtime_id, text, None, None, None, None)?;
+    }
+    lead::settle_asks_on_user_reply(app, runtime_id, text);
+    native_state.note_user_followup(app, runtime_id);
+    Ok(())
 }
 
 #[tauri::command]
