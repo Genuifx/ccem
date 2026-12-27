@@ -48,7 +48,9 @@ mockWindows('main');
 const windowActions: unknown[] = [];
 Object.assign(window, { windowActions });
 mockIPC(async (command, args) => {
-  if (command === 'get_tray_runtime_snapshot') return { sessions: [], cronTasks: [], theme: 'dark' };
+  if (command === 'get_tray_runtime_snapshot') {
+    return { sessions: [], cronTasks: [], theme: query.has('light') ? 'light' : 'dark' };
+  }
   if (command === 'get_tray_usage_stats') return usageStats;
   if (command === 'get_usage_stats' && query.has('tray')) {
     document.body.dataset.refreshing = 'true';

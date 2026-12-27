@@ -535,9 +535,8 @@ test('composer controls narrow and compact thresholds preserve model identity ac
       false,
       'model label must not collapse from window-width media queries',
     );
-    assert.equal(
-      spanByText(container, 'YOLO'),
-      null,
+    assert.ok(
+      spanByText(container, 'YOLO') === null,
       'permission trigger must stay icon-only without visible YOLO text',
     );
     const permTrigger = container.querySelector('[data-testid="composer-permission-trigger"]');

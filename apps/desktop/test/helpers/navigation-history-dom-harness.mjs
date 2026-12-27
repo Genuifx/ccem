@@ -69,6 +69,7 @@ function createMockBackend() {
     archiveOverlay: [],
     detailsByKey: new Map(),
     projectTreeRenders: 0,
+    creations: [],
     listNativeCalls: 0,
     overviewLimits: [],
     nextListNativeGate: null,
@@ -208,6 +209,7 @@ const stubs = {
       preflightCodexModelMigration: async () => ({ required: false }),
       createNativeSession: async (params) => {
         const b = globalThis.__testBackend();
+        b.creations.push(params);
         if (b.nextCreateNativeGate) {
           const gate = b.nextCreateNativeGate;
           b.nextCreateNativeGate = null;
@@ -320,7 +322,11 @@ const stubs = {
   '@/components/ClaudeRuntimeSettings': 'export const ClaudeRuntimeRequiredDialog = () => null;',
   '@/components/AgyRuntimeCard': 'export const AgyAuthRequiredDialog = () => null;',
   '@/components/workspace/RemoteAccessEntry': 'export const RemoteAccessEntry = () => null;',
-  '@/components/workspace/LazyWorkspaceReviewPopover': 'export const LazyWorkspaceReviewPopover = () => null;',
+  '@/components/workspace/LazyWorkspaceReviewPopover': `
+    export function LazyWorkspaceReviewPopover({ isOpen, model }) {
+      return isOpen ? <output data-testid="review-todos">{model.todos.map(todo => todo.text).join(',')}</output> : null;
+    }
+  `,
   '@/components/workspace/WorkspaceCodexModelMigrationDialog': 'export const WorkspaceCodexModelMigrationDialog = () => null;',
   '@/components/workspace/WorkspaceForkDialog': 'export const WorkspaceForkDialog = () => null; export const getWorkspaceForkTurnPreview = () => "";',
   '@/components/workspace/WorkspaceGlobalSearch': 'export const WorkspaceGlobalSearch = () => null;',

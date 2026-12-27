@@ -21,16 +21,23 @@ function missing(node) {
   return node.kind === ts.SyntaxKind.NullKeyword || (ts.isIdentifier(node) && node.text === 'undefined');
 }
 
-export function comparesDomNodes(node, file) {
+export function comparesDomNodes(node, file, initializer = value => value) {
   if (!ts.isCallExpression(node) || !ts.isPropertyAccessExpression(node.expression)
       || !comparisons.has(node.expression.name.text) || node.arguments.length < 2) return false;
   const [left, right] = node.arguments;
   const target = node.expression.expression.getText(file);
   if (target !== 'assert' && target !== 'assert.strict') return false;
-  if (domReference(left) || domReference(right)) return true;
-  // A failed absence check can expose an entire tree even when the selector
-  // is hidden behind a local variable or an imported component finder.
-  if (!missing(left) && !missing(right)) return false;
-  return /-dom\.test\.[cm]?js$/.test(file.fileName) || file.statements.some(s =>
+  const a = initializer(left);
+  const b = initializer(right);
+  if (domReference(a) || domReference(b)) return true;
+  // A failed absence or identity check can expose an entire tree even
+  // behind an imported component finder such as const draft = findInput().
+  const domTest = /-dom\.test\.[cm]?js$/.test(file.fileName) || file.statements.some(s =>
     ts.isImportDeclaration(s) && s.moduleSpecifier.text === 'jsdom');
+  if (!domTest) return false;
+  if (missing(left) || missing(right)) return true;
+  // Restrict this to identical lookups, so reusing a pure data helper with
+  // different arguments remains a normal value comparison.
+  return (ts.isCallExpression(a) || ts.isElementAccessExpression(a))
+    && a.kind === b.kind && a.getText(file) === b.getText(file);
 }

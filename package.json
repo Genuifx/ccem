@@ -35,7 +35,7 @@
     "check:lint": "oxlint --deny-warnings apps/desktop/src apps/mobile-web/src apps/cli/src packages/core/src packages/native-runtime-helper/src packages/relay-protocol/src server",
     "check:ipc": "node scripts/ci/check-tauri-invocations.mjs",
     "test:ci": "node scripts/ci/run-node-tests.mjs scripts/ci/*.test.mjs apps/desktop/src-tauri/resources/*.test.cjs",
-    "test:gateway": "python3 -B scripts/hermes/test-gateway-host.py && python3 -B scripts/hermes/test_probe_compatibility.py && python3 -B scripts/hermes/test_feishu_onboarding.py && python3 -B scripts/hermes/test_telegram_onboarding.py",
+    "test:gateway": "python3 -B scripts/hermes/test-gateway-host.py && python3 -B scripts/hermes/test_probe_compatibility.py && python3 -B scripts/hermes/test_ccem_gateway_onboarding.py SetupTests HostTests && python3 -B scripts/hermes/test_feishu_onboarding.py && python3 -B scripts/hermes/test_telegram_onboarding.py",
     "test:browser": "pnpm --filter @ccem/desktop exec node ../../scripts/ci/run-node-tests.mjs test/layout-regressions.browser.mjs",
     "check:regressions": "pnpm --filter @ccem/core build && pnpm check:types && pnpm check:lint && pnpm check:ipc && pnpm check:i18n && pnpm check:workflow-yaml && pnpm check:release-version && pnpm check:npm-publish-metadata && pnpm --filter ccem build && pnpm test:ci",
     "check:all": "pnpm check:file-size && pnpm check:tauri-versions && pnpm check:browser-runtime-manifests && pnpm check:regressions && pnpm test:gateway",

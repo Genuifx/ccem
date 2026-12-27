@@ -47,7 +47,7 @@ function scriptErrors(files) {
       errors.push(`${path.relative(root, file.fileName)}:${line + 1} ${message}`);
     }
     function visit(node) {
-      if (comparesDomNodes(node, file)) {
+      if (comparesDomNodes(node, file, initializer)) {
         report(node, 'Use assert.ok(actual === expected) to avoid formatting a DOM tree on failure.');
       }
       if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword
@@ -98,6 +98,21 @@ test('DOM lint rejects direct node comparisons but permits identity checks and s
     const results = ast.statements.filter(ts.isExpressionStatement).map(s => comparesDomNodes(s.expression, ast));
     assert.deepEqual(results, [banned, banned, false]);
   }
+});
+
+test('DOM lint follows a saved selector and a finder across rerenders', async t => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'ccem-dom-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const file = path.join(dir, 'sample-dom.test.mjs');
+  await writeFile(file, [
+    'const before = lookup("input");',
+    'const node = document.querySelector(".item");',
+    'assert.equal(lookup("input"), before);',
+    'assert.equal(after, node);',
+    'assert.ok(lookup("input") === before);',
+    'assert.equal(node.title, "new");',
+  ].join('\n'));
+  assert.deepEqual(scriptErrors([file]).map(error => error.match(/:(\d+) Use/)[1]), ['3', '4']);
 });
 
 test('path lint separates filesystem values from web and module URLs', async (t) => {

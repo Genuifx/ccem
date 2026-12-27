@@ -603,7 +603,7 @@ test('ProjectTree applies a generated live title while its precomputed history n
   assert.equal(before.querySelector('[data-title-current]').textContent, '原始用户请求');
   mounted.render({ ...props, liveEntries: [{ ...entry, session: { ...entry.session, display_title: '生成的短标题', display_title_revision: 2 } }] });
   const after = rowsWithKey(container, 'claude:title-provider')[0];
-  assert.equal(after, before, 'title changes must preserve the existing row DOM');
+  assert.ok(after === before, 'title changes must preserve the existing row DOM');
   assert.equal(after.querySelector('[data-title-current]').textContent, '生成的短标题');
   mounted.click(after);
   assert.equal(selected.at(-1).display, '生成的短标题');

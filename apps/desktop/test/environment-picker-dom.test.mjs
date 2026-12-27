@@ -168,7 +168,7 @@ test('picking, previewing and searching in the real composer menu', async () => 
   assert.match(node.textContent, /Copilot/);
   await act(async () => row('claude-fable-5').focus());
   await settle(120);
-  assert.equal(panel(), node, 'same container slides between models');
+  assert.ok(panel() === node, 'same container slides between models');
   assert.match(panel().textContent, /Fable East.*Fable West/);
 
   // Radix re-attaches the menu ref when focus returns from the search field;

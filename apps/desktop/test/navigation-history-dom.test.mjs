@@ -510,6 +510,71 @@ test('typing in an existing draft does not rerender the project tree for each ch
   typeInto(input, '');
 });
 
+test('cron submission keeps invalid input and clears the accepted request on return to compose', async t => {
+  resetHarness();
+  const unmount = mountApp(query('#root'));
+  t.after(async () => { unmount(); await settle(); });
+  await settle();
+  click('[data-testid="tree-new-session"]');
+  await settle();
+  const field = '[data-testid="compose-composer-input"]';
+  const submit = '[data-testid="compose-composer-submit"]';
+  typeInto(field, '/ccem-cron');
+  click(submit);
+  await settle();
+  assert.equal(backend.creations.length, 0);
+  assert.equal(query(field).value, '/ccem-cron');
+  typeInto(field, '/ccem-cron daily summary');
+  click(submit);
+  await settle();
+  assert.equal(backend.creations.length, 1);
+  assert.match(backend.creations[0].initialPrompt, /daily summary/);
+  assert.equal(backend.creations[0].useSharedMemory, false);
+  click('[data-testid="nav-history-back"]');
+  await settle();
+  assert.equal(query(field).value, '');
+});
+
+test('a native history todo stays with its session during navigation', async t => {
+  resetHarness();
+  const at = '2026-12-19T10:00:00Z';
+  backend.nativeSessions = [{
+    runtime_id: 'native-failed', project_dir: '/repo/a', provider: 'claude',
+    display_title: 'Worker', provider_session_id: null, last_event_seq: 2, status: 'error',
+    is_active: false, updated_at: at, created_at: at,
+  }];
+  backend.nativeReplay = id => ({
+    events: [
+      { runtime_id: id, seq: 1, occurred_at: at, payload: {
+        type: 'tool_use_started', tool_use_id: 'todo-1', raw_name: 'TodoWrite', input_summary: '',
+        category: { category: 'task_mgmt', raw_name: 'TodoWrite' }, needs_response: false,
+        todo_snapshot: { version: 1, provider: 'claude', source: 'TodoWrite', revision: 1,
+          items: [{ id: 'task', text: 'worker draft', status: 'pending' }] },
+      } },
+      { runtime_id: id, seq: 2, occurred_at: at, payload: { type: 'lifecycle', stage: 'error', detail: 'stopped' } },
+    ],
+    oldest_available_seq: 1, newest_available_seq: 2, snapshot_newest_seq: 2,
+    has_more: false, next_cursor: 2, source_available: true, gap_detected: false,
+  });
+  const unmount = mountApp(query('#root'));
+  t.after(async () => { unmount(); await settle(); });
+  await settle();
+  navMenuTo('history');
+  await settle();
+  click('[data-testid="receipt-source"]');
+  await settle();
+  const review = '[data-ccem-workspace-review-trigger]';
+  const tasks = '[data-testid="review-todos"]';
+  click(review);
+  await settle();
+  assert.equal(query(tasks).textContent, 'worker draft');
+  click('[data-testid="tree-new-session"]');
+  await settle();
+  click(review);
+  await settle();
+  assert.equal(query(tasks).textContent, '');
+});
+
 test('WorkspaceSplitHistoryPane enforces read-only view when archived', async (t) => {
   const session = {
     id: 'arch-split-1',

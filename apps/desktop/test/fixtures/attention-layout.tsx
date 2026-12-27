@@ -3,6 +3,7 @@ import React, { useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { mockIPC, mockWindows } from '@tauri-apps/api/mocks';
 import { WorkspaceNativeSessionView } from '../../src/components/workspace/WorkspaceNativeSessionView';
+import { WorkspaceStatusStrip } from '../../src/components/workspace/WorkspaceStatusStrip';
 import { LocaleProvider } from '../../src/locales';
 import { TooltipProvider } from '../../src/components/ui/tooltip';
 import type { NativeSessionSummary, SessionEventRecord } from '../../src/lib/tauri-ipc';
@@ -57,10 +58,12 @@ function Fixture() {
     background_tasks: hasRegular ? [{ task_id: 'fixture-task', description: '后台任务布局验证', status: 'running', started_at: timestamp, updated_at: timestamp }] : [],
   };
   return <LocaleProvider><TooltipProvider><main className="flex h-screen flex-col bg-background text-foreground">
+    {new URLSearchParams(location.search).has('review') ?
+      <WorkspaceStatusStrip onNavigate={() => {}} onOpenSearch={() => {}} /> :
     <nav className="relative z-50 flex shrink-0 gap-4 border-b bg-background p-2">
       {['none', 'regular', 'plan', 'mixed', 'crowded'].map((name) => <button key={name} data-scenario={name} onClick={() => setScenario(name)}>{name}</button>)}
       <span>合成数据 · 实际 WorkspaceNativeSessionView</span>
-    </nav>
+    </nav>}
     <div className="min-h-0 flex-1"><WorkspaceNativeSessionView key={scenario} session={session} onSessionUpdate={() => {}} onStartNew={() => {}} /></div>
   </main></TooltipProvider></LocaleProvider>;
 }

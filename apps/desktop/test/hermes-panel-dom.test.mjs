@@ -1634,7 +1634,7 @@ test('connection management opens in a focused drawer and Escape restores its li
   assert.ok(row.textContent.includes(source.accountRef.slice(-8)));
   const details = await openDetails();
   assert.ok(document.activeElement === details.querySelector('h2'));
-  assert.equal(card(), row, 'opening details leaves the list DOM stable');
+  assert.ok(card() === row, 'opening details leaves the list DOM stable');
   assert.equal(container.querySelectorAll('[data-hermes-drawer]').length, 1);
   assert.equal(actions().length, 0);
   await harness.act(async () => { document.activeElement.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); });

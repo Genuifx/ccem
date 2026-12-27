@@ -3916,6 +3916,22 @@ mod tests {
     }
 
     #[test]
+    fn weekly_buckets_change_on_monday_in_the_calendar_year() {
+        // Keep these independent of the formatter used for aggregation. The
+        // desktop chart also treats the partial week containing Jan 1 as W01.
+        for (year, month, day, expected) in [
+            (2026, 1, 1, "2026-W01"),
+            (2026, 1, 4, "2026-W01"),
+            (2026, 1, 5, "2026-W02"),
+            (2026, 5, 31, "2026-W22"),
+            (2026, 6, 1, "2026-W23"),
+        ] {
+            let date = chrono::NaiveDate::from_ymd_opt(year, month, day).unwrap();
+            assert_eq!(format_week_bucket(date), expected, "{date}");
+        }
+    }
+
+    #[test]
     fn test_model_breakdown_groups_and_trims_visible_buckets() {
         let cache = build_cache(
             vec![

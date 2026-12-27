@@ -114,16 +114,21 @@ test('expanding a project paginates sessions and reports progress beside load mo
 });
 
 test('the tray is opaque and ready even with a stalled usage refresh', async t => {
-  const page = await browser.open(t, 'layout-regressions?tray', 480, 740);
-  await page.locator('body[data-ready="true"][data-refreshing="true"]').waitFor();
-  const panel = page.locator('.tray-cockpit-panel');
-  await reachable(panel);
-  const backgrounds = await panel.evaluate(el => [false, true].map(light => {
-    document.documentElement.classList.toggle('light', light);
-    return getComputedStyle(el).backgroundColor;
-  }));
-  for (const color of backgrounds) assert.match(color, /^rgb\(\d+, \d+, \d+\)$/);
-  assert.notEqual(...backgrounds);
+  for (const theme of ['dark', 'light']) {
+    const page = await browser.open(t, 'layout-regressions?tray&' + theme, 480, 740);
+    await page.locator('body[data-ready="true"][data-refreshing="true"]').waitFor();
+    const panel = page.locator('.tray-cockpit-panel');
+    await reachable(panel);
+    const style = await panel.evaluate(el => ({
+      light: document.documentElement.classList.contains('light'),
+      background: getComputedStyle(el).backgroundColor,
+      token: getComputedStyle(el).getPropertyValue('--tray-bg').trim(),
+    }));
+    assert.equal(style.light, theme === 'light', JSON.stringify(style));
+    const rgb = /^rgb\((\d+), (\d+), (\d+)\)$/.exec(style.background);
+    assert.ok(rgb, 'opaque background expected, got ' + JSON.stringify(style));
+    assert.equal(rgb.slice(1).every(channel => Number(channel) > 127), style.light, JSON.stringify(style));
+  }
 });
 
 test('the streak chart shows all seven dates inside its popup and the chart palette resolves', async t => {
@@ -373,6 +378,24 @@ test('a long question and queued messages keep separate, usable actions', async 
     const { answers, removed } = window.composerScrollFixture;
     return [answers, removed];
   }), [1, ['queue-2']]);
+});
+
+test('review stays open while editing a draft and closing it leaves the draft intact', async t => {
+  const page = await browser.open(t, 'attention-layout?review', 1120, 840);
+  await page.getByText('Transcript 第 40 行', { exact: false }).waitFor();
+  const trigger = page.locator('[data-ccem-workspace-review-trigger]');
+  const editor = page.locator('[contenteditable="true"]');
+  await trigger.click();
+  const close = button(page, zh.workspace.reviewClose);
+  await close.waitFor();
+  await editor.click();
+  await page.keyboard.insertText('draft while reviewing');
+  await reachable(close);
+  assert.equal(await trigger.getAttribute('aria-expanded'), 'true');
+  await close.click();
+  await close.waitFor({ state: 'hidden' });
+  assert.equal(await trigger.getAttribute('aria-expanded'), 'false');
+  assert.match(await editor.innerText(), /draft while reviewing/);
 });
 
 test('external actions stay open across the hover gap and dismiss on exit or Escape', async t => {
