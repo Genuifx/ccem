@@ -169,3 +169,113 @@ expr(*case(563, pet), 'pending.filter(|item| item.epoch == current_epoch)', 'pen
 edit(*case(565, pet), '.is_none_or(|session| session.session_id != expected_id)',
      '.is_none_or(|session| !#FAULT# && session.session_id != expected_id)')
 at(*case(580), 'redact_headers', 'return headers.clone();')
+
+# The peer closes a partial request after the deadline, so removing timeout
+# handling yields an explicit EOF failure rather than a hung test.
+at(*case(218), "read_with_deadline", "return stream.read(buf).map_err(|e| e.to_string());")
+at(*case(238, test="test_write_opencode_secret_env_file_creates_0600_export_snippet"),
+   "split_opencode_secret_env", "return Ok((env_vars, None));")
+at(*case(248), "force_kill_stopped_handle", "return Ok(false);")
+edit(*case(255), '''if let Err(error) = self.append_lifecycle_event(
+                runtime_id,
+                "stop_force_killed",''',
+     '''if !#FAULT# { if let Err(error) = self.append_lifecycle_event(
+                runtime_id,
+                "stop_force_killed",''')
+edit(*case(255), '''                    handle.generation
+                ),
+            ) {
+                errors.push(error);
+            }
+            if let Err(error) = self.update_record''',
+     '''                    handle.generation
+                ),
+            ) {
+                errors.push(error);
+            } }
+            if let Err(error) = self.update_record''')
+expr(*case(257), '(anchor_center_x - TRAY_COCKPIT_PANEL_WIDTH / 2.0)\n        .clamp(panel_min_x, panel_max_x.max(panel_min_x))',
+     'anchor_center_x - TRAY_COCKPIT_PANEL_WIDTH / 2.0')
+remove(*case(260), 'supplement_claude_history_from_projects(projects_dir, &mut session_map, project_scan_limit)?;')
+at(*case(272, "browser/tools"), "build_eval_json_script",
+   r'''return Ok(format!("JSON.stringify(eval({:?}))", expression));''')
+at(*case(283), "prepare_initial_agent_tool_route_locked",
+   'return self.registry.bind_workspace(&route.requested_session_id, workspace_dir);')
+
+from rust import SOURCE
+
+
+def block(file, start, end):
+    src = (SOURCE / (file + ".rs")).read_text()
+    begin = src.index(start)
+    return src[begin:src.index(end, begin) + len(end)]
+
+
+tail = block("native_event_log", 'r#"WITH tail AS (\n                     SELECT MIN(seq)', 'ORDER BY seq ASC"#')
+expr(*case(286, "native_event_log"), tail, tail.replace(
+    'WHERE runtime_id = ?1 AND seq < (SELECT start FROM tail)\n                       AND payload_json LIKE',
+    'WHERE runtime_id = ?1\n                       AND payload_json LIKE'))
+
+# Restore the shared capture itself. The real two-thread barrier and both
+# per-thread assertions stay unchanged.
+edit(*case(318), 'fn clear_terminal_launches() {',
+     '''static SHARED_LAUNCHES: std::sync::Mutex<Vec<TerminalLaunchInvocation>> =
+         std::sync::Mutex::new(Vec::new());
+     #[cfg(test)]
+     fn clear_terminal_launches() {
+         if #FAULT# { SHARED_LAUNCHES.lock().unwrap().clear(); return; }''')
+at(*case(318), 'take_terminal_launches',
+   'return std::mem::take(&mut *SHARED_LAUNCHES.lock().unwrap());')
+capture = block(n, "TERMINAL_LAUNCHES.with(|launches| {", "\n    });")
+edit(*case(318), capture, '''if #FAULT# { ''' + capture.split("\n", 1)[1].rsplit("\n", 1)[0].replace(
+     'launches.borrow_mut()', 'SHARED_LAUNCHES.lock().unwrap()') + ' } else { ' + capture + ' }')
+at(*case(325), "log_path",
+   'return dirs::home_dir().unwrap().join(".ccem/desktop-session-launch.log");')
+at(*case(341), 'runtime_child_is_owned', 'return false;')
+at(*case(342), 'native_sidecar_command_matches', 'return false;')
+expr(*case(343, 'analytics_claude_profiles'), 'collect_claude_jsonl_dir(&project.path(), 0, 3, &mut files)',
+     'collect_claude_jsonl_dir(&project.path(), 0, 0, &mut files)')
+expr(*case(345), 'message.id.filter(|value| !value.is_empty())', 'None')
+
+expr(*case(371, "browser/login/cdp/semantics/target_events"),
+     'Instant::now() + AUTO_ATTACHED_WORKER_RESUME_TIMEOUT',
+     'Instant::now() + Duration::from_millis(300)')
+prompt_enum = '''#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum SessionEventPayload {'''
+edit(*case(377), prompt_enum,
+     'fn skip_user_prompt_id(id: &Option<String>) -> bool { #FAULT# || id.is_none() }\n' + prompt_enum)
+edit(*case(377), '        #[serde(default, skip_serializing_if = "Option::is_none")]\n        client_message_id: Option<String>,',
+     '        #[serde(default, skip_serializing_if = "skip_user_prompt_id")]\n        client_message_id: Option<String>,')
+edit(*case(378, 'native_input_queue', 'pending_messages_freeze_into_one_ordered_dispatch_batch'),
+     '&& tail.merge_fence.as_deref() == Some(merge_fence)',
+     '&& !#FAULT# && tail.merge_fence.as_deref() == Some(merge_fence)')
+at(*case(380, 'native_input_queue'), 'cancel_pending', 'return NativeInputCancelOutcome::NotFound;')
+at(*case(405), 'claude_permission_change_requires_delivery_first', 'return false;')
+edit(*case(408), 'Some(cached) if cached.stamp == before => cached,',
+     'Some(cached) if !#FAULT# && cached.stamp == before => cached,')
+remove(*case(409), 'self.retired_documents.push_back(document_id);')
+at(*case(420, 'browser/login/surface_commands'), 'reset', 'return;')
+# Restore the obsolete requirement that the running process and the on-disk
+# bundle still have the same code directory hash during an update.
+check = 'verify_adhoc_bundle_inspection(&String::from_utf8_lossy(&inspection.stderr))?;'
+edit(*case(428, 'browser/login/cef/bootstrap'), check, check + '''
+    if #FAULT# {
+        let process = Command::new("/usr/bin/codesign")
+            .args(["--display", "--verbose=4", &format!("+{}", std::process::id())])
+            .output().map_err(|e| e.to_string())?;
+        let hash = |text: &[u8]| String::from_utf8_lossy(text).lines()
+            .find_map(|s| s.strip_prefix("CDHash=")).map(str::to_owned);
+        if hash(&process.stderr) != hash(&inspection.stderr) {
+            return Err("Running image and installed bundle have different CDHash".into());
+        }
+    }''')
+edit(*case(431), 'Err(error) => {\n                    first_error.get_or_insert(error);',
+     '''Err(error) => {
+                    if #FAULT# { self.state()?.frontend_hides.confirmed_visibility(&surface_id); }
+                    first_error.get_or_insert(error);''')
+at(*case(435), 'finalize_failed_delivery_uncertain', 'return;')
+edit(*case(443, 'hermes_bridge/conversation'), 'Some("native") => "native",',
+     'Some("native") if !#FAULT# => "native",')
+at(*case(446, test="only_exact_release_origin_can_follow_to_the_signed_cdn_url"),
+   "allowed_redirect", "return false;")

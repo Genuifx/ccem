@@ -3046,10 +3046,17 @@ mod tests {
         let secret_json =
             "{\"provider\":{\"anthropic\":{\"options\":{\"apiKey\":\"sk-test-LEAK-CANARY\"}}}}";
 
-        let path = write_opencode_secret_env_file(&session_id, secret_json)
-            .expect("secret env file should be written");
+        let env = HashMap::from([(OPENCODE_CONFIG_CONTENT_KEY.to_owned(), secret_json.to_owned())]);
+        let (remaining, secret_file) =
+            split_opencode_secret_env(env, &session_id).expect("split launch environment");
+        assert!(!remaining.contains_key(OPENCODE_CONFIG_CONTENT_KEY));
+        let path = PathBuf::from(secret_file.expect("secret env file should be written"));
         // Ensure the test file is removed even if an assert below panics.
         let _cleanup = RemoveOnDrop(Some(path.clone()));
+        let command = build_opencode_shell_command(
+            &remaining, "/tmp", &session_id, None, path.to_str(),
+        );
+        assert!(!command.contains("sk-test-LEAK-CANARY"));
 
         let on_disk = std::fs::read_to_string(&path).expect("file should be readable by owner");
         assert!(

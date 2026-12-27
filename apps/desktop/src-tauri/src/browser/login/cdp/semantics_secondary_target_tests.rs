@@ -245,7 +245,7 @@ fn auto_attached_service_worker_allows_bounded_cold_start_latency() {
                 session_id: None,
             },
         )
-        .unwrap();
+        .expect("worker resume must allow a bounded cold start");
     responder.join().unwrap();
 
     let command = output

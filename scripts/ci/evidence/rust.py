@@ -10,6 +10,8 @@ from evidence import BY_HASH, CASES, ROOT, digest, record
 CRATE = ROOT / "apps/desktop/src-tauri"
 SOURCE = CRATE / "src"
 texts, variants = {}, {}
+OBSERVER_PROBE = 1000  # Outside the frozen ledger. Never counted.
+BRIDGE = "browser/login/cef/devtools_bridge.rs"
 
 
 def edit(commit, test, file, old, new, count=1):
@@ -47,6 +49,11 @@ def build(root):
     import rust_cases  # register the reviewed changes
     for file, src in texts.items():
         (SOURCE / (file + ".rs")).write_text(src)
+    bridge = SOURCE / BRIDGE
+    close = "self.closed.store(true, Ordering::Release);"
+    src = bridge.read_text()
+    assert src.count(close) == 1
+    bridge.write_text(src.replace(close, f"if !crate::evidence_variant({OBSERVER_PROBE}) {{ {close} }}"))
     # The fixture which launches a child with env_clear() must see the same switch.
     # No test source is changed, even for tests that spawn the same test binary.
     with open(SOURCE / "lib.rs", "a") as lib:
@@ -99,6 +106,15 @@ def run():
         binary = build(root)
         names = [r[:-6] for r in sp.check_output([binary, "--list"], cwd=CRATE, text=True).splitlines()
                  if r.endswith(": test")]
+        observer, = [name for name in names if name.endswith(
+            "::closing_an_observer_unblocks_its_exact_reader_while_the_sender_is_retained")]
+        for _ in range(12):
+            assert exercise(binary, observer, root, 0)[:2] == (0, True)
+        status, active, failures = exercise(binary, observer, root, OBSERVER_PROBE)
+        assert status == 101 and active and any(
+            file == "src/" + BRIDGE and "must wake its retained reader" in
+            (CRATE / file).read_text().splitlines()[line - 1] for file, line, _ in failures)
+        print("CEF close passed 12 controls and rejected the missing close signal (outside ledger).", flush=True)
         for i, (short, patches) in sorted(variants.items()):
             matches = [n for n in names if n == short or n.endswith("::" + short)]
             if len(matches) != 1:
@@ -116,6 +132,8 @@ def run():
                 expected = {
                     150: '.expect("queue pending handoff")',
                     230: '.expect("sessions file")',
+                    283: '.expect("prepare first native Agent browser tool")',
+                    371: '.expect("worker resume must allow a bounded cold start")',
                 }.get(i)
                 return expected and expected in (CRATE / file).read_text().splitlines()[line - 1]
             detected = passed and active and bad == 101 and any(assertion(loc) for loc in locations)
