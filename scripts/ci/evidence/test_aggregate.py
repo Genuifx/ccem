@@ -47,9 +47,11 @@ class HistoricalRateTests(unittest.TestCase):
                 self.assertFalse(detected({**SAMPLE, **change}))
 
     def test_browser_requires_a_frame_and_assertion(self):
-        row = dict(SAMPLE, method="browser-fault", patch="a" * 64, line=12,
+        row = dict(SAMPLE, method="browser-fault", patch="a" * 64, line=12, control_runs=1,
                    positive="pass", diagnostic="assert:ok")
         self.assertTrue(detected(row))
+        self.assertFalse(detected(dict(row, id=338)))
+        self.assertTrue(detected(dict(row, id=338, control_runs=5)))
         self.assertFalse(detected(dict(row, line=None)))
         self.assertFalse(detected(dict(row, diagnostic="timeout")))
 

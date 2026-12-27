@@ -246,19 +246,23 @@ test('router profiles sit beside default bindings on wide windows and remain edi
   assert.ok((await profiles.boundingBox()).y > (await defaults.boundingBox()).y + left.height);
   const create = button(page, zh.environments.routerFromTemplate);
   await create.scrollIntoViewIfNeeded();
-  await reachable(create);
-  await create.click();
   const dialog = page.getByRole('dialog', { name: zh.router.templateTitle });
-  await dialog.waitFor();
-  await page.keyboard.press('Escape');
-  await dialog.waitFor({ state: 'hidden' });
-  // The backdrop finishes its exit separately from the dialog.
-  await waitForPopup(page, create);
-  await reachable(create);
-  await create.click();
-  await dialog.waitFor();
-  await page.keyboard.press('Escape');
-  await dialog.waitFor({ state: 'hidden' });
+  const binding = dialog.getByRole('combobox', { name: zh.router.templateBindingKey, exact: true });
+  // Exercise both the initial edit and a fresh draft after dismissal. The
+  // portal can be visible before the draft reset and keyboard focus settle.
+  for (let opening = 0; opening < 2; opening++) {
+    await reachable(create);
+    await create.click();
+    await dialog.getByRole('radio', { name: zh.router.templateBudget, checked: true }).waitFor();
+    assert.equal(await binding.count(), 0, 'a new draft must start without a specialty binding');
+    await dialog.getByText(zh.router.templateSpecialty, { exact: true }).click();
+    await binding.waitFor();
+    await page.waitForFunction(el => el.contains(document.activeElement), await dialog.elementHandle());
+    await page.keyboard.press('Escape');
+    await dialog.waitFor({ state: 'detached' });
+    // The backdrop finishes its exit separately from the dialog.
+    await waitForPopup(page, create);
+  }
 });
 
 test('active temporary tasks scroll with the other project rows and remain selectable', async t => {

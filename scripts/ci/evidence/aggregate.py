@@ -6,7 +6,7 @@ import os
 from pathlib import Path
 import re
 import advisories
-from evidence import ATTEMPT, CASES, HERE, OUT, RUN, SHA, digest, git
+from evidence import ATTEMPT, BROWSER_CONTROLS, CASES, HERE, OUT, RUN, SHA, digest, git
 
 LEDGER_BLOB = "2e164980bf14534a83fe4687c2fc3cee5e355d10"
 MINIMUM = (len(CASES) * 9 + 9) // 10
@@ -112,6 +112,8 @@ def detected(row):
                 and any(value.startswith("assert:") and row["head_tests"].get(name) == "pass"
                         for name, value in row["diagnostic"].items()))
     if kind in METHODS["node"] | METHODS["browser"]:
+        if kind in METHODS["browser"] and row.get("control_runs") != BROWSER_CONTROLS.get(row["id"], 1):
+            return False
         return (hashed(row["patch"]) and hashed(row["test_sha256"]) and bool(row["paths"])
                 and same_test(row) and test_frame(row))
     if kind == "rust-fault":

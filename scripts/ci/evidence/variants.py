@@ -5,7 +5,7 @@ from pathlib import Path
 import re
 import subprocess as sp
 import tempfile
-from evidence import CASES, HERE, LANE, ROOT, SHA, digest, git, record
+from evidence import BROWSER_CONTROLS, CASES, HERE, LANE, ROOT, SHA, digest, git, record
 from pairs import materialize
 from sandbox import compare, production, tap, tree
 
@@ -72,9 +72,17 @@ def run_browser(i, file, title, changes, method, controls):
     test_path = ROOT / file
     test_digest = digest(test_path.read_bytes())
     rel = str(Path(file).relative_to("apps/desktop"))
-    if (file, title) not in controls:
-        controls[file, title] = browser(rel, title)
-    ok, check, control_line = controls[file, title]
+    required = BROWSER_CONTROLS.get(i, 1)
+    key = file, title, required
+    if key not in controls:
+        # These popup interactions have previously failed intermittently.
+        # Use fresh Chromium processes. Stop on the first failure, never retry it.
+        for sample in range(1, required + 1):
+            ok, check, control_line = browser(rel, title)
+            if ok or check != "pass":
+                break
+        controls[key] = ok, check, control_line, sample
+    ok, check, control_line, sample = controls[key]
     try:
         modify(ROOT, changes)
         assert digest(test_path.read_bytes()) == test_digest
@@ -84,7 +92,7 @@ def run_browser(i, file, title, changes, method, controls):
             (ROOT / path).write_bytes(content)
     matched = check == "pass" and diagnostic.startswith("assert:")
     return ok, bad, matched, dict(test_sha256=test_digest, positive=check, control_line=control_line,
-                                  diagnostic=diagnostic, line=line)
+                                  control_runs=sample, diagnostic=diagnostic, line=line)
 
 
 def run():

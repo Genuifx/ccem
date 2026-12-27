@@ -18,6 +18,7 @@ LANE = os.environ["LANE"]
 RUN = os.environ["GITHUB_RUN_ID"]
 SHA = os.environ["GITHUB_SHA"]
 ATTEMPT = os.environ["GITHUB_RUN_ATTEMPT"]
+BROWSER_CONTROLS = {201: 5, 338: 5}
 with open("docs/ci-regressions.tsv", encoding="utf8") as src:
     LEDGER = {int(r["id"]): r for r in csv.DictReader(src, delimiter="\t")}
 CASES = {i: row for i, row in LEDGER.items() if row["evidence"] != "excluded"}
