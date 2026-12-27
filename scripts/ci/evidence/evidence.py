@@ -57,3 +57,7 @@ def finish():
     print(f"{LANE} — {hits}/{len(rows)} matched negative comparisons")
     with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf8") as out:
         print(f"### {LANE}\n\n{hits}/{len(rows)} observed rejections with a passing control.", file=out)
+    expected = set(map(int, os.environ["CASE_IDS"].split(",")))
+    if seen != expected or hits != len(rows):
+        raise ValueError(f"{LANE}: missing or unexpected {sorted(seen ^ expected)}, "
+                         f"not caught {sorted(r['id'] for r in rows if not r['caught'])}")

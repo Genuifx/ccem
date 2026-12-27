@@ -144,7 +144,8 @@ def run():
                     531: 'verify_package(&launch, &manifest, &archive).unwrap();',
                 }.get(i)
                 return expected and expected in (CRATE / file).read_text().splitlines()[line - 1]
-            detected = passed and active and bad == 101 and any(assertion(loc) for loc in locations)
+            site = next((loc for loc in locations if assertion(loc)), None)
+            detected = passed and active and bad == 101 and site is not None
             record(i, "rust-fault", test, good, bad, detected, passed=passed, active=active,
-                   failures=locations, patch=digest(json.dumps(patches).encode()),
+                   failures=locations, assertion_site=site, patch=digest(json.dumps(patches).encode()),
                    paths=sorted(set(p[0] + ".rs" for p in patches)))

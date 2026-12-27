@@ -432,6 +432,8 @@ test('agy acp dynamic model and effort switching clamps initial effort, hot-swap
   const firstSnapshot = initialConfigEvents.at(-1);
   assert.equal(firstSnapshot.current_model, 'gemini-4-neon');
   assert.equal(firstSnapshot.current_effort, 'xhigh');
+  assert.ok(firstSnapshot.models.some((m) => m.value === 'claude-opus-5-5'),
+    'a partial effort update must retain other available models');
   assert.equal(firstSnapshot.supports_effort, true);
   assert.deepEqual(
     firstSnapshot.efforts.map((c) => c.value),

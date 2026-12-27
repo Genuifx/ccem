@@ -113,5 +113,5 @@ def run():
                 raise
             record(i, method, title, None, None, False, diagnostic=str(exc))
             continue
-        record(i, method, title, ok, bad, hit, patch=digest(json.dumps(changes).encode()),
+        record(i, method, title, ok, bad, hit, path=file, patch=digest(json.dumps(changes).encode()),
                paths=sorted(set(change[0] for change in changes)), reason=config.get("reason"), **details)

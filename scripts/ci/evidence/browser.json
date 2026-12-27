@@ -119,14 +119,6 @@
       ["apps/desktop/src/components/workspace/WorkspaceStatusStrip.tsx","flex min-w-0 flex-1 items-center h-full pr-4 overflow-x-auto","flex flex-1 items-center h-full pr-4"]
     ]
   },
-  "177": {
-    "reason": "Omit the explicit Tauri control position",
-    "edits": [
-      ["apps/desktop/src-tauri/tauri.conf.json",",\n        \"trafficLightPosition\": {\n          \"x\": 24,\n          \"y\": 26\n        }",""]
-    ],
-    "title": "macOS traffic light position includes the overlay titlebar visual offset",
-    "file": "apps/desktop/test/macos-window-chrome.test.mjs"
-  },
   "180": {
     "reason": "Leave actions visible and interactive for every message while idle",
     "edits": [
@@ -321,12 +313,6 @@
     "reason": "Use global text offsets where a node index is required for a multi-node quote",
     "edits": [
       ["apps/desktop/src/components/workspace/workspaceAnnotationAnchors.ts","indicesByNode.set(node, nodes.length);","indicesByNode.set(node, total);"]
-    ]
-  },
-  "497": {
-    "reason": "Restore visibility deferral on a remounted project group",
-    "edits": [
-      ["apps/desktop/src/components/workspace/ProjectTreeSections.tsx","className=\"mt-1 first:mt-0\"\n      >\n        <ContextMenu>","className=\"mt-1 first:mt-0 [content-visibility:auto] [contain-intrinsic-size:44px]\"\n      >\n        <ContextMenu>"]
     ]
   },
   "498": {

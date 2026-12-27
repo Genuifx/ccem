@@ -29,12 +29,6 @@
       ["apps/desktop/src/App.tsx","<MemoizedWorkspace\n                    isActive=","<MemoizedWorkspace key={activeTab}\n                    isActive="]
     ]
   },
-  "80": {
-    "reason": "Omit transient native compaction progress",
-    "edits": [
-      ["apps/desktop/src/components/workspace/workspaceEventTranscript.ts","foldAppendCompactingSummary(state, event, occurredAt);",""]
-    ]
-  },
   "82": {
     "reason": "Ignore provider aliases when resolving display modes",
     "edits": [
@@ -178,6 +172,14 @@
     ],
     "title": "rejects when onLaunchWithDir rejects"
   },
+  "177": {
+    "reason": "Omit the explicit Tauri control position",
+    "edits": [
+      ["apps/desktop/src-tauri/tauri.conf.json",",\n        \"trafficLightPosition\": {\n          \"x\": 24,\n          \"y\": 26\n        }",""]
+    ],
+    "title": "macOS traffic light position includes the overlay titlebar visual offset",
+    "file": "apps/desktop/test/macos-window-chrome.test.mjs"
+  },
   "183": {
     "reason": "Expect only the legacy zipped Windows artifact when a Tauri v2 setup executable is produced",
     "edits": [
@@ -196,12 +198,6 @@
       ["apps/cli/src/remote.ts","secret: options.secret,\n    key: options.key ?? '',","secret: options.key || options.secret,\n    key: options.key ?? '',"]
     ],
     "title": "resolves credentials from argv (--secret + --key)"
-  },
-  "199": {
-    "reason": "Lose the unlisten callback if unmounted before setup resolves",
-    "edits": [
-      ["apps/desktop/src/hooks/useTauriEvents.ts","        if (!mounted) {\n          cleanup();\n          return;\n        }\n",""]
-    ]
   },
   "200": {
     "reason": "Forget to remove a completed image attachment",
@@ -323,12 +319,6 @@
       ["packages/native-runtime-helper/src/index.ts","    origin: { kind: 'human' },\n    message:","    message:"]
     ]
   },
-  "340": {
-    "reason": "Skip termination of the owned group when the host closes stdin",
-    "edits": [
-      ["packages/native-runtime-helper/src/index.ts","if (terminateOwnedProcessGroupOnParentClose()) {","if (false) {"]
-    ]
-  },
   "360": {
     "reason": "Settle on the error event before stdio and child close",
     "edits": [
@@ -447,9 +437,9 @@
     "title": "memoized replay updaters merge each batch once per distinct input"
   },
   "535": {
-    "reason": "Replace the entire AGY catalog on a partial options event",
+    "reason": "Treat multi-option changes with no model catalog as a full snapshot",
     "edits": [
-      ["packages/native-runtime-helper/src/agyRuntime.ts","if (this.configOptions.length === 0 || isFullConfigOptionsSnapshot(incoming)) {","if (incoming.length > 0) {"]
+      ["packages/native-runtime-helper/src/agyRuntime.ts","function isFullConfigOptionsSnapshot(options: AcpConfigOption[]): boolean {\n  return options.some(\n    (option) =>\n      (option.category === 'model' || getConfigOptionId(option) === 'model')\n      && Array.isArray(option.options)\n      && option.options.length > 0,\n  );\n}","function isFullConfigOptionsSnapshot(options: AcpConfigOption[]): boolean {\n  if (options.length > 1) {\n    return true;\n  }\n  return options.some(\n    (option) => Array.isArray(option.options) || Boolean(readString(option.category)),\n  );\n}"]
     ],
     "title": "agy acp dynamic model and effort switching clamps initial effort, hot-swaps models without respawn, and rejects invalid standalone updates"
   },
@@ -463,12 +453,6 @@
     "reason": "Retain arrival order instead of sequence order",
     "edits": [
       ["apps/mobile-web/src/lib/events.ts","return [...bySeq.values()].sort((a, b) => a.seq - b.seq);","return [...bySeq.values()];"]
-    ]
-  },
-  "556": {
-    "reason": "Use UTC dates for the usage calendar",
-    "edits": [
-      ["apps/cli/src/usage.ts","return `${date.getFullYear()}-${month}-${day}`;","return date.toISOString().slice(0, 10);"]
     ]
   },
   "571": {

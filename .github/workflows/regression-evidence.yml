@@ -1,11 +1,13 @@
 name: Regression evidence
 
 on:
+  workflow_dispatch:
   push:
     branches: ['codex/ci-regression-guards']
     paths:
       - 'scripts/ci/evidence/**'
       - '.github/workflows/regression-evidence.yml'
+      - 'docs/ci-regressions*'
 
 permissions:
   contents: read
@@ -21,7 +23,13 @@ jobs:
         with:
           persist-credentials: false
       - id: plan
-        run: echo "jobs=$(jq -c . scripts/ci/evidence/plan.json)" >> "$GITHUB_OUTPUT"
+        env:
+          LANE: plan
+          PYTHONPATH: scripts/ci/evidence
+        run: |
+          python3 -B -c 'from aggregate import schedule; schedule()'
+          python3 -B scripts/ci/evidence/test_aggregate.py
+          echo "jobs=$(jq -c . scripts/ci/evidence/plan.json)" >> "$GITHUB_OUTPUT"
 
   measure:
     name: Measure ${{ matrix.lane }}
@@ -80,6 +88,34 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: regression-${{ matrix.lane }}-${{ github.run_attempt }}
+          path: evidence-output/*.jsonl
+          if-no-files-found: error
+          retention-days: 60
+
+  aggregate:
+    name: Verify historical rejection rate
+    needs: [plan, measure]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    env:
+      LANE: aggregate
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: regression-*-${{ github.run_attempt }}
+          path: runner-receipts
+          merge-multiple: true
+      - name: Validate controls, diagnostics and the 90% minimum
+        run: python3 -B scripts/ci/evidence/aggregate.py
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: comparisons-${{ github.run_attempt }}
           path: evidence-output/
           if-no-files-found: error
           retention-days: 60

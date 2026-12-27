@@ -343,3 +343,15 @@ remove(*case(595), '''if prefix == THINKING && (inner.trim_start().starts_with("
 at(*case(432, "native_runtime/terminal_handoff",
          "handoff_reservation_fences_reconnect_while_the_output_pump_remains_available"),
    "reject_reconnect_during_handoff", "return Ok(());")
+
+# Restore the old indexed-row path verbatim, including the unbounded scan.
+from rust import SOURCE, texts
+file = "agy_history"
+current = texts.get(file) or (SOURCE / "agy_history.rs").read_text()
+pos = current.index("let transcript_mtime = transcript_path")
+end_marker = "let project = row.workspace_path.clone();"
+body = current[pos:current.index(end_marker, pos)]
+original = parent_fragment(592, "agy_history.rs", "let transcript_scan = transcript_path", end_marker)
+edit(*case(592, file, "indexed_history_uses_summary_metadata_without_scanning_the_transcript_tail"),
+     body, "let (display, timestamp) = if #FAULT# {\n" + original +
+     "(display, timestamp)\n} else {\n" + body + "(display, timestamp)\n};\n")

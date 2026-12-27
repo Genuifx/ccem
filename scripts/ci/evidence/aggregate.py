@@ -1,0 +1,182 @@
+"""Count only complete, distinct comparisons from one immutable ledger and one Actions attempt."""
+from collections import Counter
+import csv
+import json
+import os
+from pathlib import Path
+import re
+from evidence import ATTEMPT, CASES, HERE, OUT, RUN, SHA, git
+
+LEDGER_BLOB = "2e164980bf14534a83fe4687c2fc3cee5e355d10"
+MINIMUM = (len(CASES) * 9 + 9) // 10
+GROUPS = {
+    "Production files from the fixing commit and its parent": {"parent"},
+    "Original parent files applied to the current tree": {"parent-transplant"},
+    "Reversed surviving production hunks": {"browser-reverse", "node-reverse"},
+    "Historical excerpts, manifests, lockfiles and release inputs": {
+        "tool-parent", "rust-excerpt", "windows-parent", "sqlite-parent",
+        "release-input", "git-index", "locked-versions", "dependency-audit",
+    },
+    "Historical test or test fixture changes": {
+        "windows-test-revision", "node-test-revision", "rust-test-revision", "shell-test-revision",
+    },
+    "Reintroduced faults in the current implementation": {
+        "tool-fault", "rust-fault", "node-fault", "browser-fault", "windows-fault", "workflow-fault",
+    },
+}
+GROUP = {method: category for category, methods in GROUPS.items() for method in methods}
+RUNNERS = {"rust": "macos-latest", "mac-release": "macos-latest", "windows": "windows-latest"}
+METHODS = {
+    "pair": {"parent", "parent-transplant"},
+    "node": {"node-fault", "node-reverse"},
+    "browser": {"browser-fault", "browser-reverse"},
+    "node-fixtures": {"node-test-revision"},
+    "tooling": {"tool-fault", "tool-parent", "sqlite-parent"},
+    "windows": {"windows-test-revision", "windows-parent", "windows-fault"},
+    "clippy": {"rust-excerpt", "shell-test-revision"},
+    "rust": {"rust-fault", "rust-test-revision"},
+    "audit": {"dependency-audit"},
+    "release": {"release-input", "workflow-fault", "git-index", "locked-versions"},
+    "mac-release": {"release-input"},
+}
+
+
+def require(condition, message):
+    if not condition:
+        raise ValueError(message)
+
+
+def schedule():
+    require(git("rev-parse", "HEAD:docs/ci-regressions.tsv").decode().strip() == LEDGER_BLOB,
+            "The reference population changed. Start a separate historical evaluation.")
+    jobs = json.loads((HERE / "plan.json").read_text())
+    owners = {}
+    lanes = set()
+    for job in jobs:
+        lane = job["lane"]
+        require(lane not in lanes and re.sub(r"-\d+$", "", lane) in METHODS, f"Invalid lane {lane}")
+        lanes.add(lane)
+        require(job.get("os", "ubuntu-24.04") == RUNNERS.get(lane, "ubuntu-24.04"),
+                f"Unexpected platform for {lane}")
+        for token in job["ids"].split(","):
+            i = int(token)
+            require(i in CASES and i not in owners, f"Excluded, unknown or duplicate case {i}")
+            owners[i] = lane
+    require(len(owners) >= MINIMUM, "Not enough comparisons scheduled")
+    return jobs, owners
+
+
+def hashed(value):
+    return isinstance(value, str) and bool(re.fullmatch(r"[0-9a-f]{64}", value))
+
+
+def same_test(row):
+    positive, negative = row.get("positive"), row.get("diagnostic")
+    if isinstance(positive, dict) and isinstance(negative, dict):
+        return positive.keys() == negative.keys() and any(
+            positive[name] == "pass" and reason.startswith("assert:") for name, reason in negative.items())
+    return positive == "pass" and isinstance(negative, str) and negative.startswith("assert:")
+
+
+def detected(row):
+    """Never count a failure bit by itself. Check the evidence appropriate to the tool."""
+    kind = row["method"]
+    if (row.get("caught") is not True or type(row["control"]) is not int or row["control"] != 0
+            or type(row["negative"]) is not int or row["negative"] not in (1, 2, 101)):
+        return False
+    if kind == "dependency-audit":
+        old, new = row["parent_audit"], row["fixed"]
+        return not new["blocked"] and any(
+            advisory and old["versions"][name] != new["versions"][name] for name, advisory in old["blocked"])
+    if kind in METHODS["release"]:
+        return (hashed(row["test_sha256"]) and row["expected"]
+                and row["diagnostic"] == ["pass", "expected rejection"])
+    if kind in METHODS["pair"]:
+        base = row["commit"] if kind == "parent" else SHA
+        return row["base"] == base and row["paths"] and hashed(row["test_sha256"]) and same_test(row)
+    if kind in METHODS["node"] | METHODS["browser"]:
+        return hashed(row["patch"]) and hashed(row["test_sha256"]) and bool(row["paths"]) and same_test(row)
+    if kind == "rust-fault":
+        return (row["negative"] == 101 and row["passed"] is True and row["active"] is True
+                and hashed(row["patch"]) and row.get("assertion_site") is not None
+                and row["assertion_site"] in row["failures"])
+    pair = row.get("body", [])
+    if len(pair) != 2 or pair[0] == pair[1] or not all(map(hashed, pair)):
+        return False
+    if kind == "rust-excerpt":
+        control, negative = row["diagnostics"]
+        return control == [] and row["check"] in negative
+    if kind == "sqlite-parent":
+        control, negative = row["sqlite_steps"]
+        return 0 < control < 256 <= negative
+    if kind in METHODS["tooling"]:
+        if row["id"] == 7:
+            return row["missing_node_types"]
+        return bool(row["matched"]) and (row["positive"] is None or same_test(row))
+    if kind in METHODS["windows"] | {"node-test-revision", "rust-test-revision", "shell-test-revision"}:
+        return (row.get("tested") and row.get("assertion")) or same_test(row)
+    return False
+
+
+def collect(folder, owners):
+    results = {}
+    paths = list(folder.glob("*.jsonl"))
+    require({f.stem for f in paths} == set(owners.values()), "Missing or unexpected artifacts")
+    parents = dict(line.split()[:2] for line in git("rev-list", "--parents", SHA).decode().splitlines()
+                   if " " in line)
+    for file in paths:
+        for line in file.read_text(encoding="utf8").splitlines():
+            row = json.loads(line)
+            i = row["id"]
+            require(type(i) is int and i in owners and i not in results, f"Unexpected or repeated {i}")
+            require(row["lane"] == owners[i] == file.stem, f"Misassigned case {i}")
+            require((row["head"], row["run"], row["attempt"]) == (SHA, RUN, ATTEMPT), f"Stale result {i}")
+            require(row["commit"] == CASES[i]["commit"] and row["parent"] == parents[row["commit"]],
+                    f"Wrong revisions for {i}")
+            require(row["check"] and row["method"] in METHODS[re.sub(r"-\d+$", "", file.stem)],
+                    f"Unexpected method {i}")
+            results[i] = row
+    require(set(results) == set(owners), f"Missing results {sorted(owners.keys() - results.keys())}")
+    return results
+
+
+def enforce(caught, missed):
+    require(len(caught) >= MINIMUM and not missed, "Historical regression check failed")
+
+
+def report(rows):
+    caught = {i: row for i, row in rows.items() if detected(row)}
+    missed = sorted(rows.keys() - caught.keys())
+    counts = Counter(GROUP[r["method"]] for r in caught.values())
+    summary = [
+        "## Historical regression comparisons", "",
+        f"**{len(caught)} / {len(CASES)} ({len(caught) / len(CASES):.2%})** on \x60{SHA}\x60. "
+        f"Minimum {MINIMUM}. Results from run {RUN}, attempt {ATTEMPT}.", "",
+        "Each repair contributes at most once. Unmeasured cases remain in the denominator.", "",
+        "| Evidence | Confirmed |", "| --- | ---: |",
+        *(f"| {category} | {counts[category]} |" for category in GROUPS),
+        f"| No confirmed rejection | {len(CASES) - len(caught)} |", "",
+    ]
+    if missed:
+        summary.append("Scheduled cases without a valid rejection: " + ", ".join(map(str, missed)))
+    with (OUT / "measurements.tsv").open("w", encoding="utf8", newline="") as f:
+        write = csv.writer(f, delimiter="\t", lineterminator="\n").writerow
+        write(["id", "repair", "result", "lane", "method", "control", "fault", "check", "subject"])
+        for i, case in sorted(CASES.items()):
+            row = rows.get(i, {})
+            status = "caught" if i in caught else "miss" if i in rows else "unverified"
+            write([i, case["commit"], status, *(row.get(k, "") for k in
+                  ("lane", "method", "control", "negative", "check")), case["subject"]])
+    with (OUT / "comparisons.jsonl").open("w", encoding="utf8") as f:
+        for _, row in sorted(rows.items()):
+            print(json.dumps(row, ensure_ascii=False, separators=(",", ":")), file=f)
+    with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf8") as f:
+        print("\n".join(summary), file=f)
+    print("\n".join(summary))
+    # Enforce both the absolute floor and retention of every listed comparison.
+    enforce(caught, missed)
+
+
+if __name__ == "__main__":
+    _, scheduled = schedule()
+    report(collect(Path("runner-receipts"), scheduled))

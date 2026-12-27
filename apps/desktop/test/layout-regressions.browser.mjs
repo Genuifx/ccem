@@ -769,7 +769,7 @@ test('a selection across paragraphs saves the DOM quote and leaves the top line 
 
 test('an unsaved annotation follows its words when a pane narrows', async t => {
   const page = await browser.open(t, 'layout-regressions?reflow', 680, 560);
-  const words = page.getByText('Selected words', { exact: true });
+  const words = page.getByRole('strong').filter({ hasText: 'Selected words' });
   const { start } = await selectWords(page, words, words);
   const highlight = page.locator('[data-workspace-selection-highlight="candidate"]').first();
   await highlight.waitFor();

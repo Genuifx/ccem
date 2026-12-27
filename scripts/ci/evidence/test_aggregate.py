@@ -1,0 +1,66 @@
+"""Exercise the rejection rules independently. These cases never emit evidence."""
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import unittest
+from unittest.mock import patch
+
+from aggregate import ATTEMPT, CASES, MINIMUM, RUN, SHA, collect, detected, enforce, schedule
+
+SAMPLE = dict(id=55, commit=CASES[55]["commit"], parent="b" * 40, lane="pair-0",
+              head=SHA, run=RUN, attempt=ATTEMPT, method="parent", check="behavior",
+              control=0, negative=1, caught=True, base=CASES[55]["commit"], paths=["impl.ts"],
+              test_sha256="c" * 64, positive={"behavior": "pass"}, diagnostic={"behavior": "assert:ok"})
+
+
+class HistoricalRateTests(unittest.TestCase):
+    def test_frozen_denominator_and_no_backsliding(self):
+        _, owners = schedule()
+        self.assertEqual((len(CASES), MINIMUM), (566, 510))
+        with self.assertRaises(ValueError):
+            enforce(list(owners)[:509], [])
+        with self.assertRaises(ValueError):
+            enforce(list(owners)[:510], [123])
+        enforce(list(owners)[:510], [])
+
+    def test_no_credit_for_other_failures(self):
+        self.assertTrue(detected(SAMPLE))
+        for change in (dict(control=1), dict(control=False), dict(negative=124), dict(negative=-9),
+                       dict(positive={"behavior": "SKIP"}), dict(diagnostic={"behavior": "TypeError"}),
+                       dict(diagnostic={"other": "assert:ok"}), dict(paths=[]), dict(test_sha256=""),
+                       dict(base=SAMPLE["parent"]), dict(caught=False)):
+            with self.subTest(change=change):
+                self.assertFalse(detected({**SAMPLE, **change}))
+
+    def test_fault_must_execute_and_assert(self):
+        site = ["src/file.rs", 42, "assert_eq!"]
+        rust = dict(SAMPLE, method="rust-fault", negative=101, passed=True, active=True,
+                    failures=[site], assertion_site=site, patch="d" * 64)
+        self.assertTrue(detected(rust))
+        for change in (dict(active=False), dict(passed=False), dict(assertion_site=None), dict(failures=[])):
+            self.assertFalse(detected({**rust, **change}))
+        excerpt = dict(SAMPLE, method="rust-excerpt", body=["e" * 64, "f" * 64], diagnostics=[[], ["behavior"]])
+        self.assertTrue(detected(excerpt))
+        self.assertFalse(detected(dict(excerpt, diagnostics=[[], ["unrelated"]])))
+        self.assertFalse(detected(dict(excerpt, body=["e" * 64] * 2)))
+
+    def test_require_one_result_from_this_attempt_per_case(self):
+        history = (SAMPLE["commit"] + " " + SAMPLE["parent"]).encode()
+        with TemporaryDirectory() as tmp, patch("aggregate.git", return_value=history):
+            folder = Path(tmp)
+            owners = {55: "pair-0"}
+            with self.assertRaises(ValueError):
+                collect(folder, owners)
+            path = folder / "pair-0.jsonl"
+            path.write_text(json.dumps(SAMPLE))
+            self.assertEqual(collect(folder, owners), {55: SAMPLE})
+            for rows in ([], [SAMPLE, SAMPLE], [dict(SAMPLE, head="stale")], [dict(SAMPLE, run="stale")],
+                         [dict(SAMPLE, attempt="other")], [dict(SAMPLE, lane="other")], [dict(SAMPLE, id=42)],
+                         [dict(SAMPLE, method="node-fault")], [dict(SAMPLE, parent="unrelated")]):
+                path.write_text("\n".join(map(json.dumps, rows)))
+                with self.assertRaises(ValueError):
+                    collect(folder, owners)
+
+
+if __name__ == "__main__":
+    unittest.main()
