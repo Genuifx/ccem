@@ -65,7 +65,7 @@ components/
   analytics/     TokenChart, HeatmapCalendar, DailyTokenBar, SharePosterDialog
   history/       MarkdownRenderer, MessageBubble, ModelIcon
   skills/        DiscoverTab, InstalledTab, SkillCard, InstallDialog
-  cron/          AiCronPanel, CronEditor
+  cron/          CronTimeline, CronTaskRow, CronRecentRuns, CronRunDrawer, CronTaskDialog, CronEditor, AiCronPanel
   chat-app/      FeishuPanel, TelegramPanel, WeixinPanel
   projects/      ProjectList
   ui/            Primitive UI components (shadcn/ui pattern)

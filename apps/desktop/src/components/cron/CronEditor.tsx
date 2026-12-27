@@ -1,248 +1,150 @@
-import { useState, useEffect, useMemo, useRef } from 'react';
+import { useEffect, useState } from 'react';
 import { useLocale } from '@/locales';
 import { useTauriCommands } from '@/hooks/useTauriCommands';
+import { Input } from '@/components/ui/input';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { cn } from '@/lib/utils';
-import { Code } from '@/lib/lucide-react';
+import { formatCronSchedule, pad2, parseCronSchedule, type CronSchedule } from './cronSchedule';
+import { formatClock, formatDay } from './cronFormat';
 
-type Frequency = 'minute' | 'hourly' | 'daily' | 'weekly' | 'monthly';
+type Kind = CronSchedule['kind'];
 
-interface CronEditorProps {
-  value: string;
-  onChange: (expression: string) => void;
+const KINDS: Kind[] = ['interval', 'hourly', 'daily', 'weekly', 'monthly'];
+const WEEK = [1, 2, 3, 4, 5, 6, 0];
+const range = (from: number, to: number) => Array.from({ length: to - from + 1 }, (_, index) => from + index);
+
+function NumberSelect({ label, value, options, format = String, onChange }: {
+  label: string;
+  value: number;
+  options: number[];
+  format?: (value: number) => string;
+  onChange: (value: number) => void;
+}) {
+  const choices = options.includes(value) ? options : [...options, value].sort((a, b) => a - b);
+  return (
+    <Select value={String(value)} onValueChange={(next) => onChange(Number(next))}>
+      <SelectTrigger aria-label={label} variant="plain" className="h-8 w-[68px] gap-1 rounded-md border border-solid border-input bg-background px-2.5 text-foreground tabular-nums"><SelectValue /></SelectTrigger>
+      <SelectContent className="!z-[160] max-h-60 min-w-[68px]">
+        {choices.map((choice) => <SelectItem key={choice} value={String(choice)} className="py-1.5 pl-2.5 tabular-nums">{format(choice)}</SelectItem>)}
+      </SelectContent>
+    </Select>
+  );
 }
 
-const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
-
-/** Check whether a cron expression can be represented in visual mode */
-function parseVisual(expr: string): { frequency: Frequency; minute: number; hour: number; dayOfMonth: number; dayOfWeek: number } | null {
-  const parts = expr.split(/\s+/);
-  if (parts.length !== 5) return null;
-  const [min, hr, dom, , dow] = parts;
-  const isSingleInt = (s: string) => /^\d+$/.test(s);
-
-  if (min === '*' && hr === '*') {
-    return { frequency: 'minute', minute: 0, hour: 9, dayOfMonth: 1, dayOfWeek: 1 };
-  } else if (isSingleInt(min) && hr === '*') {
-    return { frequency: 'hourly', minute: parseInt(min), hour: 9, dayOfMonth: 1, dayOfWeek: 1 };
-  } else if (isSingleInt(min) && isSingleInt(hr) && dom === '*' && dow === '*') {
-    return { frequency: 'daily', minute: parseInt(min), hour: parseInt(hr), dayOfMonth: 1, dayOfWeek: 1 };
-  } else if (isSingleInt(min) && isSingleInt(hr) && dom === '*' && isSingleInt(dow)) {
-    return { frequency: 'weekly', minute: parseInt(min), hour: parseInt(hr), dayOfMonth: 1, dayOfWeek: parseInt(dow) };
-  } else if (isSingleInt(min) && isSingleInt(hr) && isSingleInt(dom) && dow === '*') {
-    return { frequency: 'monthly', minute: parseInt(min), hour: parseInt(hr), dayOfMonth: parseInt(dom), dayOfWeek: 1 };
-  }
-  return null; // complex — needs advanced mode
-}
-
-export function CronEditor({ value, onChange }: CronEditorProps) {
-  const { t } = useLocale();
+/** Fully controlled: every control is derived from the expression, so it cannot drift from it. */
+export function CronEditor({ value, onChange }: { value: string; onChange: (expression: string) => void }) {
+  const { t, lang } = useLocale();
   const { getCronNextRuns } = useTauriCommands();
+  const schedule = parseCronSchedule(value);
+  const [custom, setCustom] = useState(schedule === null);
+  const [preview, setPreview] = useState<{ runs: string[]; error: string } | null>(null);
+  const visual = custom ? null : schedule;
 
-  // Determine initial mode synchronously from the value prop
-  const initial = parseVisual(value);
-
-  const [advancedMode, setAdvancedMode] = useState(initial === null);
-  const [frequency, setFrequency] = useState<Frequency>(initial?.frequency ?? 'daily');
-  const [minute, setMinute] = useState(initial?.minute ?? 0);
-  const [hour, setHour] = useState(initial?.hour ?? 9);
-  const [dayOfMonth, setDayOfMonth] = useState(initial?.dayOfMonth ?? 1);
-  const [dayOfWeek, setDayOfWeek] = useState(initial?.dayOfWeek ?? 1);
-  const [nextRuns, setNextRuns] = useState<string[]>([]);
-  const [previewError, setPreviewError] = useState<string | null>(null);
-  const nextRunsTimer = useRef<ReturnType<typeof setTimeout>>();
-  const initialized = useRef(false);
-
-  // Mark initialized after first render
-  useEffect(() => { initialized.current = true; }, []);
-
-  // Build cron expression from visual state
-  const expression = useMemo(() => {
-    if (advancedMode) return value;
-    switch (frequency) {
-      case 'minute': return '* * * * *';
-      case 'hourly': return `${minute} * * * *`;
-      case 'daily': return `${minute} ${hour} * * *`;
-      case 'weekly': return `${minute} ${hour} * * ${dayOfWeek}`;
-      case 'monthly': return `${minute} ${hour} ${dayOfMonth} * *`;
-      default: return '0 9 * * *';
-    }
-  }, [advancedMode, frequency, minute, hour, dayOfMonth, dayOfWeek, value]);
-
-  // Sync expression to parent — skip the very first render to avoid overwriting value
   useEffect(() => {
-    if (!initialized.current) return;
-    if (!advancedMode) {
-      onChange(expression);
-    }
-  }, [expression, advancedMode]);
+    setPreview(null);
+    if (value.trim().split(/\s+/).length !== 5) return;
+    let current = true;
+    const timer = setTimeout(() => {
+      getCronNextRuns(value.trim(), 3)
+        .then((runs) => { if (current) setPreview({ runs, error: '' }); })
+        .catch((error) => { if (current) setPreview({ runs: [], error: String(error) }); });
+    }, 200);
+    return () => { current = false; clearTimeout(timer); };
+  }, [value, getCronNextRuns]);
 
-  // Fetch next runs preview (debounced)
-  useEffect(() => {
-    const expr = advancedMode ? value : expression;
-    if (!expr || expr.trim().split(/\s+/).length !== 5) {
-      setNextRuns([]);
-      setPreviewError(null);
-      return;
-    }
-    clearTimeout(nextRunsTimer.current);
-    nextRunsTimer.current = setTimeout(() => {
-      getCronNextRuns(expr, 5)
-        .then((runs) => { setNextRuns(runs); setPreviewError(null); })
-        .catch((err) => { setNextRuns([]); setPreviewError(typeof err === 'string' ? err : null); });
-    }, 300);
-    return () => clearTimeout(nextRunsTimer.current);
-  }, [expression, value, advancedMode, getCronNextRuns]);
+  const update = (next: CronSchedule) => onChange(formatCronSchedule(next));
 
-  const humanReadable = useMemo(() => {
-    switch (frequency) {
-      case 'minute': return t('cron.everyMinute');
-      case 'hourly': return t('cron.everyHourAt').replace('{min}', String(minute));
-      case 'daily': return t('cron.everyDayAt').replace('{time}', `${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}`);
-      case 'weekly': return t('cron.everyWeekOn').replace('{day}', WEEKDAYS[dayOfWeek]).replace('{time}', `${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}`);
-      case 'monthly': return t('cron.everyMonthOn').replace('{day}', String(dayOfMonth)).replace('{time}', `${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}`);
-      default: return '';
-    }
-  }, [frequency, minute, hour, dayOfMonth, dayOfWeek, t]);
-
-  const formatNextRun = (iso: string) => {
-    try {
-      const d = new Date(iso);
-      return d.toLocaleString(undefined, { month: 'short', day: 'numeric', weekday: 'short', hour: '2-digit', minute: '2-digit' });
-    } catch {
-      return iso;
-    }
+  const selectKind = (kind: Kind) => {
+    setCustom(false);
+    if (schedule?.kind === kind) return;
+    // Carry the chosen time over when switching between frequencies.
+    const minute = schedule && 'minute' in schedule ? schedule.minute : 0;
+    const hour = schedule && 'hour' in schedule ? schedule.hour : 9;
+    if (kind === 'interval') update({ kind, every: 30 });
+    else if (kind === 'hourly') update({ kind, every: 1, minute });
+    else if (kind === 'daily') update({ kind, hour, minute });
+    else if (kind === 'weekly') update({ kind, hour, minute, days: [1, 2, 3, 4, 5] });
+    else update({ kind, hour, minute, day: 1 });
   };
 
+  const chip = (selected: boolean) => cn(
+    'h-7 rounded-md px-2.5 text-xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+    selected ? 'bg-surface-raised font-medium text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground',
+  );
+  const now = Date.now();
+
   return (
-    <div className="space-y-3">
-      {!advancedMode && (
-        <div className="space-y-3">
-          {/* Frequency pills */}
-          <div className="flex gap-1.5">
-            {(['minute', 'hourly', 'daily', 'weekly', 'monthly'] as Frequency[]).map((f) => (
-              <button
-                key={f}
-                type="button"
-                onClick={() => setFrequency(f)}
-                className={cn(
-                  'px-2.5 py-1 text-xs rounded-md transition-colors',
-                  frequency === f
-                    ? 'bg-primary text-primary-foreground'
-                    : 'glass-subtle text-muted-foreground hover:text-foreground'
-                )}
-              >
-                {t(`cron.freq_${f}`)}
-              </button>
-            ))}
-          </div>
-
-          {/* Time pickers */}
-          <div className="flex items-center gap-3 flex-wrap">
-            {frequency === 'weekly' && (
-              <label className="flex items-center gap-1.5 text-xs text-muted-foreground">
-                {t('cron.weekday')}
-                <select
-                  value={dayOfWeek}
-                  onChange={(e) => setDayOfWeek(Number(e.target.value))}
-                  className="glass-subtle rounded-md px-2 py-1 text-xs text-foreground bg-transparent"
-                >
-                  {WEEKDAYS.map((d, i) => (
-                    <option key={i} value={i}>{d}</option>
-                  ))}
-                </select>
-              </label>
-            )}
-            {frequency === 'monthly' && (
-              <label className="flex items-center gap-1.5 text-xs text-muted-foreground">
-                {t('cron.dayOfMonth')}
-                <select
-                  value={dayOfMonth}
-                  onChange={(e) => setDayOfMonth(Number(e.target.value))}
-                  className="glass-subtle rounded-md px-2 py-1 text-xs text-foreground bg-transparent"
-                >
-                  {Array.from({ length: 31 }, (_, i) => i + 1).map((d) => (
-                    <option key={d} value={d}>{d}</option>
-                  ))}
-                </select>
-              </label>
-            )}
-            {frequency !== 'minute' && (
-              <>
-                {frequency !== 'hourly' && (
-                  <label className="flex items-center gap-1.5 text-xs text-muted-foreground">
-                    {t('cron.hour')}
-                    <select
-                      value={hour}
-                      onChange={(e) => setHour(Number(e.target.value))}
-                      className="glass-subtle rounded-md px-2 py-1 text-xs text-foreground bg-transparent"
-                    >
-                      {Array.from({ length: 24 }, (_, i) => i).map((h) => (
-                        <option key={h} value={h}>{String(h).padStart(2, '0')}</option>
-                      ))}
-                    </select>
-                  </label>
-                )}
-                <label className="flex items-center gap-1.5 text-xs text-muted-foreground">
-                  {t('cron.minuteLabel')}
-                  <select
-                    value={minute}
-                    onChange={(e) => setMinute(Number(e.target.value))}
-                    className="glass-subtle rounded-md px-2 py-1 text-xs text-foreground bg-transparent"
-                  >
-                    {Array.from({ length: 60 }, (_, i) => i).map((m) => (
-                      <option key={m} value={m}>{String(m).padStart(2, '0')}</option>
-                    ))}
-                  </select>
-                </label>
-              </>
-            )}
-          </div>
-
-          <p className="text-xs text-muted-foreground">{humanReadable}</p>
-        </div>
-      )}
-
-      {advancedMode && (
-        <input
-          type="text"
-          value={value}
-          onChange={(e) => onChange(e.target.value)}
-          placeholder="* * * * *"
-          className="w-full glass-subtle rounded-md px-3 py-1.5 text-sm font-mono text-foreground bg-transparent placeholder:text-muted-foreground/50"
-        />
-      )}
-
-      {/* Toggle + expression preview */}
-      <div className="flex items-center justify-between">
-        <button
-          type="button"
-          onClick={() => setAdvancedMode(!advancedMode)}
-          className="flex items-center gap-1 text-2xs text-muted-foreground hover:text-foreground transition-colors"
-        >
-          <Code className="w-3 h-3" />
-          {advancedMode ? t('cron.visualMode') : t('cron.advancedMode')}
-        </button>
-        {!advancedMode && (
-          <span className="text-2xs font-mono text-muted-foreground/60">{expression}</span>
-        )}
+    <div className="space-y-3" data-cron-editor>
+      <div role="group" aria-label={t('cron.schedule')} className="inline-flex max-w-full flex-wrap gap-0.5 rounded-lg bg-foreground/[0.05] p-0.5">
+        {KINDS.map((kind) => (
+          <button key={kind} type="button" aria-pressed={visual?.kind === kind} onClick={() => selectKind(kind)} className={chip(visual?.kind === kind)}>
+            {t(`cron.kind_${kind}`)}
+          </button>
+        ))}
+        <button type="button" aria-pressed={!visual} onClick={() => setCustom(true)} className={chip(!visual)}>{t('cron.kind_custom')}</button>
       </div>
 
-      {/* Next runs preview */}
-      {nextRuns.length > 0 && (
-        <div className="space-y-1">
-          <p className="text-2xs text-muted-foreground font-medium">{t('cron.nextRuns')}</p>
-          <div className="space-y-0.5">
-            {nextRuns.map((run, i) => (
-              <p key={i} className="text-2xs text-muted-foreground/70 font-mono">
-                {formatNextRun(run)}
-              </p>
-            ))}
-          </div>
+      {visual ? (
+        <div className="flex min-h-8 flex-wrap items-center gap-2 text-sm text-muted-foreground">
+          {visual.kind === 'interval' && <>
+            {t('cron.editEvery')}
+            <NumberSelect label={t('cron.editMinutes')} value={visual.every} options={[1, 2, 5, 10, 15, 20, 30]} onChange={(every) => update({ ...visual, every })} />
+            {t('cron.editMinutes')}
+          </>}
+          {visual.kind === 'hourly' && <>
+            {t('cron.editEvery')}
+            <NumberSelect label={t('cron.editHours')} value={visual.every} options={[1, 2, 3, 4, 6, 8, 12]} onChange={(every) => update({ ...visual, every })} />
+            {t('cron.editHoursAt')}
+            <NumberSelect label={t('cron.editMinuteOfHour')} value={visual.minute} options={range(0, 59)} format={pad2} onChange={(minute) => update({ ...visual, minute })} />
+            {t('cron.editMinuteOfHour')}
+          </>}
+          {visual.kind === 'monthly' && <>
+            {t('cron.editMonthDay')}
+            <NumberSelect label={t('cron.dayOfMonth')} value={visual.day} options={range(1, 31)} onChange={(day) => update({ ...visual, day })} />
+            {t('cron.editMonthDaySuffix')}
+          </>}
+          {visual.kind === 'weekly' && (
+            <div role="group" aria-label={t('cron.weekday')} className="mr-1 flex gap-1">
+              {WEEK.map((day) => {
+                const selected = visual.days.includes(day);
+                return (
+                  <button
+                    key={day}
+                    type="button"
+                    aria-pressed={selected}
+                    onClick={() => {
+                      const days = selected ? visual.days.filter((item) => item !== day) : [...visual.days, day];
+                      if (days.length > 0) update({ ...visual, days });
+                    }}
+                    className={cn(
+                      'h-8 min-w-8 rounded-lg px-1.5 text-xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+                      selected ? 'bg-primary font-medium text-primary-foreground' : 'bg-foreground/[0.05] text-muted-foreground hover:text-foreground',
+                    )}
+                  >
+                    {t(`cron.weekday_${day}`)}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+          {'hour' in visual && (
+            <span className="flex items-center gap-1.5">
+              <NumberSelect label={t('cron.hour')} value={visual.hour} options={range(0, 23)} format={pad2} onChange={(hour) => update({ ...visual, hour })} />
+              <span aria-hidden>:</span>
+              <NumberSelect label={t('cron.minuteLabel')} value={visual.minute} options={range(0, 59)} format={pad2} onChange={(minute) => update({ ...visual, minute })} />
+            </span>
+          )}
         </div>
+      ) : (
+        <Input value={value} onChange={(event) => onChange(event.target.value)} aria-label={t('cron.cronExpression')} placeholder="0 9 * * 1-5" spellCheck={false} className="font-mono" />
       )}
-      {previewError && (
-        <p className="text-2xs text-destructive font-mono break-all">{previewError}</p>
-      )}
+
+      <p className={cn('min-h-4 text-xs tabular-nums', preview?.error ? 'break-words text-destructive' : 'text-muted-foreground')} role={preview?.error ? 'alert' : undefined}>
+        {preview?.error
+          || (preview && (preview.runs.length > 0
+            ? `${t('cron.nextRuns')} ${preview.runs.map((run) => `${formatDay(run, now, t, lang)} ${formatClock(run)}`).join(' · ')}`
+            : t('cron.neverRuns')))}
+      </p>
     </div>
   );
 }

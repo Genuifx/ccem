@@ -29,13 +29,13 @@ export function HermesNotificationPicker({ value, onChange }: {
 
   const missing = value && !targets.some((target) => key(target) === key(value));
   return <div className="space-y-2" data-cron-hermes-picker>
-    <label htmlFor={id} className="text-xs font-medium">{t('cron.hermesRecipient')}</label>
+    <label htmlFor={id} className="text-xs font-medium text-muted-foreground">{t('cron.hermesRecipient')}</label>
     <Select value={value ? key(value) : 'off'} disabled={state === 'loading'} onValueChange={(next) => {
       if (next === 'off') { onChange(null); return; }
       const target = targets.find((target) => key(target) === next);
       if (target) onChange({ routeId: target.routeId, generation: target.generation });
     }}>
-      <SelectTrigger id={id} aria-describedby={`${id}-hint`} className="h-11">
+      <SelectTrigger id={id} aria-describedby={`${id}-hint`} variant="plain" className="h-11 rounded-md border border-solid border-input bg-background">
         <SelectValue placeholder={t('cron.hermesOff')} />
       </SelectTrigger>
       <SelectContent className="z-[160] max-w-[min(90vw,600px)]">

@@ -10,6 +10,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const desktopDir = path.resolve(__dirname, '..');
 const appPath = path.join(desktopDir, 'src', 'App.tsx');
 const cronPagePath = path.join(desktopDir, 'src', 'pages', 'CronTasks.tsx');
+const cronDialogPath = path.join(desktopDir, 'src', 'components', 'cron', 'CronTaskDialog.tsx');
 const workspacePagePath = path.join(desktopDir, 'src', 'pages', 'Workspace.tsx');
 const workspaceNativeViewPath = path.join(
   desktopDir,
@@ -136,7 +137,7 @@ test('cron AI Create opens workspace composer seeded with /ccem-cron', async () 
 });
 
 test('cron Add Task form retains the legacy WeCom result notification fields', async () => {
-  const cronSource = await fs.readFile(cronPagePath, 'utf8');
+  const cronSource = await fs.readFile(cronDialogPath, 'utf8');
 
   assert.match(cronSource, /getWecomTaskBindingOptions/);
   assert.match(cronSource, /legacyNotification/);
@@ -146,7 +147,7 @@ test('cron Add Task form retains the legacy WeCom result notification fields', a
 });
 
 test('cron task dialog select menus render above the modal overlay', async () => {
-  const cronSource = await fs.readFile(cronPagePath, 'utf8');
+  const cronSource = await fs.readFile(cronDialogPath, 'utf8');
   const modalSelectContentUses = cronSource.match(/SelectContent className=\{MODAL_SELECT_CONTENT_CLS\}/g) ?? [];
 
   assert.match(cronSource, /const MODAL_SELECT_CONTENT_CLS = '!z-\[160\]'/);
