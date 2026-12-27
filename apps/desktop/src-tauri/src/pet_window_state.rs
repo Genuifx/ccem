@@ -1,6 +1,5 @@
 use std::{
     collections::VecDeque,
-    sync::atomic::{AtomicBool, Ordering},
     time::{Duration, Instant},
 };
 
@@ -136,6 +135,7 @@ impl PetDragCoordinator {
         self.active.is_some()
     }
 
+    #[cfg(test)]
     pub(super) fn active_session_info(&self) -> Option<(u64, Duration)> {
         self.active
             .map(|session| (session.session_id, session.started_at.elapsed()))
@@ -311,11 +311,6 @@ pub(super) fn classify_pet_window_moved(
     did_frame_move(previous, current, PET_DRAG_MOVE_THRESHOLD_PT)
 }
 
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-pub(super) fn should_finish_macos_drag(left_button_down: bool, elapsed: Duration) -> bool {
-    !left_button_down || elapsed >= Duration::from_secs(60)
-}
-
 pub(super) fn should_apply_pet_resize(
     enabled: bool,
     current_epoch: u64,
@@ -446,49 +441,6 @@ impl PetRecoveryPolicy {
     }
 }
 
-pub(super) fn run_cancellable_main_action<T, F>(
-    cancelled: &AtomicBool,
-    action: F,
-) -> Option<Result<T, String>>
-where
-    F: FnOnce() -> Result<T, String>,
-{
-    if cancelled.load(Ordering::SeqCst) {
-        return None;
-    }
-    Some(action())
-}
-
-pub(super) fn appkit_content_rect_to_quartz(
-    content_x: f64,
-    content_y: f64,
-    width: f64,
-    height: f64,
-    primary_screen_height: f64,
-) -> PetHitRect {
-    let top = primary_screen_height - (content_y + height);
-    PetHitRect {
-        left: content_x,
-        right: content_x + width,
-        top,
-        bottom: top + height,
-    }
-}
-
-pub(super) fn appkit_cursor_to_window_local(
-    mouse_x: f64,
-    mouse_y: f64,
-    content_x: f64,
-    content_y: f64,
-    content_height: f64,
-) -> PetCursorLocalPosition {
-    PetCursorLocalPosition {
-        x: mouse_x - content_x,
-        y: content_height - (mouse_y - content_y),
-    }
-}
-
-#[cfg_attr(target_os = "macos", allow(dead_code))]
 pub(super) fn non_macos_cursor_to_window_local(
     cursor_x: f64,
     cursor_y: f64,
@@ -525,43 +477,6 @@ fn clamp_pet_window_dimension(value: f64, min: f64, max: f64) -> f64 {
     value.ceil().clamp(min, max)
 }
 
-pub(super) fn pet_window_position_preserving_anchor(
-    current_x: f64,
-    current_y: f64,
-    current_width: f64,
-    current_height: f64,
-    next_width: f64,
-    next_height: f64,
-) -> tauri::LogicalPosition<f64> {
-    tauri::LogicalPosition {
-        x: current_x + current_width - next_width,
-        y: current_y + current_height - next_height,
-    }
-}
-
-pub(super) fn monitor_bottom_right_position(
-    monitor_position: tauri::PhysicalPosition<i32>,
-    monitor_size: tauri::PhysicalSize<u32>,
-    scale_factor: f64,
-    window_width: f64,
-    window_height: f64,
-) -> tauri::LogicalPosition<f64> {
-    let scale = if scale_factor.is_finite() && scale_factor > 0.0 {
-        scale_factor
-    } else {
-        1.0
-    };
-    let origin_x = monitor_position.x as f64 / scale;
-    let origin_y = monitor_position.y as f64 / scale;
-    let monitor_width = monitor_size.width as f64 / scale;
-    let monitor_height = monitor_size.height as f64 / scale;
-    tauri::LogicalPosition {
-        x: origin_x + monitor_width - window_width - PET_WINDOW_MARGIN,
-        y: origin_y + monitor_height - window_height - PET_WINDOW_MARGIN,
-    }
-}
-
-#[cfg_attr(target_os = "macos", allow(dead_code))]
 pub(super) fn monitor_bottom_right_physical_position(
     monitor_position: tauri::PhysicalPosition<i32>,
     monitor_size: tauri::PhysicalSize<u32>,
@@ -582,7 +497,6 @@ pub(super) fn monitor_bottom_right_physical_position(
     tauri::PhysicalPosition::new(x.round() as i32, y.round() as i32)
 }
 
-#[cfg_attr(target_os = "macos", allow(dead_code))]
 pub(super) fn clamp_physical_position_to_monitor(
     position: tauri::PhysicalPosition<i32>,
     window_size: tauri::LogicalSize<f64>,
@@ -604,24 +518,3 @@ pub(super) fn clamp_physical_position_to_monitor(
     tauri::PhysicalPosition::new(position.x.clamp(min_x, max_x), position.y.clamp(min_y, max_y))
 }
 
-pub(super) fn clamp_position_to_monitor(
-    position: tauri::LogicalPosition<f64>,
-    window_size: tauri::LogicalSize<f64>,
-    monitor_position: tauri::PhysicalPosition<i32>,
-    monitor_size: tauri::PhysicalSize<u32>,
-    scale_factor: f64,
-) -> tauri::LogicalPosition<f64> {
-    let scale = if scale_factor.is_finite() && scale_factor > 0.0 {
-        scale_factor
-    } else {
-        1.0
-    };
-    let min_x = monitor_position.x as f64 / scale;
-    let min_y = monitor_position.y as f64 / scale;
-    let max_x = (min_x + (monitor_size.width as f64 / scale) - window_size.width).max(min_x);
-    let max_y = (min_y + (monitor_size.height as f64 / scale) - window_size.height).max(min_y);
-    tauri::LogicalPosition {
-        x: position.x.clamp(min_x, max_x),
-        y: position.y.clamp(min_y, max_y),
-    }
-}

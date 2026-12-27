@@ -5,6 +5,7 @@ import { ToggleSetting } from '@/components/ui/ToggleSetting';
 import { Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from '@/components/ui/select';
 import { useAppStore } from '@/store';
 import { invoke } from '@tauri-apps/api/core';
+import { listen } from '@tauri-apps/api/event';
 import { open as openExternal } from '@tauri-apps/plugin-shell';
 import { toast } from 'sonner';
 import { PERMISSION_PRESETS } from '@ccem/core/browser';
@@ -336,6 +337,16 @@ export function Settings() {
     };
     loadSettings();
   }, [captureLanguageHydration, hydratePersistedLanguage]);
+
+  // The cat's own menu can hide it while this page is open.
+  useEffect(() => {
+    const unlisten = listen<boolean>('pet-window-enabled-changed', (event) => {
+      setDesktopPetEnabled(Boolean(event.payload));
+    });
+    return () => {
+      void unlisten.then((stop) => stop()).catch(() => {});
+    };
+  }, []);
 
   // Apply theme to DOM
   useEffect(() => {

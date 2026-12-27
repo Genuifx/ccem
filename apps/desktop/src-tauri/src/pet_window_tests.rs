@@ -1,37 +1,3 @@
-#[cfg(all(test, target_os = "macos"))]
-mod tests {
-    use super::super::*;
-    use objc2_app_kit::NSWindowCollectionBehavior;
-
-    #[test]
-    fn pet_macos_collection_behavior_replaces_conflicting_defaults() {
-        let behavior = pet_macos_collection_behavior(
-            NSWindowCollectionBehavior::MoveToActiveSpace
-                | NSWindowCollectionBehavior::Managed
-                | NSWindowCollectionBehavior::Transient
-                | NSWindowCollectionBehavior::ParticipatesInCycle
-                | NSWindowCollectionBehavior::FullScreenPrimary
-                | NSWindowCollectionBehavior::FullScreenNone
-                | NSWindowCollectionBehavior::Primary
-                | NSWindowCollectionBehavior::Auxiliary,
-        );
-
-        assert!(behavior.contains(NSWindowCollectionBehavior::CanJoinAllSpaces));
-        assert!(behavior.contains(NSWindowCollectionBehavior::CanJoinAllApplications));
-        assert!(behavior.contains(NSWindowCollectionBehavior::Stationary));
-        assert!(behavior.contains(NSWindowCollectionBehavior::IgnoresCycle));
-        assert!(behavior.contains(NSWindowCollectionBehavior::FullScreenAuxiliary));
-        assert!(!behavior.contains(NSWindowCollectionBehavior::MoveToActiveSpace));
-        assert!(!behavior.contains(NSWindowCollectionBehavior::Managed));
-        assert!(!behavior.contains(NSWindowCollectionBehavior::Transient));
-        assert!(!behavior.contains(NSWindowCollectionBehavior::ParticipatesInCycle));
-        assert!(!behavior.contains(NSWindowCollectionBehavior::FullScreenPrimary));
-        assert!(!behavior.contains(NSWindowCollectionBehavior::FullScreenNone));
-        assert!(!behavior.contains(NSWindowCollectionBehavior::Primary));
-        assert!(!behavior.contains(NSWindowCollectionBehavior::Auxiliary));
-    }
-}
-
 #[cfg(test)]
 mod size_tests {
     use super::super::*;
@@ -49,48 +15,6 @@ mod size_tests {
         let huge = pet_window_size(9999.0, f64::INFINITY);
         assert_eq!(huge.width, PET_WINDOW_MAX_WIDTH);
         assert_eq!(huge.height, PET_WINDOW_INITIAL_HEIGHT);
-    }
-
-    #[test]
-    fn pet_window_position_preserves_bottom_right_anchor_after_manual_move() {
-        let position =
-            pet_window_position_preserving_anchor(100.0, 200.0, 486.0, 144.0, 520.0, 180.0);
-
-        assert_eq!(position.x, 66.0);
-        assert_eq!(position.y, 164.0);
-    }
-
-    #[test]
-    fn monitor_bottom_right_position_uses_logical_coordinates_across_mixed_dpi() {
-        let primary = monitor_bottom_right_position(
-            tauri::PhysicalPosition::new(0, 0),
-            tauri::PhysicalSize::new(3840, 2160),
-            2.0,
-            388.0,
-            276.0,
-        );
-        assert_eq!(primary.x, 1504.0);
-        assert_eq!(primary.y, 776.0);
-
-        let secondary_1x = monitor_bottom_right_position(
-            tauri::PhysicalPosition::new(-387, 1080),
-            tauri::PhysicalSize::new(2560, 1440),
-            1.0,
-            388.0,
-            276.0,
-        );
-        assert_eq!(secondary_1x.x, -387.0 + 2560.0 - 388.0 - 28.0);
-        assert_eq!(secondary_1x.y, 1080.0 + 1440.0 - 276.0 - 28.0);
-
-        let secondary_2x = monitor_bottom_right_position(
-            tauri::PhysicalPosition::new(3840, 0),
-            tauri::PhysicalSize::new(5120, 2880),
-            2.0,
-            276.0,
-            276.0,
-        );
-        assert_eq!(secondary_2x.x, 1920.0 + 2560.0 - 276.0 - 28.0);
-        assert_eq!(secondary_2x.y, 1440.0 - 276.0 - 28.0);
     }
 
     #[test]
@@ -129,30 +53,6 @@ mod size_tests {
         );
         assert_eq!(clamped.x, 3840 + 1920 - 276);
         assert_eq!(clamped.y, 1080 - 276);
-    }
-
-    #[test]
-    fn clamp_position_to_monitor_keeps_resized_window_on_secondary_display() {
-        let clamped = clamp_position_to_monitor(
-            tauri::LogicalPosition::new(-500.0, 2400.0),
-            tauri::LogicalSize::new(388.0, 276.0),
-            tauri::PhysicalPosition::new(-387, 1080),
-            tauri::PhysicalSize::new(2560, 1440),
-            1.0,
-        );
-        assert_eq!(clamped.x, -387.0);
-        assert_eq!(clamped.y, 1080.0 + 1440.0 - 276.0);
-    }
-
-    #[test]
-    fn appkit_cursor_to_window_local_is_exact_across_mixed_dpi_displays() {
-        let primary = appkit_cursor_to_window_local(1620.0, 120.0, 1504.0, 28.0, 276.0);
-        assert_eq!(primary.x, 116.0);
-        assert_eq!(primary.y, 184.0);
-
-        let secondary = appkit_cursor_to_window_local(-100.0, -1000.0, -200.0, -1100.0, 276.0);
-        assert_eq!(secondary.x, 100.0);
-        assert_eq!(secondary.y, 176.0);
     }
 
     #[test]
@@ -256,17 +156,7 @@ mod size_tests {
     }
 
     #[test]
-    fn appkit_content_rect_to_quartz_and_hit_test_reject_transparent_margins_and_clipped_dismiss() {
-        let primary_quartz = appkit_content_rect_to_quartz(1504.0, 28.0, 388.0, 276.0, 1080.0);
-        assert_eq!(primary_quartz.left, 1504.0);
-        assert_eq!(primary_quartz.top, 776.0);
-        assert_eq!(primary_quartz.right, 1892.0);
-        assert_eq!(primary_quartz.bottom, 1052.0);
-
-        let secondary_quartz = appkit_content_rect_to_quartz(1757.0, -1412.0, 388.0, 276.0, 1080.0);
-        assert_eq!(secondary_quartz.left, 1757.0);
-        assert_eq!(secondary_quartz.top, 2216.0);
-
+    fn hit_test_rejects_transparent_margins_and_clipped_dismiss() {
         // Close button is hidden by default (`opacity-0 pointer-events-none`) and clipped
         // to its `overflow-hidden` bubble container (`left: 12, top: 132`), so dismiss_rects
         // never exposes transparent overhang pixels outside the bubble.
@@ -592,41 +482,4 @@ mod size_tests {
         assert_eq!(after_cancel.flush_resize, None);
     }
 
-    #[test]
-    fn macos_drag_finishes_only_when_left_button_releases_and_monitor_exit_is_race_free() {
-        assert!(!should_finish_macos_drag(true, Duration::from_millis(50)));
-        assert!(!should_finish_macos_drag(true, Duration::from_secs(5)));
-        assert!(should_finish_macos_drag(false, Duration::from_millis(10)));
-
-        // Concurrent re-enable right as monitor prepares to exit keeps running=true.
-        let mut running = true;
-        assert!(!try_exit_hit_test_monitor(&mut running, true));
-        assert!(running);
-
-        // When still disabled, monitor atomically clears running=false and exits.
-        assert!(try_exit_hit_test_monitor(&mut running, false));
-        assert!(!running);
-    }
-
-    #[test]
-    fn run_cancellable_main_action_skips_execution_after_timeout_cancel() {
-        let cancelled = AtomicBool::new(false);
-        let ran = AtomicBool::new(false);
-
-        let ok = run_cancellable_main_action(&cancelled, || {
-            ran.store(true, Ordering::SeqCst);
-            Ok(42)
-        });
-        assert_eq!(ok, Some(Ok(42)));
-        assert!(ran.load(Ordering::SeqCst));
-
-        cancelled.store(true, Ordering::SeqCst);
-        let ran_after_cancel = AtomicBool::new(false);
-        let skipped = run_cancellable_main_action(&cancelled, || {
-            ran_after_cancel.store(true, Ordering::SeqCst);
-            Ok(99)
-        });
-        assert_eq!(skipped, None);
-        assert!(!ran_after_cancel.load(Ordering::SeqCst));
-    }
 }

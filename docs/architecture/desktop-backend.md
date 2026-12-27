@@ -26,6 +26,7 @@ Source: `apps/desktop/src-tauri/src/`
 | `session.rs` | ~520 | `SessionManager` — terminal-backed session persistence |
 | `tray.rs` | ~1130 | Tray icon, its right-click environment/permission menus, and the web panel used on Windows and macOS 13 or older |
 | `tray_native.rs`, `../native/tray/` | ~720 | Native menu bar panel (macOS 14+): Rust builds JSON snapshots and handles actions, SwiftUI draws them. `build.rs` compiles the Swift files with `swiftc`. Lead avatars come from `scripts/generate-tray-avatars.mjs`; rerun it after changing `LeadAvatar.tsx` |
+| `pet_native.rs`, `../native/pet/` | ~620 | Native desktop cat (macOS): Rust turns session states into a mood and bubbles, AppKit + Core Animation draw and animate them. Never set `ignoresMouseEvents` on its windows: that ends the automatic click-through of transparent pixels |
 | `unified_runtime.rs` | — | `UnifiedSessionManager` — facade over headless + interactive |
 | `unified_session.rs` | — | `UnifiedSessionInfo`, `RuntimeInput`, debug types |
 | `event_bus.rs` | — | `ReplayBatch` — sequential event buffering for frontend polling |
