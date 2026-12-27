@@ -16,7 +16,9 @@ Object.assign(window, { profileCalls: calls });
 mockWindows('main');
 mockIPC(async (command, args) => {
   if (command === 'get_settings') return { language: 'en', theme: 'light' };
-  if (command === 'save_settings') calls.push({ command, args });
+  if (['save_settings', 'save_enabled_environments', 'set_current_env', 'plugin:shell|open'].includes(command)) {
+    calls.push({ command, args });
+  }
   if (command === 'inspect_claude_task_profile' || command === 'repair_claude_task_profile') {
     calls.push({ command, args });
     return {
@@ -40,7 +42,9 @@ function usage(inputTokens: number, outputTokens: number, cacheReadTokens = 0, c
 
 createRoot(document.getElementById('root')!).render(
   <LocaleProvider><TooltipProvider>
-    {location.search === '?analytics'
+    {location.search === '?grid'
+      ? <EnvList viewMode="grid" />
+      : location.search === '?analytics'
       ? <ModelDistribution
           breakdown={{
             '2026-01-01': { Alpha: usage(7, 3), Beta: usage(2, 2, 2, 4) },

@@ -48,20 +48,8 @@ test('bundled CCEM agent skill teaches waiting on delegated work through receipt
   assert.match(skillSource, /ccem desktop ask --title [^\n]*--option [^\n]*--json/);
 });
 
-test('bundled CCEM agent skill matches the supported cron CLI contract', async () => {
-  const [skillSource, cliSource] = await Promise.all([
-    fs.readFile(path.join(repoRoot, 'packages/agent-skills/ccem/SKILL.md'), 'utf8'),
-    fs.readFile(path.join(repoRoot, 'apps/cli/src/cronCommands.ts'), 'utf8'),
-  ]);
-  const cronStart = cliSource.indexOf('const cronCmd = program');
-  assert.notEqual(cronStart, -1);
-
-  const cronCliSource = cliSource.slice(cronStart);
-  const cronCommands = [...cronCliSource.matchAll(/cronCmd\s*\n\s*\.command\('([^']+)'\)/g)]
-    .map((match) => match[1].split(' ')[0]);
-
-  assert.deepEqual(cronCommands, ['list', 'show', 'notification-targets', 'create', 'delete', 'trigger']);
-  assert.match(skillSource, /supports `list`, `show`, `notification-targets`, `create`, `trigger`, and `delete`/);
+test('bundled CCEM agent skill documents task selectors and safe alternatives for editing', async () => {
+  const skillSource = await fs.readFile(path.join(repoRoot, 'packages/agent-skills/ccem/SKILL.md'), 'utf8');
   assert.match(skillSource, /ccem cron list --json/);
   assert.match(skillSource, /ccem cron show "<taskIdOrName>" --json/);
   assert.match(skillSource, /ccem cron notification-targets --json/);

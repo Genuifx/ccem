@@ -2,40 +2,12 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { build } from 'esbuild';
 
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-
-function isEnvironmentEnabled(name, enabledEnvironments) {
-  if (enabledEnvironments == null) return true;
-  return enabledEnvironments.includes(name);
-}
-
-function filterRuntimeEnvironments(environments, enabledEnvironments, options = {}) {
-  if (enabledEnvironments == null) return environments;
-  const enabledSet = new Set(enabledEnvironments);
-  const currentEnv = options.currentEnv ?? null;
-  return environments.filter((env) => enabledSet.has(env.name) || env.name === currentEnv);
-}
-
-function suggestCopiedEnvironmentName(sourceName, existingNames) {
-  const existing = new Set(existingNames);
-  const base = `${sourceName}-copy`;
-  if (!existing.has(base)) return base;
-  let index = 2;
-  while (existing.has(`${base}-${index}`)) index += 1;
-  return `${base}-${index}`;
-}
-
-function toggleEnabledEnvironment(name, enabledEnvironments, allEnvironmentNames) {
-  if (enabledEnvironments == null) {
-    return allEnvironmentNames.filter((envName) => envName !== name);
-  }
-  if (enabledEnvironments.includes(name)) {
-    return enabledEnvironments.filter((envName) => envName !== name);
-  }
-  return [...enabledEnvironments, name];
-}
+const entry = path.resolve(import.meta.dirname, '../src/lib/enabledEnvironments.ts');
+const result = await build({ entryPoints: [entry], bundle: true, format: 'esm', write: false });
+const { isEnvironmentEnabled, filterRuntimeEnvironments, suggestCopiedEnvironmentName, toggleEnabledEnvironment } =
+  await import('data:text/javascript;base64,' + Buffer.from(result.outputFiles[0].contents).toString('base64'));
 
 const envs = [
   { name: 'official' },
@@ -58,6 +30,14 @@ test('keeps current env visible even when disabled', () => {
     filterRuntimeEnvironments(envs, ['glm'], { currentEnv: 'official' }),
     [{ name: 'official' }, { name: 'glm' }],
   );
+});
+
+test('both runtime pickers retain all selected environments exactly once in configured order', () => {
+  assert.deepEqual(
+    filterRuntimeEnvironments(envs, ['glm'], { currentEnv: ['kimi', 'official', 'glm', 'unknown'] }),
+    envs,
+  );
+  assert.deepEqual(filterRuntimeEnvironments(envs, [], { currentEnv: ['kimi'] }), [{ name: 'kimi' }]);
 });
 
 test('bootstraps enable list on first toggle (legacy → managed)', () => {
@@ -92,7 +72,7 @@ test('suggests unique copied environment names', () => {
 
 test('environment enablement persists through its field-scoped command', async () => {
   const source = await fs.readFile(
-    path.resolve(__dirname, '../src/hooks/useTauriCommands.ts'),
+    path.resolve(import.meta.dirname, '../src/hooks/useTauriCommands.ts'),
     'utf8',
   );
 

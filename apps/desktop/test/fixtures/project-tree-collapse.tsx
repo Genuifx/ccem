@@ -14,6 +14,11 @@ const sessions: HistorySessionItem[] = Array.from({ length: 40 }, (_, index) => 
   timestamp: Date.now() - index * 60_000,
 }));
 
+if (new URLSearchParams(location.search).has('pins')) {
+  localStorage.setItem('ccem-workspace-pinned-sessions',
+    JSON.stringify(sessions.slice(0, 10).map(s => s.source + ':' + s.id)));
+}
+
 function Fixture() {
   const [collapsed, setCollapsed] = useState(
     new URLSearchParams(location.search).has('collapsed'),

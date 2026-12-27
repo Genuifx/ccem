@@ -12035,16 +12035,11 @@ mod tests {
     use std::sync::{mpsc, Arc, Barrier, Condvar, Mutex, OnceLock};
     use std::time::{Duration, Instant};
 
-    #[cfg(unix)]
     #[test]
     fn captured_claude_runtime_survives_record_reload_and_never_reselects_missing_path() {
-        use std::os::unix::fs::PermissionsExt;
-        let temp = tempfile::tempdir().unwrap();
-        let binary = temp.path().join("captured-claude");
-        fs::write(&binary, "#!/bin/sh\ncase \"$1\" in --version) echo '2.1.220 (Claude Code)';; *) echo '--input-format --output-format --permission-mode --resume';; esac\n").unwrap();
-        fs::set_permissions(&binary, fs::Permissions::from_mode(0o700)).unwrap();
+        let (_runtime, binary) = crate::claude_runtime::pinned_test_runtime();
         let mut record = native_record("claude-pinned-path", "stopped", false);
-        record.claude_path = Some(binary.to_string_lossy().into_owned());
+        record.claude_path = Some(binary.clone());
         let record: NativeSessionRecord = serde_json::from_slice(&serde_json::to_vec(&record).unwrap()).unwrap();
         assert_eq!(super::captured_claude_runtime_path(&record).unwrap(), record.claude_path);
         fs::remove_file(&binary).unwrap();
@@ -19549,8 +19544,10 @@ wait"#,
 
     #[test]
     fn reconnect_prepare_failure_restores_the_complete_terminal_record() {
+        let (_runtime, binary) = crate::claude_runtime::pinned_test_runtime();
         let runtime_id = "native-reconnect-prepare-rollback";
         let mut record = native_record(runtime_id, "interrupted", false);
+        record.claude_path = Some(binary);
         record.env_name = "official".into();
         record.last_error = Some("failure before reconnect".into());
         record.router = Some(reconnect_router_record(LaunchTransport::Routed));
@@ -19583,8 +19580,10 @@ wait"#,
 
     #[test]
     fn reconnect_insert_failure_restores_record_and_router_generation_facts() {
+        let (_runtime, binary) = crate::claude_runtime::pinned_test_runtime();
         let runtime_id = "native-reconnect-insert-rollback";
         let mut original = native_record(runtime_id, "processing", true);
+        original.claude_path = Some(binary);
         original.env_name = "official".into();
         original.last_error = Some("diagnostic retained across rollback".into());
         original.router = Some(reconnect_router_record(LaunchTransport::Routed));
@@ -21332,6 +21331,7 @@ wait"#,
 
     #[test]
     fn ensure_handle_after_stop_retires_dead_handle_and_reconnects_without_self_deadlock() {
+        let (_runtime, binary) = crate::claude_runtime::pinned_test_runtime();
         let runtime_id = format!(
             "native-stop-reconnect-no-deadlock-{}",
             Utc::now().timestamp_nanos_opt().unwrap_or_default()
@@ -21339,6 +21339,7 @@ wait"#,
         let manager = Arc::new(manager_with_handle(&runtime_id));
         manager
             .update_record(&runtime_id, |record| {
+                record.claude_path = Some(binary);
                 record.env_name = crate::config::OFFICIAL_ENV_NAME.to_string();
                 record.status = "stopping".to_string();
             })

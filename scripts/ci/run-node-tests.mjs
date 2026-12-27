@@ -87,11 +87,8 @@ export async function runNode(args, { maxKiB = 2 * 1024 * 1024, timeoutMs = 20 *
 
 if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {
   const files = process.argv.slice(2);
-  // The browser process also compiles the UI with Vite. Give that one
-  // worker more heap within the same total group budget.
-  const browser = files.length > 0 && files.every(file => file.endsWith('.browser.mjs'));
   process.exitCode = await runNode([
-    browser ? '--max-old-space-size=1536' : '--max-old-space-size=640',
+    '--max-old-space-size=640',
     '--test', '--test-concurrency=1', '--test-timeout=90000',
     ...files,
   ]);

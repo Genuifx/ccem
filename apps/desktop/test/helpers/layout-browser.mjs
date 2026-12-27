@@ -4,7 +4,47 @@
 import assert from 'node:assert/strict';
 import path from 'node:path';
 import { chromium } from 'playwright';
-import { build } from 'vite';
+import { build, stop } from 'esbuild';
+import postcss from 'postcss';
+import postcssConfig from '../../postcss.config.js';
+
+// Keep the production PostCSS pipeline, but release the JS compiler before
+// launching Chromium. The production Vite build runs in both platform jobs.
+async function compile(root, fixtures) {
+  let result;
+  try {
+    result = await build({
+      absWorkingDir: root,
+      entryPoints: fixtures.map(name => 'test/fixtures/' + name + '.tsx'),
+      outdir: root, write: false, bundle: true, splitting: true, format: 'esm',
+      jsx: 'automatic', platform: 'browser', target: 'es2022',
+      alias: { '@': path.join(root, 'src') },
+      define: {
+        'import.meta.env': JSON.stringify({ DEV: false, PROD: true, MODE: 'production', BASE_URL: '/' }),
+        'process.env.NODE_ENV': '"production"',
+      },
+      loader: { '.svg': 'dataurl', '.webp': 'dataurl', '.png': 'dataurl', '.jpg': 'dataurl' },
+    });
+  } finally {
+    await stop();
+  }
+  const assets = new Map();
+  const stylesheets = new Map();
+  for (const file of result.outputFiles) {
+    const key = '/' + path.basename(file.path);
+    if (file.path.endsWith('.css')) {
+      const css = file.text;
+      if (!stylesheets.has(css)) {
+        const from = path.join(root, 'src/index.css');
+        stylesheets.set(css, (await postcss(postcssConfig.plugins).process(css, { from })).css);
+      }
+      assets.set(key, { contentType: 'text/css', body: stylesheets.get(css) });
+    } else {
+      assets.set(key, { contentType: 'text/javascript', body: Buffer.from(file.contents) });
+    }
+  }
+  return assets;
+}
 
 export async function layoutBrowser() {
   const root = path.resolve(import.meta.dirname, '../..');
@@ -12,28 +52,14 @@ export async function layoutBrowser() {
     'attention-layout', 'composer-scroll', 'project-tree-collapse', 'layout-regressions',
     'settings-profile', 'session-reference-composer',
   ];
-  const result = await build({
-    root,
-    logLevel: 'error',
-    build: {
-      write: false,
-      minify: false,
-      cssCodeSplit: false,
-      rollupOptions: {
-        input: Object.fromEntries(fixtures.map(name => [name, path.join(root, 'test/fixtures', name + '.tsx')])),
-        output: { entryFileNames: '[name].js' },
-      },
-    },
-  });
-  const assets = new Map(result.output.map(asset => ['/' + asset.fileName, asset]));
-  const stylesheet = result.output.find(asset => asset.fileName.endsWith('.css'));
-  assert.ok(stylesheet, 'the browser fixtures require the desktop stylesheet');
+  const assets = await compile(root, fixtures);
   const browser = await chromium.launch({ channel: process.env.PLAYWRIGHT_CHANNEL });
   return {
     close: () => browser.close(),
     async open(t, fixture, width = 960, height = 700, deviceScaleFactor = 1) {
       const [name] = fixture.split('?');
       assert.ok(fixtures.includes(name), 'unknown browser fixture ' + name);
+      assert.ok(assets.has('/' + name + '.css'), 'each fixture requires the desktop stylesheet');
       const page = await browser.newPage({ viewport: { width, height }, reducedMotion: 'reduce', deviceScaleFactor });
       const errors = [];
       page.on('pageerror', error => errors.push(error.message));
@@ -48,16 +74,13 @@ export async function layoutBrowser() {
         if (url.pathname === '/' + name) {
           return route.fulfill({
             contentType: 'text/html',
-            body: `<!doctype html><meta charset="utf-8"><link rel="stylesheet" href="/${stylesheet.fileName}">
+            body: `<!doctype html><meta charset="utf-8"><link rel="stylesheet" href="/${name}.css">
               <div id="root"></div><script type="module" src="/${name}.js"></script>`,
           });
         }
         const asset = assets.get(url.pathname);
         if (!asset) return route.abort();
-        return route.fulfill({
-          contentType: asset.type === 'chunk' ? 'text/javascript' : 'text/css',
-          body: asset.type === 'chunk' ? asset.code : asset.source,
-        });
+        return route.fulfill(asset);
       });
       await page.goto('https://ccem.invalid/' + fixture);
       await page.locator('#root > *').first().waitFor({ state: 'attached' });

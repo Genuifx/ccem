@@ -32,6 +32,12 @@ async function reachable(locator) {
 }
 
 async function wheelToEdge(page, locator, end) {
+  // Radix mounts a portal before Floating UI has positioned it. Its scroll
+  // viewport already has positive dimensions while the popup is off-screen.
+  await page.waitForFunction(el => {
+    const { x, y, width, height } = el.getBoundingClientRect();
+    return el.contains(document.elementFromPoint(x + 10, y + height / 2)) && width > 10;
+  }, await locator.elementHandle());
   const box = await reachable(locator);
   await page.mouse.move(box.x + 10, box.y + box.height / 2);
   await page.mouse.wheel(0, end ? 10_000 : -10_000);
@@ -79,6 +85,32 @@ test('sidebar survives collapse and distinguishes open from context menu at the 
   assert.equal(await project.getAttribute('aria-expanded'), 'false', 'explicit collapse survives a sidebar toggle');
 });
 
+test('all pinned sessions remain reachable without a second scrollbar', async t => {
+  const page = await browser.open(t, 'project-tree-collapse?pins', 940, 770);
+  await page.getByText(zh.workspace.pinnedSessions, { exact: true }).waitFor();
+  const last = page.getByText('Conversation 9', { exact: true });
+  await reachable(last);
+  await last.click();
+  assert.equal(await page.getByTestId('selection').textContent(), 'claude:collapse-9');
+});
+
+test('expanding a project paginates sessions and reports progress beside load more', async t => {
+  const page = await browser.open(t, 'project-tree-collapse', 960, 740);
+  const project = page.getByRole('button', { name: /^Project 0\b/ });
+  if (await project.getAttribute('aria-expanded') === 'false') await project.click();
+  const list = page.locator('[data-project-children]').filter({ hasText: 'Conversation 0' });
+  const last = list.getByText('Conversation 7', { exact: true });
+  const more = button(list, zh.workspace.loadMore);
+  const shown = await list.getByText(/^\d+\/8$/).textContent();
+  assert.equal(Number(shown.split('/')[0]), await list.getByText(/^Conversation \d+$/).count());
+  assert.equal(await last.count(), 0);
+  await more.click();
+  await reachable(last);
+  await button(list, zh.workspace.collapseList).click();
+  await more.waitFor();
+  assert.equal(await last.count(), 0);
+});
+
 test('workspace actions fit as the strip narrows and the search field leaves room to close', async t => {
   const page = await browser.open(t, 'layout-regressions?toolbar');
   const sidebar = page.locator('[data-ccem-workspace-sidebar-toggle]');
@@ -96,6 +128,9 @@ test('workspace actions fit as the strip narrows and the search field leaves roo
     assert.ok(folded.width < wide.width && Math.abs(folded.width - folded.height) <= 1, 'search folds to an icon');
     const action = await reachable(panel);
     assert.ok(action.x + action.width < width, 'side-panel action and shadow fit');
+    const clearance = await panel.evaluate(el =>
+      el.parentElement.getBoundingClientRect().right - el.getBoundingClientRect().right);
+    assert.ok(clearance >= 4, 'the last chip has space for its shadow inside the clipping ancestor');
     await panel.click();
     await paint(page);
     const after = await reachable(panel);
@@ -165,6 +200,9 @@ test('short windows keep the effort slider, last environment and nested menu rea
   const slider = await reachable(menu.getByRole('slider'));
   assert.ok(slider.y >= 0);
   const group = menu.getByRole('menuitem', { name: /Opus/ });
+  const heights = await menu.locator('[data-env-group-row]').evaluateAll(rows => rows.map(r => r.offsetHeight));
+  assert.ok(heights.length > 2 && Math.max(...heights) - Math.min(...heights) <= 1,
+    'single and multiple environment rows have the same height');
   await group.hover();
   const panel = menu.getByRole('group', { name: 'claude-opus-4-8' });
   const nestedChoice = panel.getByRole('menuitem').last();
@@ -331,8 +369,14 @@ test('zoomed Markdown fits the transcript and wide code or tables scroll locally
   const log = page.locator(transcript);
   const item = page.getByRole('listitem').nth(9);
   await item.waitFor();
+  await page.waitForFunction(() => document.documentElement.style.getPropertyValue('--ccem-app-zoom') === '1');
   const initial = await item.evaluate(el => parseFloat(getComputedStyle(el).fontSize));
-  for (let i = 0; i < 4; i++) await page.keyboard.press('ControlOrMeta+Equal');
+  for (let i = 0; i < 4; i++) {
+    const before = await item.evaluate(el => parseFloat(getComputedStyle(el).fontSize));
+    await page.keyboard.press('ControlOrMeta+Equal');
+    await page.waitForFunction(({ el, before }) => parseFloat(getComputedStyle(el).fontSize) > before,
+      { el: await item.elementHandle(), before });
+  }
   await paint(page);
   const zoomed = await item.evaluate(el => {
     const style = getComputedStyle(el);
@@ -483,6 +527,37 @@ test('switching the settings language also translates an empty environment searc
   await filter.clear();
   await page.getByText('Test 0', { exact: true }).waitFor();
   assert.equal(await page.getByText(en.environments.noResults, { exact: true }).count(), 0);
+});
+
+test('About opens the repository and issue tracker through the native shell bridge', async t => {
+  const page = await browser.open(t, 'settings-profile', 1260, 760);
+  await button(page, en.settings.about).click();
+  await button(page, 'GitHub').click();
+  await button(page, en.settings.feedback).click();
+  assert.deepEqual(await page.evaluate(() => window.profileCalls
+    .filter(c => c.command === 'plugin:shell|open').map(c => c.args.path)), [
+    'https://github.com/Genuifx/ccem', 'https://github.com/Genuifx/ccem/issues',
+  ]);
+});
+
+test('hovering a grid card exposes its enable switch without activating the environment', async t => {
+  const page = await browser.open(t, 'settings-profile?grid');
+  const name = page.getByRole('heading', { name: 'Test 0' });
+  await name.hover();
+  const toggle = page.getByRole('switch', { name: en.environments.disableEnv }).first();
+  const row = await name.boundingBox();
+  const box = await reachable(toggle);
+  assert.ok(box.y > row.y + row.height && box.x > row.x + row.width / 2);
+  await toggle.click();
+  const enable = page.getByRole('switch', { name: en.environments.enableEnv });
+  await enable.waitFor();
+  assert.equal(await enable.getAttribute('aria-checked'), 'false');
+  await enable.click();
+  await enable.waitFor({ state: 'hidden' });
+  const writes = await page.evaluate(() => window.profileCalls);
+  assert.deepEqual(writes.map(c => c.command), ['save_enabled_environments', 'save_enabled_environments']);
+  assert.deepEqual(writes[0].args.names, ['Test 1', 'Test 2', 'Test 3', 'Test 4']);
+  assert.ok(writes[1].args.names.includes('Test 0'));
 });
 
 test('checking a Claude task profile never auto-repairs it and repair uses the displayed path', async t => {

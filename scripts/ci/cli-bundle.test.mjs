@@ -76,6 +76,28 @@ test('offline daily totals count a repeated assistant message once across local 
   }
 });
 
+test('bundled cron examples name supported commands and options in the executable', t => {
+  const { run } = fixture(t);
+  const skill = readFileSync(resolve(cli, '../../packages/agent-skills/ccem/SKILL.md'), 'utf8');
+  const help = run(['cron', '--help']).stdout;
+  const available = new Set([...help.matchAll(/^  ([a-z][\w-]*)\s/gm)].map(m => m[1]));
+  const checked = new Map();
+  for (const [, command, args] of skill.matchAll(/\bccem cron ([a-z][\w-]*)([^`\r\n]*)/g)) {
+    assert.ok(available.has(command), 'unknown cron command in SKILL.md: ' + command);
+    // Only ask for help. Never execute a documented action or pass its arguments.
+    if (!checked.has(command)) {
+      const usage = run(['cron', command, '--help']).stdout;
+      checked.set(command, new Set(usage.match(/--[\w-]+/g)));
+    }
+    for (const flag of args.match(/--[\w-]+/g) ?? []) {
+      assert.ok(checked.get(command).has(flag), 'unknown option in SKILL.md for ' + command + ': ' + flag);
+    }
+  }
+  for (const command of ['list', 'show', 'notification-targets', 'create', 'delete', 'trigger']) {
+    assert.ok(checked.has(command), 'missing cron example: ' + command);
+  }
+});
+
 test('setup installs a usable scheduling skill inside the managed profile', t => {
   const { run, profile } = fixture(t);
   run(['setup', 'cron']);
