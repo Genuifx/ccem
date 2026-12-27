@@ -80,6 +80,13 @@ def same_test(row):
     return positive == "pass" and isinstance(negative, str) and negative.startswith("assert:")
 
 
+def test_frame(row):
+    # Require a failure stack in the selected test file. Its location is
+    # evidence from this attempt, never a fixed line number to maintain.
+    lines = [row.get("line")] if row["method"] in METHODS["browser"] else row.get("stack_lines", [])
+    return bool(row.get("path") and lines) and all(type(n) is int and n > 0 for n in lines)
+
+
 def detected(row):
     """Never count a failure bit by itself. Check the evidence appropriate to the tool."""
     kind = row["method"]
@@ -98,13 +105,15 @@ def detected(row):
     if kind in METHODS["pair"]:
         base = row["commit"] if kind == "parent" else SHA
         return (row["base"] == base and row["paths"] and hashed(row["test_sha256"]) and same_test(row)
+                and test_frame(row)
                 and row["head_control"] == 0 and hashed(row["head_test_sha256"])
                 and (row.get("detector") == "head-call" or
                      (row.get("detector") == "head-file" and row["test_sha256"] == row["head_test_sha256"]))
                 and any(value.startswith("assert:") and row["head_tests"].get(name) == "pass"
                         for name, value in row["diagnostic"].items()))
     if kind in METHODS["node"] | METHODS["browser"]:
-        return hashed(row["patch"]) and hashed(row["test_sha256"]) and bool(row["paths"]) and same_test(row)
+        return (hashed(row["patch"]) and hashed(row["test_sha256"]) and bool(row["paths"])
+                and same_test(row) and test_frame(row))
     if kind == "rust-fault":
         return (row["negative"] == 101 and row["passed"] is True and row["active"] is True
                 and hashed(row["patch"]) and row.get("assertion_site") is not None

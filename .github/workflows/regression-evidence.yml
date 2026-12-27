@@ -46,6 +46,11 @@ jobs:
       CASE_IDS: ${{ matrix.ids }}
     steps:
       - uses: actions/checkout@v6
+        # Leave time for checkout's retries if the Git transfer stalls.
+        timeout-minutes: 5
+        env:
+          GIT_HTTP_LOW_SPEED_LIMIT: '1024'
+          GIT_HTTP_LOW_SPEED_TIME: '60'
         with:
           fetch-depth: 0
           persist-credentials: false

@@ -1,4 +1,9 @@
 {
+  "11": {
+    "reason": "Restore the original full redraw when moving the environment selection",
+    "title": "arrow navigation in a narrow terminal preserves untouched environment rows",
+    "file": "scripts/ci/cli-selector.test.mjs"
+  },
   "42": {
     "reason": "Let the remote import choose Conf's platform default instead of the shared CLI directory",
     "edits": [

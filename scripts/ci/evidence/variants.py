@@ -16,13 +16,15 @@ SELECTED = {int(s) for s in os.environ.get("CASE_IDS", "").split(",") if s}
 def reverse(commit):
     """Only reverse hunks whose entire postimage including local context matches exactly once."""
     delta = git("diff", "--no-renames", "--no-ext-diff", "--no-textconv", "-U2",
-                commit + "^", commit, "--", "apps", "packages", "server").decode(errors="replace")
+                commit + "^", commit, "--", "apps", "packages", "server", "src/ui.ts").decode(errors="replace")
     changes = []
     for block in delta.split("\ndiff --git "):
         match = re.search(r"(?m)^\+\+\+ b/([\w./-]+)$", block)
         if not match or "--- /dev/null" in block:
             continue
         path = match[1]
+        if path == "src/ui.ts":  # The CLI moved into the monorepo after the redraw fix.
+            path = "apps/cli/src/ui.ts"
         if not (production(path) and (ROOT / path).is_file() and
                 path.endswith((".ts", ".tsx", ".mjs", ".css", ".js", ".cjs"))):
             continue
@@ -58,7 +60,7 @@ def browser(file, title):
     except sp.TimeoutExpired:
         return 124, "timeout", None
     value = tap(result.stdout, re.escape(title)).get(title, "not executed")
-    location = re.search(r"layout-regressions.browser.mjs:(\d+):\d+\)?$", result.stdout, re.M)
+    location = re.search(re.escape(file) + r":(\d+):\d+\)?$", result.stdout, re.M)
     error = re.search(r"(?m)^\s+error: (?:\|[-+]?\n\s*)?(.*)", result.stdout)
     if error:
         print("Browser diagnostic:", error[1][:100])

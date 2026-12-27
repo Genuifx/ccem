@@ -12,6 +12,7 @@ from sandbox import release_test, tap
 SAMPLE = dict(id=55, commit=CASES[55]["commit"], parent="b" * 40, lane="pair-0",
               head=SHA, run=RUN, attempt=ATTEMPT, method="parent", check="behavior",
               control=0, negative=1, caught=True, base=CASES[55]["commit"], paths=["impl.ts"],
+              path="behavior.test.mjs", stack_lines=[42],
               head_control=0, head_tests={"behavior": "pass"}, head_test_sha256="d" * 64, detector="head-call",
               test_sha256="c" * 64, positive={"behavior": "pass"}, diagnostic={"behavior": "assert:ok"})
 
@@ -29,7 +30,7 @@ class HistoricalRateTests(unittest.TestCase):
     def test_no_credit_for_other_failures(self):
         self.assertTrue(detected(SAMPLE))
         self.assertTrue(credited(SAMPLE))
-        self.assertEqual(signal(SAMPLE), "assert:ok")
+        self.assertEqual(signal(SAMPLE), "assert:ok at behavior.test.mjs:42")
         self.assertEqual(signal(dict(SAMPLE, path="guard.mjs", stack_lines=[12, 73])), "assert:ok at guard.mjs:12,73")
         self.assertEqual(signal({}), "")
         revision = dict(SAMPLE, method="node-test-revision", body=["a" * 64, "b" * 64])
@@ -39,10 +40,18 @@ class HistoricalRateTests(unittest.TestCase):
                        dict(positive={"behavior": "SKIP"}), dict(diagnostic={"behavior": "TypeError"}),
                        dict(diagnostic={"other": "assert:ok"}), dict(paths=[]), dict(test_sha256=""),
                        dict(base=SAMPLE["parent"]), dict(caught=False), dict(head_control=1),
+                       dict(stack_lines=[]), dict(stack_lines=[0]), dict(path=""),
                        dict(detector=None), dict(detector="head-file"),
                        dict(head_tests={}), dict(head_tests={"other": "pass"})):
             with self.subTest(change=change):
                 self.assertFalse(detected({**SAMPLE, **change}))
+
+    def test_browser_requires_a_frame_and_assertion(self):
+        row = dict(SAMPLE, method="browser-fault", patch="a" * 64, line=12,
+                   positive="pass", diagnostic="assert:ok")
+        self.assertTrue(detected(row))
+        self.assertFalse(detected(dict(row, line=None)))
+        self.assertFalse(detected(dict(row, diagnostic="timeout")))
 
     def test_fault_must_execute_and_assert(self):
         site = ["src/file.rs", 42, "assert_eq!"]
