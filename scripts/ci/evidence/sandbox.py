@@ -154,7 +154,7 @@ def compare(src, file, title, damage):
     broken = damage()
     assert digest((broken / file).read_bytes()) == check
     bad, fault, message = evaluate(broken, file, title)
-    details["fault"] = fault or message
+    details["diagnostic"] = fault or message
     caught = any(reason.startswith("assert:") and control.get(name) == "pass"
                  for name, reason in fault.items())
     return good, bad, caught, details
