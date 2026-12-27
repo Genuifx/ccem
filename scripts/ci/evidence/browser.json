@@ -250,6 +250,17 @@
       ["apps/desktop/src/components/workspace/EnvironmentPicker.tsx","type=\"always\"\n        data-ccem-composer-environment-scroll","type=\"hover\"\n        data-ccem-composer-environment-scroll"]
     ]
   },
+  "307": {
+    "reason": "Move the temporary group outside the main scroll area and reserve a separate bottom section",
+    "edits": [
+      ["apps/desktop/src/components/workspace/ProjectTreeSections.tsx","      <ScrollArea className=\"flex-1 min-h-0 py-1\">",""],
+      ["apps/desktop/src/components/workspace/ProjectTreeSections.tsx","          <>\n            {isRecentMode ?","          <>\n            <ScrollArea className=\"flex-1 min-h-0 py-1\">\n            {isRecentMode ?"],
+      ["apps/desktop/src/components/workspace/ProjectTreeSections.tsx","            {groupNodes.length > 0 && (","            </ScrollArea>\n            {groupNodes.length > 0 && ("],
+      ["apps/desktop/src/components/workspace/ProjectTreeSections.tsx","      </ScrollArea>\n    </>","    </>"]
+    ],
+    "title": "active temporary tasks scroll with the other project rows and remain selectable",
+    "file": "apps/desktop/test/layout-regressions.browser.mjs"
+  },
   "323": {
     "reason": "Wait for the transcript scan on the initial tray render",
     "edits": [

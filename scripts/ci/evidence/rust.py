@@ -46,27 +46,30 @@ def at(commit, test, file, function, code):
     edit(commit, test, file, signature, signature + "\n if #FAULT# { " + code + " }\n")
 
 
-def check_macos_builder(root, artifacts):
+def check_macos_builder():
     """Compile both original window constructors against the project's actual Tauri features."""
     path = "apps/desktop/src-tauri/src/pet_window.rs"
-    flags = []
-    for name in ("tauri", "tauri_plugin_decorum"):
-        lib, = {f for item in artifacts if item["target"]["name"] == name
-                for f in item["filenames"] if f.endswith(".rlib")}
-        flags.extend(["-L", "dependency=" + str(Path(lib).parent), "--extern", name + "=" + lib])
+    # Let Cargo resolve all transitive dependencies and plugin search paths.
+    # Compile only after the instrumented test binary is no longer in use.
+    source = SOURCE / "lib.rs"
+    saved = source.read_bytes()
     codes, diagnostics, bodies = [], [], []
     for suffix in ("", "^"):
         original = git("show", CASES[104]["commit"] + suffix + ":" + path).decode()
         start = original.index("fn build_pet_window(")
         body = original[:original.index("pub fn sync_pet_window_visibility(")] + original[
             start:original.index("fn configure_pet_window(", start)]
-        source = root / "pet_window.rs"
-        source.write_text(body)
         bodies.append(digest(body.encode()))
-        check = sp.run(["rustc", "--edition=2021", "--crate-type=lib", "--emit=metadata",
-                        "--error-format=json", *flags, source], cwd=root, capture_output=True,
-                       text=True, timeout=60)
-        errors = [json.loads(line) for line in check.stderr.splitlines() if line.startswith("{")]
+        try:
+            source.write_text(body)
+            check = sp.run(["cargo", "test", "--locked", "--lib", "--no-run", "--message-format=json"],
+                           cwd=CRATE, stdout=sp.PIPE, text=True, timeout=300)
+        finally:
+            source.write_bytes(saved)
+        errors = [item["message"] for item in map(json.loads, check.stdout.splitlines())
+                  if item["reason"] == "compiler-message" and item["message"]["level"] == "error"]
+        for error in errors:
+            print("Window constructor:", error["message"][:240])
         codes.append(check.returncode)
         diagnostics.append([(e.get("code") or {}).get("code") for e in errors
                             if e.get("level") == "error" and e.get("code")])
@@ -107,7 +110,6 @@ fn evidence_variant(id: u32) -> bool {
     artifacts = [m for m in map(json.loads, result.stdout.splitlines()) if m["reason"] == "compiler-artifact"]
     binaries = [m["executable"] for m in artifacts if m["executable"] and m["profile"]["test"]]
     assert len(binaries) == 1
-    check_macos_builder(root, artifacts)
     return binaries[0]
 
 
@@ -189,3 +191,4 @@ def run():
             record(i, "rust-fault", test, good, bad, detected, passed=passed, active=active,
                    failures=locations, assertion_site=site, patch=digest(json.dumps(patches).encode()),
                    paths=sorted(set(p[0] + ".rs" for p in patches)))
+        check_macos_builder()

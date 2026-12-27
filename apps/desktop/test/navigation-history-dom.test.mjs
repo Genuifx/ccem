@@ -575,7 +575,7 @@ test('a native history todo stays with its session during navigation', async t =
   assert.equal(query(tasks).textContent, '');
 });
 
-test('WorkspaceSplitHistoryPane enforces read-only view when archived', async (t) => {
+test('split history respects archives and resumes editable sessions with their saved controls', async (t) => {
   const session = {
     id: 'arch-split-1',
     source: 'claude',

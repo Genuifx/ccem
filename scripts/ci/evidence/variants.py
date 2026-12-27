@@ -59,7 +59,7 @@ def browser(file, title):
         return 124, "timeout", None
     value = tap(result.stdout, re.escape(title)).get(title, "not executed")
     location = re.search(r"layout-regressions.browser.mjs:(\d+):\d+\)?$", result.stdout, re.M)
-    error = re.search(r"(?m)^\s+error: (.*)", result.stdout)
+    error = re.search(r"(?m)^\s+error: (?:\|[-+]?\n\s*)?(.*)", result.stdout)
     if error:
         print("Browser diagnostic:", error[1][:100])
     return result.returncode, value, int(location[1]) if location else None

@@ -87,6 +87,12 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ matrix.lane == 'audit' && github.token || '' }}
         run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} -X utf8 -B scripts/ci/evidence/measure.py
+      - name: Require repeatable browser controls after restoring the sources
+        if: matrix.lane == 'browser-0'
+        run: |
+          git diff --exit-code -- apps/desktop
+          pnpm test:browser
+          pnpm test:browser
       - name: Save comparisons
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v4

@@ -5,7 +5,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from aggregate import ATTEMPT, CASES, MINIMUM, RUN, SHA, collect, detected, enforce, schedule
+from aggregate import ATTEMPT, CASES, MINIMUM, RUN, SHA, collect, credited, detected, enforce, schedule, signal
 
 SAMPLE = dict(id=55, commit=CASES[55]["commit"], parent="b" * 40, lane="pair-0",
               head=SHA, run=RUN, attempt=ATTEMPT, method="parent", check="behavior",
@@ -26,6 +26,12 @@ class HistoricalRateTests(unittest.TestCase):
 
     def test_no_credit_for_other_failures(self):
         self.assertTrue(detected(SAMPLE))
+        self.assertTrue(credited(SAMPLE))
+        self.assertEqual(signal(SAMPLE), "assert:ok")
+        self.assertEqual(signal({}), "")
+        revision = dict(SAMPLE, method="node-test-revision", body=["a" * 64, "b" * 64])
+        self.assertTrue(detected(revision))
+        self.assertFalse(credited(revision))
         for change in (dict(control=1), dict(control=False), dict(negative=124), dict(negative=-9),
                        dict(positive={"behavior": "SKIP"}), dict(diagnostic={"behavior": "TypeError"}),
                        dict(diagnostic={"other": "assert:ok"}), dict(paths=[]), dict(test_sha256=""),
@@ -39,6 +45,9 @@ class HistoricalRateTests(unittest.TestCase):
         rust = dict(SAMPLE, method="rust-fault", negative=101, passed=True, active=True,
                     failures=[site], assertion_site=site, patch="d" * 64)
         self.assertTrue(detected(rust))
+        self.assertEqual(signal(rust), "src/file.rs:42:assert_eq!")
+        self.assertTrue(credited(rust))
+        self.assertFalse(credited(dict(rust, id=318)))
         for change in (dict(active=False), dict(passed=False), dict(assertion_site=None), dict(failures=[])):
             self.assertFalse(detected({**rust, **change}))
         excerpt = dict(SAMPLE, method="rust-excerpt", body=["e" * 64, "f" * 64], diagnostics=[[], ["behavior"]])

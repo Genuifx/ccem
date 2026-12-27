@@ -456,6 +456,14 @@
       ["apps/desktop/src/components/workspace/workspaceSidebarSessions.ts","if (sameAliases && sameActive) {\n    return previous;","if (sameAliases && sameActive) {\n    return next;"]
     ]
   },
+  "519": {
+    "reason": "Use the previous hard-coded max effort instead of the history session's saved effort",
+    "edits": [
+      ["apps/desktop/src/components/workspace/WorkspaceSplitHistoryPane.tsx","useState<EffortLevel>(initialControls.effort)","useState<EffortLevel>('max')"]
+    ],
+    "title": "split history respects archives and resumes editable sessions with their saved controls",
+    "file": "apps/desktop/test/navigation-history-dom.test.mjs"
+  },
   "521": {
     "reason": "Replace the selection set even when membership is unchanged",
     "edits": [

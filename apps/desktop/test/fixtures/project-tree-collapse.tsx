@@ -16,6 +16,14 @@ const sessions: HistorySessionItem[] = Array.from({ length: 40 }, (_, index) => 
 }));
 const activeSessionKeys = new Set(['claude:collapse-0']);
 
+if (new URLSearchParams(location.search).has('temporary')) {
+  sessions.push({
+    id: 'temporary', source: 'claude', display: 'Temporary task',
+    project: '/tmp/ccem-fixture', projectName: 'ccem-fixture', timestamp: Date.now(),
+  });
+  activeSessionKeys.add('claude:temporary');
+}
+
 if (new URLSearchParams(location.search).has('pins')) {
   localStorage.setItem('ccem-workspace-pinned-sessions',
     JSON.stringify(sessions.slice(0, 10).map(s => s.source + ':' + s.id)));

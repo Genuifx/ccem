@@ -31,13 +31,18 @@ async function reachable(locator) {
   return result;
 }
 
-async function wheelToEdge(page, locator, end) {
-  // Radix mounts a portal before Floating UI has positioned it. Its scroll
-  // viewport already has positive dimensions while the popup is off-screen.
-  await page.waitForFunction(el => {
+// Radix mounts the portal before Floating UI positions it. Wait for the
+// intended hit point, without scrolling an offscreen panel into view.
+async function waitForPopup(page, locator, inset = null) {
+  await page.waitForFunction(({ el, inset }) => {
     const { x, y, width, height } = el.getBoundingClientRect();
-    return el.contains(document.elementFromPoint(x + 10, y + height / 2)) && width > 10;
-  }, await locator.elementHandle());
+    return width > (inset ?? 0) && height > 0 &&
+      el.contains(document.elementFromPoint(x + (inset ?? width / 2), y + height / 2));
+  }, { el: await locator.elementHandle(), inset });
+}
+
+async function wheelToEdge(page, locator, end) {
+  await waitForPopup(page, locator, 10);
   const box = await reachable(locator);
   await page.mouse.move(box.x + 10, box.y + box.height / 2);
   await page.mouse.wheel(0, end ? 10_000 : -10_000);
@@ -134,6 +139,28 @@ test('the desktop pet keeps its visual size and only its body starts a drag', as
   assert.deepEqual(await actions(), [], 'right click must not start a drag');
   await click(0.47, 0.73);
   assert.deepEqual(await actions(), ['drag'], 'pressing the body starts one native drag');
+});
+
+test('active temporary tasks scroll with the other project rows and remain selectable', async t => {
+  const page = await browser.open(t, 'project-tree-collapse?temporary', 940, 390);
+  const list = page.locator(viewport).filter({ hasText: 'Project 0' });
+  const background = page.getByRole('button', { name: new RegExp(zh.workspace.backgroundGroups) });
+  const temporary = page.getByRole('button', { name: new RegExp(zh.workspace.temporaryProjects) });
+  if (await background.getAttribute('aria-expanded') === 'false') await background.click();
+  if (await temporary.getAttribute('aria-expanded') === 'false') await temporary.click();
+  const task = page.getByText('Temporary task', { exact: true });
+  await task.waitFor({ state: 'attached' });
+  await list.evaluate(el => { el.scrollTop = 0; });
+  await paint(page);
+  const before = await task.boundingBox();
+  await wheelToEdge(page, list, true);
+  const after = await task.boundingBox();
+  const moved = await list.evaluate(el => el.scrollTop);
+  assert.ok(moved > 0 && Math.abs(before.y - after.y - moved) < 2,
+    'the temporary group must travel with the list instead of reserving a separate dock');
+  await reachable(task);
+  await task.click();
+  assert.equal(await page.getByTestId('selection').textContent(), 'claude:temporary');
 });
 
 test('all pinned sessions remain reachable without a second scrollbar', async t => {
@@ -385,9 +412,10 @@ test('usage is available before any events and clicking the ring pins it until d
   const ring = button(page, en.workspace.usagePanelTitle);
   await ring.click();
   const empty = page.getByText(en.workspace.usagePanelEmpty);
-  await empty.waitFor();
+  await waitForPopup(page, empty);
   await page.mouse.move(20, 20);
   await page.clock.fastForward(1000);
+  await paint(page);
   await reachable(empty);
   await page.keyboard.press('Escape');
   await empty.waitFor({ state: 'hidden' });
@@ -404,9 +432,11 @@ test('hover opens usage, switching to composition pins the panel and renders dis
   assert.equal(await composition.count(), 1, 'hover presents the complete usage panel');
   await composition.click();
   assert.equal(await composition.getAttribute('aria-pressed'), 'true');
+  const chart = page.getByLabel(en.workspace.contextCompositionTitle, { exact: true });
+  await waitForPopup(page, chart);
   await page.mouse.move(20, 20);
   await page.clock.fastForward(1000);
-  const chart = page.getByLabel(en.workspace.contextCompositionTitle, { exact: true });
+  await paint(page);
   await reachable(chart);
   for (const light of [false, true]) {
     await page.evaluate(light => document.documentElement.classList.toggle('light', light), light);
@@ -549,11 +579,12 @@ test('external actions stay open across the hover gap and dismiss on exit or Esc
   const trigger = button(page, zh.workspace.externalActions);
   const menu = page.getByRole('menu');
   const handoff = menu.getByRole('menuitem', { name: zh.workspace.hermesHandoffTitle });
+  const point = await reachable(trigger);
   const launcher = await trigger.elementHandle();
-  await trigger.hover();
-  await handoff.waitFor();
-  const motion = await menu.evaluate(el => getComputedStyle(el).animationName);
-  assert.notEqual(motion, 'none', 'open menus have an entry animation with normal motion enabled');
+  // A locator hover can retry when opening the menu itself intercepts the
+  // pointer. Move once, as a user would, and observe the resulting hit target.
+  await page.mouse.move(point.x + point.width / 2, point.y + point.height / 2);
+  await paint(page);
   // Keep the pointer over the launcher through the tooltip delay. A modal
   // menu makes the launcher inert and can start its close timer immediately.
   await page.clock.fastForward(1000);
@@ -564,6 +595,8 @@ test('external actions stay open across the hover gap and dismiss on exit or Esc
     return el.contains(document.elementFromPoint(x + width / 2, y + height / 2));
   }), 'the launcher must still receive pointer events while its menu is open');
   assert.equal(await page.getByRole('tooltip').count(), 0, 'the tooltip must not cover the menu');
+  const motion = await menu.evaluate(el => getComputedStyle(el).animationName);
+  assert.notEqual(motion, 'none', 'open menus have an entry animation with normal motion enabled');
   await handoff.hover();
   await page.clock.fastForward(1000);
   await reachable(handoff);

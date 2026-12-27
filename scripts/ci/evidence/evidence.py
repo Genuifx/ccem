@@ -46,7 +46,9 @@ def record(i, method, test, ok, fault, detected, **details):
     data = json.dumps(result, ensure_ascii=False, separators=(",", ":"))
     with (OUT / (LANE + ".jsonl")).open("a", encoding="utf8") as file:
         print(data, file=file)
-    print("COMPARISON " + data, flush=True)
+    # Prevent the Actions TypeScript problem matcher from annotating the
+    # clean checkout with the intentionally failing variant's diagnostic.
+    print("COMPARISON " + data.replace(": error TS", r": \u0065rror TS"), flush=True)
 
 
 def finish():

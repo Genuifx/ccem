@@ -5,10 +5,11 @@ import json
 import os
 from pathlib import Path
 import re
-from evidence import ATTEMPT, CASES, HERE, OUT, RUN, SHA, git
+from evidence import ATTEMPT, CASES, HERE, OUT, RUN, SHA, digest, git
 
 LEDGER_BLOB = "2e164980bf14534a83fe4687c2fc3cee5e355d10"
 MINIMUM = (len(CASES) * 9 + 9) // 10
+FIXTURES = "Historical test revisions and test-only fixtures (supplemental)"
 GROUPS = {
     "Production files from the fixing commit and its parent": {"parent"},
     "Original parent files applied to the current tree": {"parent-transplant"},
@@ -17,7 +18,7 @@ GROUPS = {
         "tool-parent", "rust-excerpt", "windows-parent", "sqlite-parent",
         "release-input", "git-index", "locked-versions", "dependency-audit",
     },
-    "Historical test or test fixture changes": {
+    FIXTURES: {
         "windows-test-revision", "node-test-revision", "rust-test-revision", "shell-test-revision",
     },
     "Reintroduced faults in the current implementation": {
@@ -143,39 +144,83 @@ def collect(folder, owners):
     return results
 
 
+def category(row):
+    # Terminal command capture and the launch log location only change
+    # under cfg(test). Keep them separate even though the assertion is fixed.
+    return FIXTURES if row["id"] in {318, 325} else GROUP[row["method"]]
+
+
+def credited(row):
+    return category(row) != FIXTURES and detected(row)
+
+
 def enforce(caught, missed):
     require(len(caught) >= MINIMUM and not missed, "Historical regression check failed")
 
 
+def signal(row):
+    """Short diagnostic for the downloadable index. The raw receipt remains authoritative."""
+    if row.get("assertion_site"):
+        return ":".join(map(str, row["assertion_site"]))
+    if row.get("sqlite_steps"):
+        return "SQLite steps " + " -> ".join(map(str, row["sqlite_steps"]))
+    if row.get("diagnostics"):
+        return ", ".join(row["diagnostics"][1])
+    if row.get("parent_audit"):
+        return ", ".join(sorted({code for _, code in row["parent_audit"]["blocked"]}))
+    if row.get("missing_node_types"):
+        return "missing Node declarations"
+    if row.get("matched"):
+        return row["matched"]
+    if row.get("expected"):
+        return "matched " + row["expected"]
+    if row.get("assertion"):
+        return "assertion failed"
+    diagnostic = row.get("diagnostic", "")
+    if isinstance(diagnostic, dict):
+        return ", ".join(sorted({d for d in diagnostic.values() if d.startswith("assert:")}))
+    return diagnostic
+
+
 def report(rows):
-    caught = {i: row for i, row in rows.items() if detected(row)}
-    missed = sorted(rows.keys() - caught.keys())
-    counts = Counter(GROUP[r["method"]] for r in caught.values())
+    observed = {i: row for i, row in rows.items() if detected(row)}
+    caught = {i: row for i, row in observed.items() if credited(row)}
+    missed = sorted(rows.keys() - observed.keys())
+    counts = Counter(category(r) for r in observed.values())
     summary = [
         "## Historical regression comparisons", "",
         f"**{len(caught)} / {len(CASES)} ({len(caught) / len(CASES):.2%})** on \x60{SHA}\x60. "
         f"Minimum {MINIMUM}. Results from run {RUN}, attempt {ATTEMPT}.", "",
-        "Each repair contributes at most once. Unmeasured cases remain in the denominator.", "",
-        "| Evidence | Confirmed |", "| --- | ---: |",
+        "Each repair contributes at most once. Only a fixed detector on both sides earns credit. "
+        "Test revisions and test-only fixtures stay in the denominator but earn no credit.", "",
+        "| Evidence | Observed |", "| --- | ---: |",
         *(f"| {category} | {counts[category]} |" for category in GROUPS),
-        f"| No confirmed rejection | {len(CASES) - len(caught)} |", "",
+        f"| No confirmed rejection | {len(CASES) - len(observed)} |", "",
+        f"Observed {len(observed)} paired rejections, including {counts[FIXTURES]} supplemental cases. "
+        "Fault reinjection measures sensitivity to a reproduced behavior. It cannot establish that "
+        "the whole original checkout would have failed.", "",
     ]
     if missed:
         summary.append("Scheduled cases without a valid rejection: " + ", ".join(map(str, missed)))
     with (OUT / "measurements.tsv").open("w", encoding="utf8", newline="") as f:
         write = csv.writer(f, delimiter="\t", lineterminator="\n").writerow
-        write(["id", "repair", "result", "lane", "method", "control", "fault", "check", "subject"])
+        write(["id", "repair", "result", "lane", "method", "control", "fault", "check", "signal", "subject"])
         for i, case in sorted(CASES.items()):
             row = rows.get(i, {})
-            status = "caught" if i in caught else "miss" if i in rows else "unverified"
+            status = ("caught" if i in caught else "supplemental" if i in observed
+                      else "miss" if i in rows else "unverified")
             write([i, case["commit"], status, *(row.get(k, "") for k in
-                  ("lane", "method", "control", "negative", "check")), case["subject"]])
+                  ("lane", "method", "control", "negative", "check")), signal(row), case["subject"]])
     with (OUT / "comparisons.jsonl").open("w", encoding="utf8") as f:
         for _, row in sorted(rows.items()):
-            print(json.dumps(row, ensure_ascii=False, separators=(",", ":")), file=f)
+            print(json.dumps(dict(row, credited=credited(row)), ensure_ascii=False, separators=(",", ":")), file=f)
     with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf8") as f:
         print("\n".join(summary), file=f)
     print("\n".join(summary))
+    data = (OUT / "measurements.tsv").read_bytes()
+    print("Measurements SHA-256:", digest(data))
+    for line in data.decode().split("\n")[:-1]:
+        print("MEASUREMENT " + json.dumps(line, ensure_ascii=False).replace(": error TS", r": \u0065rror TS"))
     # Enforce both the absolute floor and retention of every listed comparison.
     enforce(caught, missed)
 
