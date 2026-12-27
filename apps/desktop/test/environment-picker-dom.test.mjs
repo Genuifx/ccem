@@ -147,7 +147,7 @@ test('picking, previewing and searching in the real composer menu', async () => 
   await act(async () => { app = mount(); });
   await open();
   assert.ok(document.activeElement === field(), 'ready to type on open');
-  assert.equal(panel(), null);
+  assert.ok(panel() === null);
 
   // One mark per family; travelling lights that family without stealing focus.
   const marks = () => [...document.querySelectorAll('[data-dock-family]')];
@@ -174,7 +174,7 @@ test('picking, previewing and searching in the real composer menu', async () => 
   // Radix re-attaches the menu ref when focus returns from the search field;
   // the panel must still find its place instead of staying hidden.
   await act(async () => field().focus());
-  assert.equal(panel(), null);
+  assert.ok(panel() === null);
   await act(async () => row('claude-opus-5').focus());
   assert.doesNotMatch(panel().className, /invisible/);
 
@@ -184,7 +184,7 @@ test('picking, previewing and searching in the real composer menu', async () => 
   await act(async () => panel().querySelectorAll('[role="menuitem"]')[1].click());
   assert.deepEqual(window.picked, ['Fable West']);
   await settle();
-  assert.equal(field(), null, 'menu closed');
+  assert.ok(field() === null, 'menu closed');
 
   // A model with one environment is a single click.
   await open();
@@ -210,13 +210,13 @@ test('picking, previewing and searching in the real composer menu', async () => 
   assert.equal(field().value, '');
   await key(field(), 'Escape');
   await settle();
-  assert.equal(field(), null, 'Escape on an empty search closes');
+  assert.ok(field() === null, 'Escape on an empty search closes');
 
   // Locked: nothing in the list can change the environment.
   await act(async () => app.unmount());
   await act(async () => { app = mount({ environmentLocked: true }); });
   await open();
-  assert.equal(field(), null);
+  assert.ok(field() === null);
   await act(async () => row('gpt-5.6').click());
   await act(async () => panel().querySelector('[role="menuitem"]').click());
   assert.equal(window.picked.length, 3);

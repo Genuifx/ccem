@@ -2,7 +2,7 @@ import { memo, useMemo, useState, useCallback, useRef, useEffect, useLayoutEffec
 import { nestSessionsByParent } from './sessionLineage';
 import type { DragEvent, PointerEvent as ReactPointerEvent, ReactNode } from 'react';
 import { Archive, Check, Clock, Columns2, Copy, FolderOpen, FolderTree, Link, Pin, RefreshCw, RotateCcw, X, Plus, ShieldAlert } from '@/lib/lucide-react';
-import { cn } from '@/lib/utils';
+import { cn, formatCompactRelativeTime } from '@/lib/utils';
 import { ccemMotion, clearMotionProps, gsap, shouldReduceMotion } from '@/lib/gsapMotion';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
@@ -111,20 +111,6 @@ interface ProjectTreeProps {
   width?: number;
   collapsed?: boolean;
   onResizeStart?: (event: ReactPointerEvent<HTMLDivElement>) => void;
-}
-
-function formatRelativeTime(timestamp: number): string {
-  const now = Date.now();
-  const diff = now - timestamp;
-  const minutes = Math.floor(diff / 60_000);
-  if (minutes < 1) return 'just now';
-  if (minutes < 60) return `${minutes}m`;
-  const hours = Math.floor(minutes / 60);
-  if (hours < 24) return `${hours}h`;
-  const days = Math.floor(hours / 24);
-  if (days < 7) return `${days}d`;
-  const weeks = Math.floor(days / 7);
-  return `${weeks}w`;
 }
 
 function toKey(session: Pick<HistorySessionItem, 'id' | 'source' | 'codexIsolated'>): string {
@@ -570,6 +556,7 @@ export const ProjectTree = memo(function ProjectTree({
   onResizeStart,
 }: ProjectTreeProps) {
   const { t } = useLocale();
+  const formatRelativeTime = (timestamp: number) => formatCompactRelativeTime(timestamp, t);
   const [editingKey, setEditingKey] = useState<string | null>(null);
   const [editValue, setEditValue] = useState('');
   const [pinnedSessionKeys, setPinnedSessionKeys] = useState(readPinnedSessionKeys);

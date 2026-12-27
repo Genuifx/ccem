@@ -45,6 +45,21 @@ The host does not run Hermes background cron. For CCEM scheduled tasks use the i
 """
 
 
+def conversation_help(native):
+    if native:
+        return ("我是运行在 CCEM 里的 Hermes（完整本机能力模式）。可以直接研究网页、读写本机文件、运行命令和使用 Skill，也能直接查看、继续或新建已授权的 CCEM 会话。\n\n"
+            "/new 或 /reset：开始新聊天，保留记忆。\n"
+            "/skills：查看可用技能。\n/stop：停止当前工作。\n\n"
+            "发给已授权 CCEM 会话的指令默认直接执行（如在桌面端开启了二次确认保护，则会先发送预览等你回复“确认”）。"
+            "对话模型与权限可在 CCEM → 远程控制 → 机器人详情中调整。")
+    return ("我是运行在 CCEM 里的 Hermes。\n\n"
+        "可以直接和我聊天、让我记住偏好，或查询/新建/继续已授权工作区的 CCEM 会话。"
+        "要推进或新建任务，直接告诉我具体想做什么即可直接提交执行（如在桌面端权限里开启了二次确认，则会先展示预览等你回复“确认”）。\n\n"
+        "/new 或 /reset：开始新的聊天，保留记忆。\n"
+        "/help：查看这份说明。\n\n"
+        "对话模型与工作区权限可在 CCEM → 远程控制 → 机器人详情中调整。")
+
+
 def split_markdown_chunks(content, limit):
     """Split UTF-8 text within byte limit while preserving paragraphs and fenced code blocks."""
     text = str(content)
@@ -365,18 +380,7 @@ def create_runner(host, config):
             return None
 
         async def _handle_help_command(self, event):
-            if native:
-                return ("我是运行在 CCEM 里的 Hermes（完整本机能力模式）。可以直接研究网页、读写本机文件、运行命令和使用 Skill，也能直接查看、继续或新建已授权的 CCEM 会话。\n\n"
-                    "/new 或 /reset：开始新聊天，保留记忆。\n"
-                    "/skills：查看可用技能。\n/stop：停止当前工作。\n\n"
-                    "发给已授权 CCEM 会话的指令默认直接执行（如在桌面端开启了二次确认保护，则会先发送预览等你回复“确认”）。"
-                    "对话模型与权限可在 CCEM → 远程控制 → 机器人详情中调整。")
-            return ("我是运行在 CCEM 里的 Hermes。\n\n"
-                "可以直接和我聊天、让我记住偏好，或查询/新建/继续已授权工作区的 CCEM 会话。"
-                "要推进或新建任务，直接告诉我具体想做什么即可直接提交执行（如在桌面端权限里开启了二次确认，则会先展示预览等你回复“确认”）。\n\n"
-                "/new 或 /reset：开始新的聊天，保留记忆。\n"
-                "/help：查看这份说明。\n\n"
-                "对话模型与工作区权限可在 CCEM → 远程控制 → 机器人详情中调整。")
+            return conversation_help(native)
 
         def _adapter_for_source(self, source):
             # Scoped agent turns can only reply through the CCEM outbox. This

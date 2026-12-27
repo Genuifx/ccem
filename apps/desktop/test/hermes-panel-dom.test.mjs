@@ -463,7 +463,7 @@ test('a rejected install request can be retried without ever enabling premature 
   assert.equal(button('hermes.cancel').disabled, true);
   await harness.act(async () => installation.reject(new Error('install reservation unavailable')));
   assert.equal(button('hermes.install').disabled, false);
-  assert.equal(button('hermes.cancel'), undefined);
+  assert.ok(button('hermes.cancel') === undefined);
   assert.equal(actions('cancelInstall').length, 0);
   assert.ok(container.querySelector('[role="alert"]').textContent.includes('install reservation unavailable'));
 });
@@ -480,7 +480,7 @@ test('an installed component updates explicitly and reuses install progress for 
   assert.equal(button('hermes.removeComponent').disabled, true);
   await harness.act(async () => { update.click(); update.click(); });
   assert.equal(actions('install').length, 1);
-  assert.equal(button('hermes.updateComponent'), undefined);
+  assert.ok(button('hermes.updateComponent') === undefined);
   assert.ok(container.textContent.includes('hermes.installRequested'));
   assert.equal(button('hermes.cancel').disabled, true);
   current = snapshot({ installer: { state: 'downloading', downloadedBytes: 12, totalBytes: 24, retryable: false } });
@@ -501,7 +501,7 @@ test('post-download installation phases show indeterminate progress instead of a
     current.installer.state = state;
     await poll();
     const progress = container.querySelector('[role="progressbar"]');
-    assert.equal(progress.getAttribute('aria-valuenow'), null, state);
+    assert.ok(progress.getAttribute('aria-valuenow') === null, state);
     assert.equal(progress.getAttribute('data-state'), 'indeterminate', state);
     assert.equal(container.textContent.includes('162.0 MB'), false);
     assert.equal(container.querySelector('[role="status"]').textContent, state);
@@ -524,7 +524,7 @@ test('file phases display measured progress, allow cancellation and reset for st
   assert.equal(actions('cancelInstall').length, 1);
   current.installer = { ...current.installer, state: 'health_check', phaseCompleted: 0, phaseTotal: null };
   await poll();
-  assert.equal(container.querySelector('[role="progressbar"]').getAttribute('aria-valuenow'), null);
+  assert.ok(container.querySelector('[role="progressbar"]').getAttribute('aria-valuenow') === null);
   assert.equal(container.textContent.includes('hermes.installFiles'), false);
   assert.equal(button('hermes.cancel').disabled, false);
   assert.ok(container.querySelector('[data-hermes-add]') === null);
@@ -548,7 +548,7 @@ test('cancelled and failed updates keep the activated runtime connections availa
   assert.deepEqual(actions('stop')[0].args.payload, { accountRef: source.accountRef });
   current = snapshot({ installer: { ...current.installer, launch: null }, connections: [connection()] });
   await poll();
-  assert.equal(card(), null, 'a version label alone does not prove an activated runtime exists');
+  assert.ok(card() === null, 'a version label alone does not prove an activated runtime exists');
 });
 
 test('an update with a retained runtime disables discovery, channel creation and scan controls', async () => {
@@ -583,7 +583,7 @@ test('pending manual creation keeps the independent wizard locked and continues 
   await click(button('hermes.saveChannel'));
   assert.equal(button('hermes.saveChannel').disabled, true);
   assert.equal(button('hermes.backToConnections').disabled, true);
-  assert.equal(card(), null, 'peer controls are not embedded in the independent wizard');
+  assert.ok(card() === null, 'peer controls are not embedded in the independent wizard');
   current.connections = [connection({ state: 'stopped' }), connection({ accountRef: 'added-account', state: 'error' })];
   await harness.act(async () => result.resolve({ ...structuredClone(current), configuredAccountRef: 'added-account' }));
   assert.ok(container.querySelector('[data-hermes-connection-details="added-account"]'));
@@ -603,7 +603,7 @@ for (const action of ['beginSetup', 'refreshPlatforms']) {
     if (action === 'beginSetup') await selectPlatform('wecom');
     await click(button(action === 'beginSetup' ? 'hermes.scanGenerate' : 'hermes.loadPlatforms'));
     assert.equal(button('hermes.backToConnections').disabled, true);
-    assert.equal(card(), null);
+    assert.ok(card() === null);
     current.connections = [connection({ state: 'stopped' })];
     await poll();
     await harness.act(async () => result.resolve(structuredClone(current)));
@@ -904,7 +904,7 @@ test('a connected bot with failed automatic pairing offers account linking witho
   assert.ok(container.textContent.includes(locale.hermes.newPairing));
   assert.ok(container.querySelector('[data-hermes-setup]') === null);
   assert.ok(container.querySelector('svg[data-hermes-qr]') === null);
-  for (const label of ['scanGenerate', 'scanRefresh', 'scanRetry']) assert.equal(button(locale.hermes[label]), undefined);
+  for (const label of ['scanGenerate', 'scanRefresh', 'scanRetry']) assert.ok(button(locale.hermes[label]) === undefined);
   await click(button(locale.hermes.newPairing));
   assert.equal(actions('openPairing').length, 1);
   assert.equal(actions('beginSetup').length, 0, 'account-linking recovery never starts bot creation again');
@@ -953,8 +953,8 @@ test('connecting setup cannot be cancelled or replaced with manual configuration
   current = qrSnapshot({ setup: { ...qrSetup, state: 'connecting', qrPayload: undefined } });
   await mountQr();
   assert.ok(container.textContent.includes('hermes.scanConnecting'));
-  assert.equal(button('hermes.cancel'), undefined);
-  assert.equal(button('hermes.scanRefresh'), undefined);
+  assert.ok(button('hermes.cancel') === undefined);
+  assert.ok(button('hermes.scanRefresh') === undefined);
   assert.equal(button('hermes.manualConnect').disabled, true);
   await click(button('hermes.manualConnect'));
   assert.equal(actions('cancelSetup').length, 0);
@@ -995,7 +995,7 @@ test('QR connection advances to the backend pairing code without inventing a cha
   assert.ok(container.querySelector('[data-hermes-setup]') === null);
   assert.ok(container.querySelector('[data-hermes-manual]') === null);
   assert.equal(container.querySelector('code').textContent, '/ccem connect NATIVE987');
-  assert.equal(card(), null);
+  assert.ok(card() === null);
   assert.ok(container.querySelector('[data-hermes-connection-details]'));
   assert.equal(container.querySelector('[aria-current="step"]').textContent, '3hermes.stepAuthorize');
   assert.equal(actions('openPairing').length, 0, 'backend already opened the nonce; rendering does not rotate it');
@@ -1074,7 +1074,7 @@ test('platform metadata with strictSend=false cannot start the new channel path'
   await click(button('hermes.otherChannels 1'));
   assert.equal(container.querySelector('[data-hermes-platform] button').disabled, true);
   assert.ok(container.querySelector('[data-hermes-manual]') === null);
-  assert.equal(button('hermes.start'), undefined);
+  assert.ok(button('hermes.start') === undefined);
   assert.equal(actions().length, 0);
 });
 
@@ -1155,7 +1155,7 @@ test('disabling a route submits its exact ID and waits for the returned disabled
   await click(button('hermes.disableRoute'));
   assert.deepEqual(actions('disableRoute')[0].args.payload, { id: 'route-to-disable' });
   assert.equal(button('hermes.disableRoute').disabled, true);
-  assert.equal(button('hermes.routeDisabled'), undefined);
+  assert.ok(button('hermes.routeDisabled') === undefined);
   await harness.act(async () => result.resolve(snapshot({ connections: [connection()], routes: [{ ...route, enabled: false }] })));
   assert.equal(button('hermes.routeDisabled').disabled, true);
 });
@@ -1207,7 +1207,7 @@ test('a stale poll cannot overwrite a newer action response', async () => {
   await click(button('hermes.removeComponent'));
   await harness.act(async () => stale.resolve(snapshot({ installer: { state: 'not_installed', downloadedBytes: 0, retryable: false } })));
   assert.ok(button('hermes.stop', await openDetails()), 'new action status survives the older read');
-  assert.equal(button('hermes.install'), undefined);
+  assert.ok(button('hermes.install') === undefined);
 });
 
 test('status polling separates completed operations from unknown delivery even with an invalid timestamp', async () => {
@@ -1297,15 +1297,17 @@ test('stopping and restarting one account leaves another account running', async
   assert.ok(button('hermes.stop', await openDetails(two.accountRef)));
 });
 
-test('editing one account preserves its draft across polling and never submits another account reference', async () => {
+for (const offline of [false, true]) test(`editing one account preserves its draft and identity across polling (offline=${offline})`, async () => {
   const fields = ['DYNAMIC_ACCOUNT', 'DYNAMIC_SECRET'];
   const one = connection({ configuredFields: fields });
   const two = connection({ accountRef: 'account-two', label: 'Transport two', configuredFields: fields });
   current = snapshot({ connections: [one, two] });
+  if (offline) current.gateway = { state: 'stopped', platforms: [] };
   handler = async (name, args) => args?.action === 'configureChannel'
     ? snapshot({ connections: [connection({ ...one, accountRef: 'rotated-account-one' }), two] }) : structuredClone(current);
   await mount();
   await click(button('hermes.editConnection', await openDetails(one.accountRef)));
+  assert.equal(document.getElementById('hermes-field-DYNAMIC_SECRET').type, 'password');
   assert.equal(document.getElementById('hermes-field-DYNAMIC_SECRET').placeholder, 'hermes.alreadyConfigured');
   assert.equal(button('hermes.saveChannel').disabled, true);
   await input('hermes-field-DYNAMIC_ACCOUNT', 'edited-account');
@@ -1313,7 +1315,7 @@ test('editing one account preserves its draft across polling and never submits a
   assert.equal(document.getElementById('hermes-field-DYNAMIC_ACCOUNT').value, 'edited-account');
   await click(button('hermes.saveChannel'));
   assert.deepEqual(actions('configureChannel')[0].args.payload, { accountRef: one.accountRef, platform: platform.id, label: one.label, fields: { DYNAMIC_ACCOUNT: 'edited-account' } });
-  assert.equal(card(one.accountRef), null);
+  assert.ok(card(one.accountRef) === null);
   assert.ok(card('rotated-account-one'));
   assert.ok(button('hermes.stop', await openDetails(two.accountRef)));
   assert.equal(actions('stop').length, 0);
@@ -1350,7 +1352,7 @@ test('removal requires local confirmation and removes only the selected connecti
   assert.deepEqual(actions('removeChannel')[0].args.payload, { accountRef: one.accountRef });
   assert.equal(container.querySelectorAll('[data-hermes-connection]').length, 2, 'the pending request does not remove local evidence of the connection');
   await harness.act(async () => removal.resolve(snapshot({ connections: [two] })));
-  assert.equal(card(one.accountRef), null);
+  assert.ok(card(one.accountRef) === null);
   assert.ok(button('hermes.stop', await openDetails(two.accountRef)));
   assert.equal(actions('stop').length, 0);
 });
@@ -1487,7 +1489,7 @@ test('Telegram QR success adds a third connection without changing or authorizin
   current = { ...current, connections: [one, two, third], setup: { ...setup, state: 'connected', accountRef: third.accountRef, qrPayload: undefined } };
   await poll();
   assert.equal(container.querySelector('code').textContent, '/ccem connect TGPAIR');
-  assert.equal(card(), null);
+  assert.ok(card() === null);
   await click(button('hermes.authorizeLater'));
   assert.equal(container.querySelectorAll('[data-hermes-connection]').length, 3);
   assert.ok(button('hermes.stop', await openDetails(one.accountRef)));
@@ -1696,7 +1698,7 @@ test('Add replaces the list and legacy panels with a focused wizard, then restor
   mountPoint.scrollTop = 400;
   await click(button('hermes.addChannel'));
   let editor = container.querySelector('[data-hermes-editor]');
-  assert.equal(card(), null);
+  assert.ok(card() === null);
   assert.ok(container.querySelector('[data-legacy-panel]') === null);
   assert.equal(mountPoint.scrollTop, 0);
   assert.ok(document.activeElement === editor.querySelector('h3'));
@@ -1744,7 +1746,7 @@ test('manual creation advances to authorization and returning locates the new bo
   assert.ok(container.querySelector('[data-hermes-manual]') === null);
   assert.equal(document.activeElement?.tagName, 'H3');
   assert.ok(container.textContent.includes('hermes.authorizeConnection'));
-  assert.equal(card(), null);
+  assert.ok(card() === null);
   await click(button('hermes.authorizeLater'));
   assert.ok(card().classList.contains('is-highlighted'));
   assert.equal(document.activeElement?.getAttribute('data-hermes-open'), source.accountRef);
@@ -1832,7 +1834,7 @@ test('scan, native pairing and explicit authorization complete the wizard and hi
   current.setup = { ...qrSetup, state: 'connected', accountRef: source.accountRef };
   current.connections = [connection({ platform: 'wecom', pairing: { code: 'PAIR123', expiresAt: Date.now() + 60000 } })];
   await poll();
-  assert.equal(button('hermes.finishSetup'), undefined);
+  assert.ok(button('hermes.finishSetup') === undefined);
   assert.ok(container.querySelector('[data-hermes-pairing]') === null);
   current.connections[0].pending = [pending];
   await poll();
@@ -1848,7 +1850,7 @@ test('scan, native pairing and explicit authorization complete the wizard and hi
   await click(button('hermes.approvePairing'));
   assert.equal(actions('approvePairing')[0].args.payload.allowInput, false);
   assert.ok(button('hermes.finishSetup'));
-  assert.equal(card(), null);
+  assert.ok(card() === null);
   await click(button('hermes.finishSetup'));
   assert.ok(card().classList.contains('is-highlighted'));
   assert.equal(document.activeElement?.getAttribute('data-hermes-open'), source.accountRef);
@@ -1993,6 +1995,6 @@ test('paused connections and revoked identities cannot edit grants', async () =>
   assert.equal(button('hermes.disableRoute').disabled, false, 'access can still be revoked while stopped');
   current.routes[0] = { ...current.routes[0], enabled: false, generation: 2 };
   await poll();
-  assert.equal(button('hermes.manageWorkspaceAccess'), undefined);
+  assert.ok(button('hermes.manageWorkspaceAccess') === undefined);
   assert.equal(actions('updateRoute').length, 0);
 });

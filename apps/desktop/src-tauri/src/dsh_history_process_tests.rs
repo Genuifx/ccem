@@ -395,8 +395,10 @@ mod peek_result_windows_pipes {
 // =============================================================================
 
 mod lifecycle_seam {
+    #[cfg(unix)]
+    use super::super::lifecycle::kill_and_reap;
     use super::super::lifecycle::{
-        cleanup_with_context, kill_and_reap, kill_and_reap_with_deadline, ChildLifecycle,
+        cleanup_with_context, kill_and_reap_with_deadline, ChildLifecycle,
     };
     use super::*;
 

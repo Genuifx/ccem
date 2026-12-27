@@ -2,6 +2,7 @@
 import { useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { mockIPC, mockWindows } from '@tauri-apps/api/mocks';
+import { listen } from '@tauri-apps/api/event';
 import { MacFullscreenWindowControls } from '@/components/layout/MacFullscreenWindowControls';
 import { WorkspaceNextStepsCard } from '@/components/workspace/WorkspaceNextStepsCard';
 import { TooltipProvider } from '@/components/ui/tooltip';
@@ -17,6 +18,7 @@ import type { ConversationMessageData, HistorySessionItem } from '@/features/con
 import { useZoom } from '@/hooks/useZoom';
 import { LocaleProvider } from '@/locales';
 import { useAppStore, type Environment } from '@/store';
+import { TrayCockpit } from '@/pages/TrayCockpit';
 import '@/index.css';
 
 const query = new URLSearchParams(location.search);
@@ -31,18 +33,34 @@ const session: HistorySessionItem = {
   id: 'synthetic', source: 'claude', display: 'A searchable conversation',
   project: '/fixture/demo', projectName: 'demo', timestamp: Date.now(),
 };
+const daily = {
+  inputTokens: 123, outputTokens: 45, cacheReadTokens: 0, cacheCreationTokens: 0,
+  cost: 0, costIncomplete: false, unpricedTokens: 0,
+};
+const usageStats = {
+  today: daily, week: daily, month: daily, total: daily,
+  hourlyHistory: {}, byModel: {}, byEnvironment: {}, lastUpdated: '2024-01-01T00:00:00Z',
+  dailyHistory: Object.fromEntries(Array.from({ length: 7 }, (_, i) =>
+    ['2024-01-0' + (i + 1), { ...daily, inputTokens: i * 100 }])),
+};
 if (query.has('fullscreen')) Object.defineProperty(navigator, 'platform', { value: 'MacIntel' });
 mockWindows('main');
 const windowActions: unknown[] = [];
 Object.assign(window, { windowActions });
 mockIPC(async (command, args) => {
+  if (command === 'get_tray_runtime_snapshot') return { sessions: [], cronTasks: [], theme: 'dark' };
+  if (command === 'get_tray_usage_stats') return usageStats;
+  if (command === 'get_usage_stats' && query.has('tray')) {
+    document.body.dataset.refreshing = 'true';
+    return new Promise(() => {});
+  }
   if (command === 'window_control') windowActions.push(args);
   if (command === 'plugin:window|is_fullscreen') return query.has('fullscreen');
   if (command === 'get_settings') return { language: 'en' };
   if (command === 'list_workspace_session_references') return [];
   return null;
 }, { shouldMockEvents: true });
-useAppStore.setState({ environments, currentEnv: environments[0].name, continuousUsageDays: 42 });
+useAppStore.setState({ environments, currentEnv: environments[0].name, continuousUsageDays: 42, usageStats });
 
 function Toolbar() {
   const [collapsed, toggle] = useState(false);
@@ -143,4 +161,11 @@ function Fixture() {
   </TooltipProvider></LocaleProvider>;
 }
 
-createRoot(document.getElementById('root')!).render(<Fixture />);
+const root = createRoot(document.getElementById('root')!);
+if (query.has('tray')) {
+  document.documentElement.dataset.window = 'tray-cockpit';
+  await listen('tray-cockpit-ready', () => { document.body.dataset.ready = 'true'; });
+  root.render(<TrayCockpit />);
+} else {
+  root.render(<Fixture />);
+}

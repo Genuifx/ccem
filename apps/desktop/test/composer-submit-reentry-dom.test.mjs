@@ -527,13 +527,13 @@ test('actual composer recovery restores text and image, never auto-sends, preser
   mounted.pressEnter();
   assert.equal(mounted.getCallCount(), 1);
   assert.equal(mounted.getPayloads()[0].attachments[0].base64Data, attachment.base64Data);
-  assert.equal(harness.recoveredDraft(key), null, 'in-flight snapshot is not sendable after crash');
+  assert.ok(harness.recoveredDraft(key) === null, 'in-flight snapshot is not sendable after crash');
   assert.equal(harness.recoveryCounts().uncertain, 1);
   await mounted.resolveAll(false);
   assert.equal(harness.recoveredDraft(key).text, 'saved message [Image #1]');
   mounted.pressEnter();
   await mounted.resolveAll(true);
-  assert.equal(harness.recoveredDraft(key), null, 'accepted image and text must not resurrect');
+  assert.ok(harness.recoveredDraft(key) === null, 'accepted image and text must not resurrect');
   assert.equal(harness.recoveryCounts().uncertain, 0);
   mounted.unmount();
   const remounted = harness.mount(container, { recoveryKey: key });
@@ -604,7 +604,7 @@ test('unexpected onSubmit rejection is handled without clearing the uncertain jo
     assert.equal(mounted.getCallCount(), 1);
     assert.equal(mounted.getText(), 'private unsent draft');
     assert.equal(harness.recoveryCounts().uncertain, 1);
-    assert.equal(harness.recoveredDraft(key), null);
+    assert.ok(harness.recoveredDraft(key) === null);
     assert.equal(container.querySelectorAll('[data-composer-rejected-draft]').length, 0);
     assert.equal(warnings.length, 1);
     assert.doesNotMatch(JSON.stringify(warnings), /private|transport error/);
@@ -653,7 +653,7 @@ for (const newerEdit of [false, true]) {
     assert.equal(mounted.getPayloads()[0].attachments[0].base64Data, image.base64Data);
     assert.match(mounted.getPayloads()[0].text, /"runtime_id":"native-reference-target"/);
     assert.doesNotMatch(mounted.getPayloads()[0].displayText, /ccem-session:/);
-    assert.equal(harness.recoveredDraft(key), null);
+    assert.ok(harness.recoveredDraft(key) === null);
     if (newerEdit) mounted.typeText('newer independent input');
     await mounted.resolveAll(false);
     mounted.unmount();
@@ -677,7 +677,7 @@ for (const newerEdit of [false, true]) {
     assert.match(remounted.getPayloads()[0].text, /"runtime_id":"native-reference-target"/);
     assert.equal(remounted.getPayloads()[0].attachments[0].base64Data, image.base64Data);
     await remounted.resolveAll(true);
-    assert.equal(harness.recoveredDraft(key), null, 'admitted reference/image input must not resurrect');
+    assert.ok(harness.recoveredDraft(key) === null, 'admitted reference/image input must not resurrect');
     assert.equal(harness.recoveryCounts().uncertain, 0);
     assert.equal(harness.recoveryCounts().rejected, 0);
     assert.deepEqual(sends, [], 'references never send to the referenced task');
@@ -783,7 +783,7 @@ test('inline suggestion stays out of the draft until Tab or click, Escape and ty
       mounted.typeText('');
     } else if (gesture === 'click') mounted.clickSuggestion();
     else mounted.key(gesture);
-    assert.equal(preview(), null);
+    assert.ok(preview() === null);
     assert.equal(mounted.getCallCount(), 0);
     if (gesture === 'Tab' || gesture === 'click') {
       assert.equal(mounted.getText(), suggestedPrompt.prompt);
@@ -793,12 +793,12 @@ test('inline suggestion stays out of the draft until Tab or click, Escape and ty
       await mounted.flushPreparation();
       assert.equal(mounted.getPayloads()[0].text, 'edited');
       await mounted.resolveAll(true);
-      assert.equal(preview(), null);
+      assert.ok(preview() === null);
     }
     mounted.unmount();
   }
   const drafted = harness.mount(container, { suggestedPrompt });
-  assert.equal(preview(), null);
+  assert.ok(preview() === null);
   assert.equal(drafted.getText(), 'same-tick message');
   drafted.unmount();
 });

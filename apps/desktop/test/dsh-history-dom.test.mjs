@@ -559,7 +559,7 @@ test('DSH session: no Resume button, Export available, read-only label', async (
 
   // No Resume button
   const resumeBtn = container.querySelector('[data-testid="history-resume-btn"]');
-  assert.equal(resumeBtn, null, 'Resume button must NOT render for DSH session');
+  assert.ok(resumeBtn === null, 'Resume button must NOT render for DSH session');
 
   // Read-only label present
   const readOnly = container.querySelector('[data-testid="history-read-only-label"]');

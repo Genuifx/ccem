@@ -307,7 +307,7 @@ test('first Esc arms the confirm state, second Esc interrupts the running sessio
   const button = () => container.querySelector('button[data-workspace-composer-submit]');
 
   assert.equal(button().getAttribute('aria-label'), 'send message');
-  assert.equal(button().getAttribute('data-esc-interrupt'), null);
+  assert.ok(button().getAttribute('data-esc-interrupt') === null);
 
   await composer.press('Escape');
   assert.equal(button().getAttribute('data-esc-interrupt'), 'armed');
@@ -317,7 +317,7 @@ test('first Esc arms the confirm state, second Esc interrupts the running sessio
   assert.equal(composer.state.interrupts, 0, 'first Esc must not interrupt');
 
   await composer.press('Escape');
-  assert.equal(button().getAttribute('data-esc-interrupt'), null);
+  assert.ok(button().getAttribute('data-esc-interrupt') === null);
   assert.equal(button().getAttribute('aria-label'), 'send message');
   assert.equal(composer.state.interrupts, 1, 'second Esc interrupts exactly once');
 
@@ -336,7 +336,7 @@ test('typing cancels the armed state, so a later Esc re-arms instead of interrup
   assert.equal(button().getAttribute('data-esc-interrupt'), 'armed');
 
   await composer.press('a');
-  assert.equal(button().getAttribute('data-esc-interrupt'), null, 'typing disarms the confirm state');
+  assert.ok(button().getAttribute('data-esc-interrupt') === null, 'typing disarms the confirm state');
 
   await composer.press('Escape');
   assert.equal(button().getAttribute('data-esc-interrupt'), 'armed', 'Esc re-arms after disarm');
@@ -357,7 +357,7 @@ test('the armed button click performs the interrupt directly', async (t) => {
   await composer.clickPrimary();
   assert.equal(composer.state.interrupts, 1);
   assert.equal(composer.state.submits, 0, 'armed click must not submit the draft');
-  assert.equal(button().getAttribute('data-esc-interrupt'), null);
+  assert.ok(button().getAttribute('data-esc-interrupt') === null);
 
   composer.unmount();
 });
@@ -372,7 +372,7 @@ test('Escape stays inert when the session is not interruptable', async (t) => {
 
   await composer.press('Escape');
   await composer.press('Escape');
-  assert.equal(button().getAttribute('data-esc-interrupt'), null);
+  assert.ok(button().getAttribute('data-esc-interrupt') === null);
   assert.equal(button().getAttribute('aria-label'), 'send message');
   assert.equal(composer.state.interrupts, 0);
 
@@ -391,7 +391,7 @@ test('the armed state expires on its own so it cannot hijack a later send', asyn
   assert.equal(button().getAttribute('data-esc-interrupt'), 'armed');
 
   await new Promise((resolve) => setTimeout(resolve, 2100));
-  assert.equal(button().getAttribute('data-esc-interrupt'), null, 'armed state auto-expires');
+  assert.ok(button().getAttribute('data-esc-interrupt') === null, 'armed state auto-expires');
   assert.equal(composer.state.interrupts, 0);
 
   composer.unmount();

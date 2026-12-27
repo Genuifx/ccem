@@ -998,13 +998,13 @@ test('ProjectTree archives a row from its hover button and a project batch from 
 
   // Running sessions offer no archive action; idle ones do.
   assert.ok(row(RUNNING_PROVIDER_ID), 'running row is rendered');
-  assert.equal(archiveButton(RUNNING_PROVIDER_ID), null);
+  assert.ok(archiveButton(RUNNING_PROVIDER_ID) === null);
   assert.ok(archiveButton('stale-a'));
 
   // The hover button archives that row only, without selecting it.
   await mounted.click(archiveButton('stale-a'));
   assert.deepEqual(archiveCalls, [['stale-a']]);
-  assert.equal(row('stale-a').getAttribute('aria-selected'), null);
+  assert.ok(row('stale-a').getAttribute('aria-selected') === null);
 
   // Right-click the project header and use the stale batch action.
   const header = container.querySelector(`[data-project-motion-key="project:main:${PROJECT}"] button[aria-expanded]`);

@@ -530,7 +530,7 @@ test('workspace transcript marks remote Hermes user prompts with fromHermes prov
   ]);
   assert.equal(messages.length, 2);
   assert.equal(messages[0].fromHermes, true);
-  assert.equal(messages[1].fromHermes, undefined);
+  assert.ok(messages[1].fromHermes === undefined);
 });
 
 test('route access defaults to direct execution without confirmation and allows optional confirmation opt-in', async () => {

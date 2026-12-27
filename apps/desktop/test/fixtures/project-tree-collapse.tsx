@@ -4,6 +4,7 @@ import { ProjectTree } from '../../src/components/workspace/ProjectTree';
 import { LocaleProvider } from '../../src/locales';
 import { TooltipProvider } from '../../src/components/ui/tooltip';
 import type { HistorySessionItem } from '../../src/features/conversations/types';
+import '../../src/index.css';
 
 const sessions: HistorySessionItem[] = Array.from({ length: 40 }, (_, index) => ({
   id: `collapse-${index}`,

@@ -112,7 +112,7 @@ test('opening grows the window and never narrows the column; closing gives the w
   await render({ open: true, revision: 1 });
   await settle();
   assert.equal(window.innerWidth, 900 + PANEL);
-  assert.equal(hook().motion, null);
+  assert.ok(hook().motion === null);
   const moving = frames.filter((frame) => frame.motion);
   assert.ok(moving.length > 0, 'widths are held while the window moves');
   assert.deepEqual([...new Set(moving.map((frame) => frame.motion.column))], [876]);

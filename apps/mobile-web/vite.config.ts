@@ -35,6 +35,7 @@ export default defineConfig({
     chunkSizeWarningLimit: 900,
   },
   test: {
+    maxWorkers: 2,
     environment: 'node',
     include: ['test/**/*.test.ts'],
   },

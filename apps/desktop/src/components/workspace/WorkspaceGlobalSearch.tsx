@@ -11,7 +11,7 @@ import {
   Search,
   X,
 } from '@/lib/lucide-react';
-import { cn, getProjectName } from '@/lib/utils';
+import { cn, formatCompactRelativeTime, getProjectName } from '@/lib/utils';
 import { ccemMotion, clearMotionProps, gsap, shouldReduceMotion, useGSAP } from '@/lib/gsapMotion';
 import { useLocale } from '@/locales';
 import { getHistorySessionDisplay } from '@/components/history/historySession';
@@ -47,21 +47,6 @@ interface SessionResult {
 }
 
 type SearchResult = ProjectResult | SessionResult;
-
-function formatRelativeTime(timestamp: number, t: (key: string) => string): string {
-  const now = Date.now();
-  const diff = now - timestamp;
-  const minutes = Math.floor(diff / 60_000);
-  const tr = (key: string, n: number) => t(key).replace('{n}', String(n));
-  if (minutes < 1) return t('time.justNow');
-  if (minutes < 60) return tr('time.minutes', minutes);
-  const hours = Math.floor(minutes / 60);
-  if (hours < 24) return tr('time.hours', hours);
-  const days = Math.floor(hours / 24);
-  if (days < 7) return tr('time.days', days);
-  const weeks = Math.floor(days / 7);
-  return tr('time.weeks', weeks);
-}
 
 function normalizeQuery(value: string): string {
   return value.trim().toLowerCase().replace(/\s+/g, ' ');
@@ -349,7 +334,7 @@ export const WorkspaceGlobalSearch = memo(function WorkspaceGlobalSearch({
             {getHistorySessionDisplay(session, t('history.untitledSession'))}
           </p>
           <p className="mt-0.5 truncate text-[11px] leading-tight text-muted-foreground">
-            {session.projectName || getProjectName(session.project)} · {formatRelativeTime(session.timestamp, t)}
+            {session.projectName || getProjectName(session.project)} · {formatCompactRelativeTime(session.timestamp, t)}
             {session.archived && <> · {t('workspace.archivedSessions')}</>}
           </p>
         </div>

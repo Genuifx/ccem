@@ -18,6 +18,9 @@ mockIPC(async (command) => {
   return null;
 }, { shouldMockEvents: true });
 const scenarios = ['trigger', 'question', 'queue', 'trigger-queue', 'question-queue', 'all'];
+const skills = ['project', 'global'].map(scope => ({
+  scope, name: 'review', path: '/fixture/' + scope + '/review', agents: ['Claude'], description: 'Review a change',
+}));
 
 function Composer({ scenario }: { scenario: string }) {
   const [value, setValue] = useState('');
@@ -26,6 +29,7 @@ function Composer({ scenario }: { scenario: string }) {
   return <WorkspaceSessionComposer value={value} onValueChange={setValue}
     onSubmit={() => true} canSubmit={Boolean(value.trim())} submitLabel="Send message"
     placeholder="Type @file to show suggestions" provider="claude" workingDir="/fixture/project"
+    installedSkills={skills}
     searchWorkspaceFiles={async (_dir, _query, limit) => Array.from({ length: Math.min(limit ?? 8, 8) }, (_, i) => ({
       path: `/fixture/project/src/file-0${i}.tsx`, relative_path: `src/file-0${i}.tsx`, name: `file-0${i}.tsx`, is_dir: false,
     }))}

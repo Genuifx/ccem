@@ -34,6 +34,31 @@ pub(crate) fn disable_git_fsmonitor(command: &mut Command) {
     command.envs(fsmonitor_off_env(existing.as_deref()));
 }
 
+// Prove Git really consults this hook before testing the two bypasses.
+// Recording a call avoids running a sleeping process or timing a busy CI host.
+#[cfg(test)]
+pub(crate) fn fsmonitor_probe(repo: &std::path::Path) -> std::path::PathBuf {
+    let git = |args: &[&str]| {
+        let output = Command::new("git").arg("-C").arg(repo).args(args).output().expect("git");
+        assert!(output.status.success(), "{args:?}: {}", String::from_utf8_lossy(&output.stderr));
+    };
+    git(&["init", "-q"]);
+    std::fs::write(repo.join("tracked"), "probe\n").unwrap();
+    git(&["-c", "core.fsmonitor=false", "add", "tracked"]);
+    let hook = repo.join(".git/ccem-fsmonitor");
+    let marker = repo.join(".git/fsmonitor-called");
+    std::fs::write(&hook, "#!/bin/sh\n: > .git/fsmonitor-called\nexit 1\n").unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    git(&["config", "core.fsmonitor", ".git/ccem-fsmonitor"]);
+    git(&["-c", "core.fsmonitor=.git/ccem-fsmonitor", "status", "--porcelain"]);
+    std::fs::remove_file(&marker).expect("control git status must run the fsmonitor hook");
+    marker
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -80,24 +105,13 @@ mod tests {
     }
 
     #[test]
-    fn agent_env_lets_git_status_skip_a_hung_fsmonitor() {
-        use std::os::unix::fs::PermissionsExt;
+    fn agent_env_skips_the_configured_fsmonitor() {
         let dir = tempfile::tempdir().expect("temp repo");
-        let hooks = tempfile::tempdir().expect("hook dir");
-        let hook = hooks.path().join("hung-fsmonitor");
-        std::fs::write(&hook, "#!/bin/sh\nsleep 60\n").expect("write hook");
-        std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).expect("chmod");
-        let git = |args: &[&str]| {
-            Command::new("git").arg("-C").arg(dir.path()).args(args).output().expect("run git")
-        };
-        assert!(git(&["init", "-q"]).status.success());
-        assert!(git(&["config", "core.fsmonitor", hook.to_str().unwrap()]).status.success());
-
-        let started = std::time::Instant::now();
+        let marker = fsmonitor_probe(dir.path());
         let mut command = Command::new("git");
         command.arg("-C").arg(dir.path()).args(["status", "--porcelain"]);
         disable_git_fsmonitor(&mut command);
         assert!(command.output().expect("run git status").status.success());
-        assert!(started.elapsed() < std::time::Duration::from_secs(10), "{:?}", started.elapsed());
+        assert!(!marker.exists(), "agent invoked fsmonitor");
     }
 }

@@ -88,6 +88,16 @@ test('DOM lint rejects direct node comparisons but permits identity checks and s
     'assert.equal(response.status, 200);',
   ].join('\n'), ts.ScriptTarget.Latest, true);
   assert.deepEqual(file.statements.map(s => comparesDomNodes(s.expression, file)), [true, true, false, false, false]);
+  const checks = 'assert.equal(query("b"), null); assert.strictEqual(button("OK"), undefined); assert.ok(!button("OK"));';
+  for (const [name, source, banned] of [
+    ['screen-dom.test.mjs', checks, true],
+    ['fixture.test.mjs', 'import { JSDOM } from "jsdom"; ' + checks, true],
+    ['scalar.test.mjs', checks, false],
+  ]) {
+    const ast = ts.createSourceFile(name, source, ts.ScriptTarget.Latest, true);
+    const results = ast.statements.filter(ts.isExpressionStatement).map(s => comparesDomNodes(s.expression, ast));
+    assert.deepEqual(results, [banned, banned, false]);
+  }
 });
 
 test('path lint separates filesystem values from web and module URLs', async (t) => {

@@ -112,7 +112,7 @@ test('the open page closes from its own tab; the panel stays and the button leav
   const live = { ...h.props, onCloseBrowser: (controller) => { closed += 1; controller.open('browse'); } };
   await h.root.render(live);
   await h.act(async () => { h.root.panel().open('browse'); });
-  assert.equal(pageClose(), null, 'not offered beside an unselected tab');
+  assert.ok(pageClose() === null, 'not offered beside an unselected tab');
   await h.act(async () => { h.root.panel().open('browser'); });
   assert.equal(pageClose()?.getAttribute('aria-label'), '关闭网页');
   assert.ok(pageClose().closest('[role="tab"]') === null, 'a button must not nest inside the tab');
@@ -121,7 +121,7 @@ test('the open page closes from its own tab; the panel stays and the button leav
   assert.equal(panel(), 'browse');
   await h.root.render({ ...live, onCloseBrowser: undefined });
   await h.act(async () => { h.root.panel().open('browser'); });
-  assert.equal(pageClose(), null, 'nothing to close without a page');
+  assert.ok(pageClose() === null, 'nothing to close without a page');
 });
 
 test('changes stays in the side panel; source opens in browse and preserves per-tab files', async (t) => {
@@ -219,15 +219,15 @@ test('browser rollback preserves later manual choices and closing fences pending
   assert.equal(h.root.panel().tab, 'agents');
   await h.act(async () => { rollback = h.root.panel().open('browser'); });
   await h.act(async () => { h.root.panel().close(); rollback(); });
-  assert.equal(h.root.panel().tab, null);
+  assert.ok(h.root.panel().tab === null);
 });
 
 test('closing remembers the last tab so reopening does not default to the browser', async (t) => {
   const h = await setup(t, async () => file('# Report'));
-  assert.equal(h.root.panel().lastTab, undefined, 'fresh owner has no remembered tab');
+  assert.ok(h.root.panel().lastTab === undefined, 'fresh owner has no remembered tab');
   await h.act(async () => { h.root.panel().open('changes'); });
   await h.act(async () => { h.root.panel().close(); });
-  assert.equal(h.root.panel().tab, null);
+  assert.ok(h.root.panel().tab === null);
   assert.equal(h.root.panel().lastTab, 'changes');
   await h.act(async () => { h.root.panel().open('browser'); });
   await h.act(async () => { h.root.panel().close(); });

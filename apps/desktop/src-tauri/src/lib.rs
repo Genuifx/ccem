@@ -7163,25 +7163,12 @@ mod tests {
     }
 
     #[test]
-    fn workspace_git_commands_skip_a_hung_fsmonitor() {
-        use std::os::unix::fs::PermissionsExt;
+    fn workspace_git_commands_skip_the_configured_fsmonitor() {
         let dir = tempfile::tempdir().expect("create temp repo");
-        let hooks = tempfile::tempdir().expect("create hook dir");
-        run_test_git(dir.path(), &["init", "-q"]);
-        // A fsmonitor that never answers, like the stuck macOS daemon.
-        let hook = hooks.path().join("hung-fsmonitor");
-        std::fs::write(&hook, "#!/bin/sh\nsleep 60\n").expect("write hook");
-        std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).expect("chmod hook");
-        run_test_git(dir.path(), &["config", "core.fsmonitor", hook.to_str().unwrap()]);
-
-        let started = std::time::Instant::now();
+        let marker = crate::git_env::fsmonitor_probe(dir.path());
         let status = super::run_git_command(dir.path().to_str().unwrap(), &["status", "--porcelain"]);
         assert!(status.is_ok(), "{status:?}");
-        assert!(
-            started.elapsed() < std::time::Duration::from_secs(10),
-            "git status waited on fsmonitor for {:?}",
-            started.elapsed()
-        );
+        assert!(!marker.exists(), "workspace invoked fsmonitor");
     }
 
     #[test]

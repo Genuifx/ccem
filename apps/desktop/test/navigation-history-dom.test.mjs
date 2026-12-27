@@ -192,7 +192,7 @@ test('Real App + Workspace: #2 cold-start restore guard, #4 async create/continu
   t.after(async () => { unmount(); await settle(); });
   await settle();
 
-  assert.equal(backend.nextListNativeGate, null, 'startup requested native sessions');
+  assert.ok(backend.nextListNativeGate === null, 'startup requested native sessions');
   assert.ok(query('[data-testid="compose-composer"]'));
   navMenuTo('settings');
   await settle();
@@ -415,10 +415,10 @@ test('Real App + Workspace: #6 archived native split readOnly, #7 Codex isolated
   click('[data-testid="tree-open-first-archived"]');
   await settle();
   assert.ok(query('[data-ccem-archived-readonly="true"]'), 'archived single view shows read-only notice');
-  assert.equal(query('[data-testid="history-composer"]'), null, 'archived single view hides composer');
+  assert.ok(query('[data-testid="history-composer"]') === null, 'archived single view hides composer');
   click('[data-testid="tree-unarchive-first"]');
   await settle();
-  assert.equal(query('[data-ccem-archived-readonly="true"]'), null, 'unarchived session clears read-only notice');
+  assert.ok(query('[data-ccem-archived-readonly="true"]') === null, 'unarchived session clears read-only notice');
   assert.ok(query('[data-testid="history-composer"]'), 'unarchived session immediately restores editable composer');
 });
 
@@ -492,6 +492,24 @@ test('Finding #15 & Tauri 2.11.5 drag.js: 880px + 200% zoom + update + 60% brows
   );
 });
 
+test('typing in an existing draft does not rerender the project tree for each character', async t => {
+  resetHarness();
+  const unmount = mountApp(query('#root'));
+  t.after(async () => { unmount(); await settle(); });
+  await settle();
+  click('[data-testid="tree-new-session"]');
+  await settle();
+  const input = '[data-testid="compose-composer-input"]';
+  typeInto(input, 'a');
+  await settle();
+  const start = backend.projectTreeRenders;
+  assert.ok(start > 0);
+  for (const value of ['ab', 'abc', 'abcd', 'abcde']) typeInto(input, value);
+  assert.equal(query(input).value, 'abcde');
+  assert.equal(backend.projectTreeRenders, start);
+  typeInto(input, '');
+});
+
 test('WorkspaceSplitHistoryPane enforces read-only view when archived', async (t) => {
   const session = {
     id: 'arch-split-1',
@@ -512,20 +530,26 @@ test('WorkspaceSplitHistoryPane enforces read-only view when archived', async (t
   });
   await settle();
   assert.ok(query('[data-ccem-archived-readonly="true"]'));
-  assert.equal(query('[data-testid="history-composer"]'), null);
+  assert.ok(query('[data-testid="history-composer"]') === null);
   unmountReadOnly();
   await settle();
 
+  const expected = { envName: 'project-qa', permMode: 'readonly', effort: 'low' };
+  const resumes = [];
   const unmountEditable = mountSplitHistoryPane(query('#root'), {
     session: { ...session, archived: false },
-    initialControls,
+    initialControls: expected,
     readOnly: false,
-    onResume: async () => true,
+    onResume: async (payload, controls) => { resumes.push([payload.text, controls]); return true; },
   });
   t.after(async () => { unmountEditable(); await settle(); });
   await settle();
-  assert.equal(query('[data-ccem-archived-readonly="true"]'), null);
+  assert.ok(query('[data-ccem-archived-readonly="true"]') === null);
   assert.ok(query('[data-testid="history-composer"]'));
+  typeInto('[data-testid="history-composer-input"]', 'continue in QA');
+  click('[data-testid="history-composer-submit"]');
+  await settle();
+  assert.deepEqual(resumes, [['continue in QA', { ...expected, model: null }]]);
 });
 
 test('Round 2 regressions F1, F2, F3, F9, F10: consecutive cancel rollback, truncated branch isolation, draft/route preservation, canceled Back button reset, and delayed Cmd+O guard', async (t) => {
@@ -800,17 +824,17 @@ test('Round 2 regressions F4, F5, F6, F7, F8: stopped ccem link downgrade, Codex
   await settle();
   assert.equal(query('[data-testid="history-detail"]')?.dataset.sessionKey, 'claude:cold-arch-x');
   assert.ok(query('[data-ccem-archived-readonly="true"]'));
-  assert.equal(query('[data-testid="history-composer"]'), null);
+  assert.ok(query('[data-testid="history-composer"]') === null);
   click('[data-testid="tree-unarchive-first"]');
   await settle();
-  assert.equal(query('[data-ccem-archived-readonly="true"]'), null, 'F8: unarchive immediately clears read-only notice');
+  assert.ok(query('[data-ccem-archived-readonly="true"]') === null, 'F8: unarchive immediately clears read-only notice');
   assert.ok(query('[data-testid="history-composer"]'), 'F8: unarchive immediately restores editable composer');
   click('[data-testid="tree-select-claude:sess-b"]');
   await settle();
   click('[data-testid="nav-history-back"]');
   await settle();
   assert.equal(query('[data-testid="history-detail"]')?.dataset.sessionKey, 'claude:cold-arch-x');
-  assert.equal(query('[data-ccem-archived-readonly="true"]'), null, 'F8: replay after unarchive stays editable');
+  assert.ok(query('[data-ccem-archived-readonly="true"]') === null, 'F8: replay after unarchive stays editable');
   assert.ok(query('[data-testid="history-composer"]'));
 
   // F7: Still-running A opened via focus=history -> Settings -> menu back to Workspace -> Cron -> Back -> MUST stay history A (not live)!
@@ -1171,7 +1195,7 @@ test('Round 3 regressions R4, R5-matching, R6, R10: authoritative live pruning a
   click('[data-testid="tree-select-claude:sess-a"]');
   await settle();
   assert.equal(query('[data-testid="history-detail"]')?.dataset.sessionKey, 'claude:sess-a', 'R4: ProjectTree click must downgrade vanished live A to history');
-  assert.equal(query('[data-testid="native-view-rt-a"]'), null, 'R4: vanished live runtime pruned from memory');
+  assert.ok(query('[data-testid="native-view-rt-a"]') === null, 'R4: vanished live runtime pruned from memory');
 
   click('[data-testid="tree-select-claude:sess-b"]');
   await settle();
@@ -1231,7 +1255,7 @@ test('Round 3 regressions R4, R5-matching, R6, R10: authoritative live pruning a
   });
   await settle(40);
   assert.equal(query('[data-testid="history-detail"]')?.dataset.sessionKey, 'codex:isolated:dup', 'R6: vanished isolated runtime link must fall back to isolated history, never shared live');
-  assert.equal(query('[data-testid="native-view-shared"]'), null);
+  assert.ok(query('[data-testid="native-view-shared"]') === null);
 
   click('[data-testid="tree-select-claude:sess-b"]');
   await settle();
@@ -1240,7 +1264,7 @@ test('Round 3 regressions R4, R5-matching, R6, R10: authoritative live pruning a
   });
   await settle(40);
   assert.equal(query('[data-testid="history-detail"]')?.dataset.sessionKey, 'codex:isolated:dup', 'R6: vanished isolated runtime pet open must fall back to isolated history, never shared live');
-  assert.equal(query('[data-testid="native-view-shared"]'), null);
+  assert.ok(query('[data-testid="native-view-shared"]') === null);
 
   // R10: Compiled CSS at 200% zoom keeps update button icon & corner dot capped so dot never overlaps icon!
   const rawCss = await fs.readFile(path.join(desktopDir, 'src', 'index.css'), 'utf8');
@@ -1504,7 +1528,7 @@ test('Round 4 regressions S1–S6: replay rollback consistency, stale list pruni
   });
   await settle(40);
   assert.equal(query('[data-testid="history-detail"]')?.dataset.sessionKey, 'codex:isolated:dup-s5', 'S5: runtime-only link must reuse cached providerSessionId & codexIsolated to open isolated history');
-  assert.equal(query('[data-testid="native-view-shared-s5"]'), null);
+  assert.ok(query('[data-testid="native-view-shared-s5"]') === null);
 
   // S6: Compiled CSS locks titlebar button radius <= 6px at 200% zoom and keeps update button overflow visible!
   const rawCss = await fs.readFile(path.join(desktopDir, 'src', 'index.css'), 'utf8');
@@ -1785,7 +1809,7 @@ test('receipt jump to failed worker preserves native-only history through Back a
     assert.equal(query('[data-active-tab]').dataset.activeTab, 'workspace');
     assert.equal(query('[data-testid="history-detail"]')?.dataset.sessionKey, 'claude:native-failed');
     assert.equal(query('[data-testid="history-detail"]')?.dataset.msgCount, '1');
-    assert.equal(query('[data-testid="history-composer"]'), null);
+    assert.ok(query('[data-testid="history-composer"]') === null);
     assert.equal(providerQueries.includes('native-failed'), false);
   };
   click('[data-testid="receipt-source"]');

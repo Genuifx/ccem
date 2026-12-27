@@ -99,6 +99,8 @@ test('expanding a project paginates sessions and reports progress beside load mo
   const project = page.getByRole('button', { name: /^Project 0\b/ });
   if (await project.getAttribute('aria-expanded') === 'false') await project.click();
   const list = page.locator('[data-project-children]').filter({ hasText: 'Conversation 0' });
+  await reachable(list.getByText(zh.time.justNow, { exact: true }));
+  await reachable(list.getByText(zh.time.minutes.replace('{n}', '1'), { exact: true }));
   const last = list.getByText('Conversation 7', { exact: true });
   const more = button(list, zh.workspace.loadMore);
   const shown = await list.getByText(/^\d+\/8$/).textContent();
@@ -109,6 +111,41 @@ test('expanding a project paginates sessions and reports progress beside load mo
   await button(list, zh.workspace.collapseList).click();
   await more.waitFor();
   assert.equal(await last.count(), 0);
+});
+
+test('the tray is opaque and ready even with a stalled usage refresh', async t => {
+  const page = await browser.open(t, 'layout-regressions?tray', 480, 740);
+  await page.locator('body[data-ready="true"][data-refreshing="true"]').waitFor();
+  const panel = page.locator('.tray-cockpit-panel');
+  await reachable(panel);
+  const backgrounds = await panel.evaluate(el => [false, true].map(light => {
+    document.documentElement.classList.toggle('light', light);
+    return getComputedStyle(el).backgroundColor;
+  }));
+  for (const color of backgrounds) assert.match(color, /^rgb\(\d+, \d+, \d+\)$/);
+  assert.notEqual(...backgrounds);
+});
+
+test('the streak chart shows all seven dates inside its popup and the chart palette resolves', async t => {
+  const page = await browser.open(t, 'layout-regressions?toolbar');
+  await page.locator('[data-ccem-workspace-status-capsule]').click();
+  const popup = page.getByRole('dialog');
+  await popup.getByText('1/7', { exact: true }).waitFor();
+  await paint(page);
+  const box = await popup.boundingBox();
+  for (let day = 1; day <= 7; day++) {
+    const tick = await popup.getByText('1/' + day, { exact: true }).boundingBox();
+    assert.ok(tick.width > 0 && tick.x >= box.x && tick.x + tick.width <= box.x + box.width);
+  }
+  const colors = await page.evaluate(() => [1, 2, 3, 4, 5].map(index => {
+    const el = document.body.appendChild(document.createElement('span'));
+    el.className = 'bg-chart-' + index;
+    const color = getComputedStyle(el).backgroundColor;
+    el.remove();
+    return color;
+  }));
+  assert.equal(new Set(colors).size, colors.length);
+  assert.ok(!colors.includes('rgba(0, 0, 0, 0)'));
 });
 
 test('workspace actions fit as the strip narrows and the search field leaves room to close', async t => {
@@ -125,6 +162,7 @@ test('workspace actions fit as the strip narrows and the search field leaves roo
     await page.setViewportSize({ width, height: 620 });
     await paint(page);
     const folded = await reachable(search);
+    await reachable(page.getByTitle('Environment 0', { exact: true }));
     assert.ok(folded.width < wide.width && Math.abs(folded.width - folded.height) <= 1, 'search folds to an icon');
     const action = await reachable(panel);
     assert.ok(action.x + action.width < width, 'side-panel action and shadow fit');
@@ -144,6 +182,25 @@ test('workspace actions fit as the strip narrows and the search field leaves roo
   assert.ok(field.x + field.width <= cross.x, 'search text cannot run under the close button');
   await close.click();
   await dialog.waitFor({ state: 'hidden' });
+});
+
+test('plain typing between characters keeps the caret without rebuilding the selection', async t => {
+  const page = await browser.open(t, 'layout-regressions?composer');
+  const editor = page.getByRole('textbox');
+  await editor.pressSequentially('az');
+  await editor.press('ArrowLeft');
+  await paint(page);
+  await editor.evaluate(el => {
+    const clear = Selection.prototype.removeAllRanges;
+    window.caretResets = 0;
+    Selection.prototype.removeAllRanges = function () {
+      if (el.contains(this.anchorNode)) window.caretResets++;
+      return clear.call(this);
+    };
+  });
+  await editor.pressSequentially('bcde');
+  assert.equal(await editor.innerText(), 'abcdez');
+  assert.equal(await page.evaluate(() => window.caretResets), 0);
 });
 
 test('the composer grows, wraps long input, keeps a new line and clears after sending', async t => {
@@ -260,6 +317,17 @@ test('hover opens usage, switching to composition pins the panel and renders dis
   await chart.waitFor({ state: 'hidden' });
 });
 
+test('skill suggestions with the same name show both file paths before selection', async t => {
+  const page = await browser.open(t, 'composer-scroll', 760, 540);
+  await page.getByRole('textbox').pressSequentially('$review');
+  for (const scope of ['global', 'project']) {
+    const path = '/fixture/' + scope + '/review/SKILL.md';
+    const option = page.getByRole('option').filter({ hasText: path });
+    await reachable(option.getByText(path, { exact: true }));
+    assert.match(await option.textContent(), /\$review/);
+  }
+});
+
 test('a lone mention list has one scroll owner and the last file is selectable by wheel', async t => {
   const page = await browser.open(t, 'composer-scroll', 640, 480);
   const input = page.getByRole('textbox');
@@ -305,6 +373,30 @@ test('a long question and queued messages keep separate, usable actions', async 
     const { answers, removed } = window.composerScrollFixture;
     return [answers, removed];
   }), [1, ['queue-2']]);
+});
+
+test('external actions stay open across the hover gap and dismiss on exit or Escape', async t => {
+  const page = await browser.open(t, 'attention-layout', 900, 700);
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await page.clock.install();
+  const trigger = button(page, zh.workspace.externalActions);
+  const menu = page.getByRole('menu');
+  const handoff = menu.getByRole('menuitem', { name: zh.workspace.hermesHandoffTitle });
+  await trigger.hover();
+  await handoff.waitFor();
+  const motion = await menu.evaluate(el => getComputedStyle(el).animationName);
+  assert.notEqual(motion, 'none', 'open menus have an entry animation with normal motion enabled');
+  await handoff.hover();
+  await page.clock.fastForward(1000);
+  await reachable(handoff);
+  assert.equal(await page.getByRole('tooltip').count(), 0);
+  await page.mouse.move(15, 15);
+  await page.clock.fastForward(1000);
+  await menu.waitFor({ state: 'hidden' });
+  await trigger.hover();
+  await handoff.waitFor();
+  await page.keyboard.press('Escape');
+  await menu.waitFor({ state: 'hidden' });
 });
 
 test('queued messages leave the transcript tail reachable, while expanded plans can be collapsed without approval', async t => {

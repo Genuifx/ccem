@@ -297,6 +297,6 @@ test('assistant prose mentioning the summary line stays plain text', {
   });
   unmountRef = mounted.unmount;
 
-  assert.equal(chip('text-snippets'), null, 'assistant messages must not render summary chips');
+  assert.ok(chip('text-snippets') === null, 'assistant messages must not render summary chips');
   assert.match(root.textContent ?? '', /Text snippets attached: 9 will not be styled here\./);
 });

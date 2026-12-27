@@ -374,7 +374,7 @@ test('StrictMode ref registration survives effect replay and unmount retires it'
   React.act(() => root.unmount());
   activeManagers[0].flush();
   assert.deepEqual(sent.at(-1).regions, []);
-  assert.equal(forwarded.current, null);
+  assert.ok(forwarded.current === null);
   h.view.dispatchEvent(new h.view.Event('pagehide'));
 });
 

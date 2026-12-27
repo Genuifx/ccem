@@ -211,7 +211,7 @@ test('unshown split pane invalidates cached skills and commands when global inst
       activeCommands: [{ name: 'cmd-a-v2' }],
     });
     assert.deepEqual(mounted.result().skillsByContextKey['claude:0:/repo/c']?.map((s) => s.name), ['skill-c-v2']);
-    assert.equal(mounted.result().skillsByContextKey['claude:0:/repo/b'], undefined, 'hidden pane B stale cache pruned on update');
+    assert.ok(mounted.result().skillsByContextKey['claude:0:/repo/b'] === undefined, 'hidden pane B stale cache pruned on update');
 
     // Switch back to A + B and verify pane B refetches v2 skills and commands.
     await mounted.setProps({ splitRuntimeIds: ['rt-a', 'rt-b'] });

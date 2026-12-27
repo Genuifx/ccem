@@ -68,6 +68,7 @@ function createMockBackend() {
     archivedSessions: [],
     archiveOverlay: [],
     detailsByKey: new Map(),
+    projectTreeRenders: 0,
     listNativeCalls: 0,
     overviewLimits: [],
     nextListNativeGate: null,
@@ -391,6 +392,7 @@ const stubs = {
       collapsed,
     }) {
       if (collapsed) return null;
+      globalThis.__testBackend().projectTreeRenders++;
       return (
         <div data-testid="project-tree" data-selected-key={selectedKey ?? ''}>
           <button type="button" data-testid="tree-new-session" onClick={() => onNewSession?.()}>New</button>

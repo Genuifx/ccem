@@ -47,7 +47,7 @@ const SEMANTIC_BROWSER_TOOL_NAMES: &[&str] = &[
     all(target_os = "macos", debug_assertions)
 ))]
 pub(in crate::browser::login) use artifacts::read_snapshot_artifact_contract;
-#[cfg(test)]
+#[cfg(all(test, unix))]
 use artifacts::resolve_snapshot_artifact;
 use artifacts::{insert_artifact_path, resolve_screenshot_artifact, serialize_snapshot_artifact};
 

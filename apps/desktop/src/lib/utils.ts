@@ -22,7 +22,18 @@ export function truncatePath(path: string): string {
   return path.length > 40 ? '...' + path.slice(-37) : path;
 }
 
-export function formatRelativeTime(dateStr: string, t?: (key: string) => string): string {
+export function formatCompactRelativeTime(timestamp: number, t: (key: string) => string): string {
+  const minutes = Math.floor((Date.now() - timestamp) / 60_000);
+  if (minutes < 1) return t('time.justNow');
+  if (minutes < 60) return t('time.minutes').replace('{n}', String(minutes));
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return t('time.hours').replace('{n}', String(hours));
+  const days = Math.floor(hours / 24);
+  if (days < 7) return t('time.days').replace('{n}', String(days));
+  return t('time.weeks').replace('{n}', String(Math.floor(days / 7)));
+}
+
+export function formatRelativeTime(dateStr: string, t: (key: string) => string): string {
   const date = new Date(dateStr);
   const now = new Date();
   const diffMs = now.getTime() - date.getTime();
@@ -31,7 +42,7 @@ export function formatRelativeTime(dateStr: string, t?: (key: string) => string)
   const diffDays = Math.floor(diffHours / 24);
 
   const tr = (key: string, n?: number) => {
-    const tmpl = t ? t(key) : key;
+    const tmpl = t(key);
     return n !== undefined ? tmpl.replace('{n}', String(n)) : tmpl;
   };
 

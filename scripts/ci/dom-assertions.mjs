@@ -2,7 +2,8 @@ import ts from 'typescript';
 
 // Strict assertion failures inspect both operands. Formatting a React-owned
 // jsdom node can walk a large cyclic graph. Compare identity as a boolean.
-const comparisons = new Set(['equal', 'strictEqual', 'notEqual', 'notStrictEqual']);
+const comparisons = new Set(['equal', 'strictEqual', 'notEqual', 'notStrictEqual',
+  'deepEqual', 'deepStrictEqual', 'notDeepEqual', 'notDeepStrictEqual']);
 const selectors = new Set(['querySelector', 'getElementById', 'closest', 'getRootNode']);
 const references = new Set([
   'activeElement', 'parentElement', 'parentNode', 'firstChild', 'lastChild',
@@ -16,10 +17,20 @@ function domReference(node) {
   return ts.isPropertyAccessExpression(node) && references.has(node.name.text);
 }
 
+function missing(node) {
+  return node.kind === ts.SyntaxKind.NullKeyword || (ts.isIdentifier(node) && node.text === 'undefined');
+}
+
 export function comparesDomNodes(node, file) {
   if (!ts.isCallExpression(node) || !ts.isPropertyAccessExpression(node.expression)
       || !comparisons.has(node.expression.name.text) || node.arguments.length < 2) return false;
   const [left, right] = node.arguments;
   const target = node.expression.expression.getText(file);
-  return (target === 'assert' || target === 'assert.strict') && (domReference(left) || domReference(right));
+  if (target !== 'assert' && target !== 'assert.strict') return false;
+  if (domReference(left) || domReference(right)) return true;
+  // A failed absence check can expose an entire tree even when the selector
+  // is hidden behind a local variable or an imported component finder.
+  if (!missing(left) && !missing(right)) return false;
+  return /-dom\.test\.[cm]?js$/.test(file.fileName) || file.statements.some(s =>
+    ts.isImportDeclaration(s) && s.moduleSpecifier.text === 'jsdom');
 }

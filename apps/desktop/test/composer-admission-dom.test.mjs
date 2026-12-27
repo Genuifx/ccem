@@ -1719,7 +1719,7 @@ for (const scenario of [
     assert.match(mounted.text(), /saved context/);
     assert.equal(container.querySelectorAll('[data-composer-rejected-draft]').length, 0);
     assert.equal(harness.recoveryCounts().uncertain, 1);
-    assert.equal(harness.recoveryDraft(key), null);
+    assert.ok(harness.recoveryDraft(key) === null);
     mounted.unmount();
     const remounted = harness.mountFailure(container, Boolean(scenario.processing), scenario.interactiveKind, null, route);
     assert.equal(remounted.text(), '');
@@ -1749,7 +1749,7 @@ for (const launch of ['compose', 'history', 'split-history', 'split-ended']) {
       assert.equal(harness.recoveryDraft(key).text, 'keep this task until runtime is ready');
       assert.equal(harness.recoveryCounts().uncertain, 0);
       assert.equal(mounted.state.calls, 1, 'opening setup does not resend the prompt');
-      assert.equal(mounted.state.panes, undefined, 'rejected submission does not replace a split pane');
+      assert.ok(mounted.state.panes === undefined, 'rejected submission does not replace a split pane');
       assert.match(mounted.text(), /keep this task until runtime is ready/);
     });
   }
@@ -1825,9 +1825,9 @@ for (const launch of ['split-history', 'split-ended']) {
       await mounted.submit();
       await mounted.resolve({ runtime_id: 'resumed-runtime' });
       assert.equal(mounted.state.result, true);
-      assert.equal(mounted.state.runtimeRequired, undefined);
+      assert.ok(mounted.state.runtimeRequired === undefined);
       assert.deepEqual(mounted.state.errors, []);
-      assert.equal(harness.recoveryDraft(key), null);
+      assert.ok(harness.recoveryDraft(key) === null);
       assert.equal(harness.recoveryCounts().uncertain, 0);
       assert.equal(mounted.state.calls, 1);
       assert.equal(mounted.text(), '');

@@ -7,7 +7,7 @@
   "scripts": {
     "start": "node index.js",
     "test": "pnpm run test:run",
-    "test:run": "node --test *.test.mjs",
+    "test:run": "node --test --test-concurrency=1 *.test.mjs",
     "build": "node scripts/copy-app.mjs"
   },
   "dependencies": {
