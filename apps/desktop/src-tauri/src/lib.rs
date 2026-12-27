@@ -50,6 +50,10 @@ mod opencode;
 mod permission;
 mod permission_preview;
 mod pet_notifications;
+#[cfg(target_os = "macos")]
+mod pet_native;
+// The web page version, which macOS does not use.
+#[cfg_attr(target_os = "macos", allow(dead_code))]
 mod pet_window;
 mod prompt_image_store;
 mod proxy_debug;
@@ -4033,6 +4037,13 @@ async fn get_settings(app: tauri::AppHandle) -> Result<DesktopSettings, String> 
     .map_err(|error| format!("Failed to load desktop settings: {error}"))?
 }
 
+fn set_desktop_pet_enabled(app: &tauri::AppHandle, enabled: bool) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    return pet_native::set_enabled(app, enabled);
+    #[cfg(not(target_os = "macos"))]
+    pet_window::sync_pet_window_visibility(app, enabled)
+}
+
 fn merge_settings_page_update(
     mut current: DesktopSettings,
     update: DesktopSettings,
@@ -4097,7 +4108,7 @@ fn save_settings(app: tauri::AppHandle, settings: DesktopSettings) -> Result<(),
         *current = merge_settings_page_update(current.clone(), settings);
     })?;
     if let Err(e) =
-        pet_window::sync_pet_window_visibility(&app, merged_settings.desktop_pet_enabled)
+        set_desktop_pet_enabled(&app, merged_settings.desktop_pet_enabled)
     {
         errors.push(format!("desktop pet: {}", e));
     }
@@ -6807,12 +6818,13 @@ pub fn run_desktop_app() -> i32 {
                 }
             }
 
-            if startup_settings.desktop_pet_enabled {
+            // The setting is shared with the installed app; a dev run can show the
+            // cat without touching it.
+            let pet_enabled = startup_settings.desktop_pet_enabled
+                || (cfg!(debug_assertions) && std::env::var_os("CCEM_DESKTOP_DEV_PET").is_some());
+            if pet_enabled {
                 let app_handle = app.handle().clone();
-                if let Err(error) = pet_window::sync_pet_window_visibility(
-                    &app_handle,
-                    startup_settings.desktop_pet_enabled,
-                ) {
+                if let Err(error) = set_desktop_pet_enabled(&app_handle, pet_enabled) {
                     eprintln!("Desktop pet startup warning: {}", error);
                 }
             }

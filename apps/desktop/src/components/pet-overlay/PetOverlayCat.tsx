@@ -399,16 +399,10 @@ export function PetOverlayCat({
     }
 
     onDragStart();
-    const isMacOS = typeof navigator !== 'undefined' && /Mac/i.test(navigator.platform || navigator.userAgent);
     void getCurrentWindow()
       .startDragging()
       .then(() => {
-        // On macOS, `performWindowDragWithEvent:` returns immediately while the
-        // user is still holding the mouse button; Rust's native hit-test monitor
-        // tracks real button release + window displacement instead of ending early.
-        if (!isMacOS) {
-          onDragEnd?.();
-        }
+        onDragEnd?.();
       })
       .catch((error) => {
         console.debug('Desktop pet drag skipped:', error);

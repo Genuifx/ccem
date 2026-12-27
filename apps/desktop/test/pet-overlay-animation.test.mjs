@@ -201,7 +201,7 @@ test('desktop pet keeps idle cat visible when enabled, hides bubbles when empty,
   assert.match(overlaySource, /candidateNativeSessions/);
   assert.match(libSource, /include_initial_prompts:\s*Option<bool>/);
 
-  // P1-4 & P2-1 & P2-2 & P2-3: native Rust off-main-thread Quartz hit-testing + clipped visible rects + document.hidden sync
+  // P1-4 & P2-1 & P2-2 & P2-3: native Rust off-main-thread hit-testing + clipped visible rects + document.hidden sync
   assert.match(overlaySource, /set_pet_window_hit_regions/);
   assert.match(overlaySource, /set_pet_window_dragging/);
   assert.match(overlaySource, /set_pet_window_document_hidden/);
@@ -234,25 +234,18 @@ test('desktop pet keeps idle cat visible when enabled, hides bubbles when empty,
   assert.match(combinedPetRust, /should_apply_pet_resize/);
   assert.match(combinedPetRust, /is_pet_resize_current/);
   assert.match(combinedPetRust, /prior_user_moved/);
-  assert.match(combinedPetRust, /active_session_info/);
   assert.match(combinedPetRust, /expected_session_id/);
   assert.match(combinedPetRust, /is_pet_epoch_active/);
   assert.match(combinedPetRust, /in_flight_epoch/);
   assert.match(combinedPetRust, /cancel_in_flight/);
-  assert.match(combinedPetRust, /run_cancellable_main_action/);
   assert.match(combinedPetRust, /show_pet_window_atomically/);
   assert.match(combinedPetRust, /ensure_pet_hit_test_monitor/);
   assert.match(combinedPetRust, /try_exit_hit_test_monitor/);
-  assert.match(combinedPetRust, /macos_global_cursor_quartz_location/);
-  assert.match(combinedPetRust, /macos_is_left_mouse_button_down/);
   assert.match(combinedPetRust, /hit_test_pet_overlay_regions/);
   assert.match(combinedPetRust, /handle_pet_window_event/);
-  assert.match(combinedPetRust, /dispatch_async_on_macos_main_queue/);
-  assert.match(combinedPetRust, /schedule_pet_window_logical_frame_refresh_from_main_thread/);
   assert.match(combinedPetRust, /PetDragCoordinator/);
   assert.match(combinedPetRust, /pet-window-layout-changed/);
   assert.match(combinedPetRust, /PendingPetResize/);
-  assert.doesNotMatch(combinedPetRust, /setDelegate\(None\)/);
   assert.match(combinedPetRust, /monitor_bottom_right_physical_position/);
   assert.match(combinedPetRust, /PET_USER_MOVED/);
   assert.match(combinedPetRust, /set_pet_window_user_moved/);
@@ -262,14 +255,8 @@ test('desktop pet keeps idle cat visible when enabled, hides bubbles when empty,
   assert.match(combinedPetRust, /let effective_visible = visible && is_pet_enabled\(\)/);
   assert.match(combinedPetRust, /apply_pet_ignore_cursor_events/);
   assert.match(combinedPetRust, /get_pet_window_cursor_position/);
-  assert.match(combinedPetRust, /appkit_cursor_to_window_local/);
   assert.match(combinedPetRust, /hide pet window content/);
-  assert.match(combinedPetRust, /setAcceptsMouseMovedEvents\(true\)/);
-  assert.match(combinedPetRust, /sync_pet_window_macos_frame/);
-  assert.match(combinedPetRust, /MainThreadMarker::new\(\)\.is_some\(\)/);
-  assert.match(combinedPetRust, /setOpaque\(false\)/);
   assert.match(combinedPetRust, /resolve_target_monitor/);
-  assert.match(combinedPetRust, /monitor_bottom_right_position/);
   assert.match(combinedPetRust, /handle_webcontent_terminated/);
   assert.match(combinedPetRust, /handle_page_load/);
   assert.match(combinedPetRust, /notify_pet_window_ready/);
@@ -279,6 +266,30 @@ test('desktop pet keeps idle cat visible when enabled, hides bubbles when empty,
   assert.match(recoverySource, /crate::pet_window::handle_page_load/);
   assert.match(libSource, /pet_window::handle_main_window_moved/);
   assert.match(nativeRuntimeSource, /"native-session-updated"/);
+});
+
+test('macOS uses the native cat, whose transparent pixels let clicks through', async () => {
+  const petDir = path.join(desktopDir, 'src-tauri', 'native', 'pet');
+  const files = (await fs.readdir(petDir)).filter((name) => name.endsWith('.swift'));
+  const swift = (await Promise.all(files.map((name) => fs.readFile(path.join(petDir, name), 'utf8')))).join('\n');
+  const libSource = await fs.readFile(path.join(desktopDir, 'src-tauri', 'src', 'lib.rs'), 'utf8');
+
+  // AppKit stops passing clicks through by alpha once this is set, even to false.
+  assert.doesNotMatch(swift, /\bignoresMouseEvents\s*=/);
+  assert.match(libSource, /pet_native::set_enabled/);
+});
+
+test('every painted pet ships its pictures', async () => {
+  const tauriDir = path.join(desktopDir, 'src-tauri');
+  const looks = await fs.readFile(path.join(tauriDir, 'native', 'pet', 'Looks.swift'), 'utf8');
+  const config = JSON.parse(await fs.readFile(path.join(tauriDir, 'tauri.conf.json'), 'utf8'));
+  const ids = [...looks.matchAll(/id: "(\w+)"/g)].map((match) => match[1]).filter((id) => id !== 'golden');
+
+  assert.ok(ids.length > 0);
+  // Without its file a pet silently turns into the ginger cat.
+  const files = await fs.readdir(path.join(tauriDir, 'resources', 'pets'));
+  assert.deepEqual(files.filter((name) => name.endsWith('.heic')).sort(), ids.map((id) => `${id}.heic`).sort());
+  assert.ok(config.bundle.resources.includes('resources/pets/'));
 });
 
 test('desktop pet cat uses step-scheduled redraws instead of unconditional 60fps canvas redraws', async () => {
@@ -302,7 +313,6 @@ test('desktop pet cat starts native window dragging', async () => {
 
   assert.match(catSource, /getCurrentWindow/);
   assert.match(catSource, /startDragging/);
-  assert.match(catSource, /isMacOS/);
   assert.match(catSource, /onDragStart/);
   assert.match(catSource, /onDragEnd/);
   assert.match(catSource, /pet-overlay-cat__hit-area/);
