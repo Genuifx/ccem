@@ -1636,7 +1636,10 @@ test('v3 perf: optimistic Back/Forward across live & cached history with stalled
   assert.equal(query('[data-testid="history-detail"]')?.dataset.loading, 'false');
   const elapsedMs = performance.now() - t0;
 
-  assert.ok(elapsedMs < 250, `v3: 8 synchronous Back/Forward switches while IPCs are frozen took ${elapsedMs.toFixed(2)}ms (expected < 250ms, 0 blocking IPCs)`);
+  // The assertions after each click prove nothing waits on IPC; the budget only
+  // catches gross slowdowns, and shared CI runners are several times slower.
+  const budgetMs = process.env.CI ? 1000 : 250;
+  assert.ok(elapsedMs < budgetMs, `v3: 8 synchronous Back/Forward switches while IPCs are frozen took ${elapsedMs.toFixed(2)}ms (expected < ${budgetMs}ms, 0 blocking IPCs)`);
   console.log(`[v3-perf] 8-step live+history Back/Forward burst (IPCs frozen): total=${elapsedMs.toFixed(2)}ms, avg=${(elapsedMs / 8).toFixed(2)}ms/switch, blockingIPCs=0`);
 
   // Also verify cross-page Back/Forward (Workspace -> Settings -> Cron -> History -> Environments) switches synchronously!
@@ -1657,7 +1660,7 @@ test('v3 perf: optimistic Back/Forward across live & cached history with stalled
   assert.equal(query('[data-active-tab]')?.dataset.activeTab, 'history');
   const tabElapsedMs = performance.now() - tabT0;
   console.log(`[v3-perf] 9-step cross-tab navigation + Back/Forward burst: total=${tabElapsedMs.toFixed(2)}ms, avg=${(tabElapsedMs / 9).toFixed(2)}ms/switch`);
-  assert.ok(tabElapsedMs < 250, `v3: 9 cross-tab switches took ${tabElapsedMs.toFixed(2)}ms`);
+  assert.ok(tabElapsedMs < budgetMs, `v3: 9 cross-tab switches took ${tabElapsedMs.toFixed(2)}ms`);
 
   // Release background SWR gates cleanly so test exits cleanly.
   backend.onInvoke = null;

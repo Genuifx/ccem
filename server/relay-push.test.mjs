@@ -83,7 +83,9 @@ test('devices register a push subscription and the relay sends an encrypted, con
 
     // VAPID keys persist with private permissions.
     const vapidFile = path.join(env.dataDir, 'vapid.json');
-    assert.equal(fs.statSync(vapidFile).mode & 0o777, 0o600);
+    // Windows has no POSIX mode bits; the user profile's ACL covers it there.
+    if (process.platform !== 'win32') assert.equal(fs.statSync(vapidFile).mode & 0o777, 0o600);
+    else assert.ok(fs.existsSync(vapidFile));
     again.close();
     host.close();
   } finally {
