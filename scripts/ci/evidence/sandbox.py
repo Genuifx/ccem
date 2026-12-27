@@ -78,23 +78,35 @@ def failure_type(output):
 
 def tap(output, pattern):
     result = {}
-    blocks = re.split(r"(?m)(?=^\s*(?:not )?ok \d+ - )", output)
+    # TAP writes a suite's children before its own result. Never associate
+    # an assertion from a different suite or a cleanup hook with this case.
+    child_assertions = set()
+    blocks = re.split(r"(?m)(?=^[ \t]*(?:not )?ok \d+ - )", output)
     for block in blocks:
-        match = re.match(r"\s*(not )?ok \d+ - ([^\n]+)", block)
-        if not match or not re.fullmatch(pattern, match[2]):
+        match = re.match(r"([ \t]*)(not )?ok \d+ - ([^\n]+)", block)
+        if not match:
             continue
-        if not match[1]:
-            result[match[2]] = "pass"
-        elif ("subtestsFailed" in block and
-              re.search(r"(?m)^\s+not ok \d+ - [^\n]+\n(?:(?!^\s*(?:not )?ok \d+ - ).*\n)*?\s+code: 'ERR_ASSERTION'", output)):
-            # One selected suite per process. A parent fails with subtestsFailed
-            # even when its nested platform case is the assertion that fired.
-            result[match[2]] = "assert:subtest"
-        elif re.search(r"(?m)^\s+code: ['" + '"' + r"]ERR_ASSERTION", block):
+        indent, failed, name = match.groups()
+        nested = any(depth > len(indent) for depth in child_assertions)
+        child_assertions = {depth for depth in child_assertions if depth <= len(indent)}
+        if re.search(r"\s+# (?:SKIP|TODO)\b", name, re.I):
+            continue
+        failure = re.search(r"(?m)^\s+failureType: ['\"](\w+)", block)
+        if not failed:
+            outcome = "pass"
+        elif failure and failure[1] == "subtestsFailed" and nested:
+            outcome = "assert:subtest"
+        elif not failure or failure[1] != "testCodeFailure":
+            outcome = "harness failure"
+        elif re.search(r"(?m)^\s+code: ['\"]ERR_ASSERTION['\"]", block):
             kind = re.search(r"(?m)^\s+operator: '(\w+)'", block)
-            result[match[2]] = "assert:" + (kind[1] if kind else "ERR_ASSERTION")
+            outcome = "assert:" + (kind[1] if kind else "ERR_ASSERTION")
         else:
-            result[match[2]] = failure_type(block)
+            outcome = failure_type(block)
+        if outcome.startswith("assert:") and indent:
+            child_assertions.add(len(indent))
+        if re.fullmatch(pattern, name):
+            result[name] = outcome
     return result
 
 
@@ -119,7 +131,7 @@ def vitest(output, pattern):
     return results
 
 
-def evaluate(src, file, title, report_title=None):
+def evaluate(src, file, title, report_title=None, trace=None):
     pkg = "." if file.startswith("scripts/ci/") else next(p for p in PACKAGES if file.startswith(p + "/"))
     rel = file if pkg == "." else file[len(pkg) + 1:]
     pattern = "^" + ".+?".join(map(re.escape, re.split(r"\$\{[^}]*\}", title))) + "$"
@@ -140,6 +152,11 @@ def evaluate(src, file, title, report_title=None):
     if report_title:
         pattern = re.escape(report_title)
     scores = (vitest if file.endswith(".ts") else tap)(output, pattern)
+    if trace is not None and status:
+        # Capture the failure stack in the measured harness. Never publish
+        # raw exception messages, fixture contents or paths outside the repo.
+        frames = re.findall(r"(?:at |❯ )[^\n]{0,300}?" + re.escape(rel) + r":(\d+):\d+", output)
+        trace.extend(dict.fromkeys(int(line) for line in frames[:5]))
     if status and "ERR_TEST_FAILURE" in scores.values():
         print("INCOMPATIBLE", file, failure_type(output))
     return status, scores, failure_type(output) if not scores else "matched"
@@ -182,7 +199,10 @@ def compare(src, file, title, damage):
         return good, None, False, details
     broken = damage()
     assert digest((broken / file).read_bytes()) == check
-    bad, fault, message = evaluate(broken, file, title)
+    trace = []
+    bad, fault, message = evaluate(broken, file, title, trace=trace)
+    if trace:
+        details["stack_lines"] = trace
     details["diagnostic"] = fault or message
     caught = any(reason.startswith("assert:") and control.get(name) == "pass"
                  for name, reason in fault.items())

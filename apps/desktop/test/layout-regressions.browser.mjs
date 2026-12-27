@@ -248,10 +248,17 @@ test('router profiles sit beside default bindings on wide windows and remain edi
   await create.scrollIntoViewIfNeeded();
   await reachable(create);
   await create.click();
-  await page.getByRole('dialog', { name: zh.router.templateTitle }).waitFor();
+  const dialog = page.getByRole('dialog', { name: zh.router.templateTitle });
+  await dialog.waitFor();
   await page.keyboard.press('Escape');
-  await page.getByRole('dialog').waitFor({ state: 'hidden' });
+  await dialog.waitFor({ state: 'hidden' });
+  // The backdrop finishes its exit separately from the dialog.
+  await waitForPopup(page, create);
   await reachable(create);
+  await create.click();
+  await dialog.waitFor();
+  await page.keyboard.press('Escape');
+  await dialog.waitFor({ state: 'hidden' });
 });
 
 test('active temporary tasks scroll with the other project rows and remain selectable', async t => {

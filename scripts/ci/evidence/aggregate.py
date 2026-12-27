@@ -180,7 +180,10 @@ def signal(row):
         return "assertion failed"
     diagnostic = row.get("diagnostic", "")
     if isinstance(diagnostic, dict):
-        return ", ".join(sorted({d for d in diagnostic.values() if d.startswith("assert:")}))
+        result = ", ".join(sorted({d for d in diagnostic.values() if d.startswith("assert:")}))
+        if row.get("stack_lines"):
+            result += f" at {row['path']}:" + ",".join(map(str, row["stack_lines"]))
+        return result
     if row.get("line"):
         return f"{diagnostic} at {row['path']}:{row['line']}"
     return diagnostic

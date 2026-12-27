@@ -6,6 +6,7 @@ import unittest
 from unittest.mock import patch
 
 from aggregate import ATTEMPT, CASES, MINIMUM, RUN, SHA, collect, credited, detected, enforce, schedule, signal
+from sandbox import tap
 
 SAMPLE = dict(id=55, commit=CASES[55]["commit"], parent="b" * 40, lane="pair-0",
               head=SHA, run=RUN, attempt=ATTEMPT, method="parent", check="behavior",
@@ -28,6 +29,7 @@ class HistoricalRateTests(unittest.TestCase):
         self.assertTrue(detected(SAMPLE))
         self.assertTrue(credited(SAMPLE))
         self.assertEqual(signal(SAMPLE), "assert:ok")
+        self.assertEqual(signal(dict(SAMPLE, path="guard.mjs", stack_lines=[12, 73])), "assert:ok at guard.mjs:12,73")
         self.assertEqual(signal({}), "")
         revision = dict(SAMPLE, method="node-test-revision", body=["a" * 64, "b" * 64])
         self.assertTrue(detected(revision))
@@ -63,6 +65,22 @@ class HistoricalRateTests(unittest.TestCase):
         self.assertTrue(detected(row))
         old["blocked"] = [["fast-uri", "GHSA-5JGF-P345-68V8"]]
         self.assertFalse(detected(row))
+
+    def test_tap_excludes_skips_and_assertions_from_failing_hooks(self):
+        self.assertEqual(tap("ok 1 - example # SKIP unavailable", "example.*"), {})
+        self.assertEqual(tap("not ok 1 - example # TODO", "example.*"), {})
+        failure = "not ok 1 - example\n  failureType: '{}'\n  code: 'ERR_ASSERTION'\n"
+        self.assertEqual(tap(failure.format("testCodeFailure"), "example")["example"], "assert:ERR_ASSERTION")
+        for kind in ("hookFailed", "testTimeoutFailure", "cancelledByParent", "uncaughtException"):
+            self.assertEqual(tap(failure.format(kind), "example")["example"], "harness failure")
+
+    def test_nested_failure_belongs_to_its_parent(self):
+        child = "    not ok 1 - child\n      failureType: '{}'\n      code: 'ERR_ASSERTION'\n"
+        suite = "not ok 1 - suite\n  failureType: 'subtestsFailed'\n"
+        self.assertEqual(tap(child.format("testCodeFailure") + suite, "suite"), {"suite": "assert:subtest"})
+        self.assertEqual(tap(child.format("hookFailed") + suite, "suite"), {"suite": "harness failure"})
+        unrelated = child.format("testCodeFailure") + suite.replace("suite", "other")
+        self.assertEqual(tap(unrelated + suite, "suite"), {"suite": "harness failure"})
 
     def test_require_one_result_from_this_attempt_per_case(self):
         history = (SAMPLE["commit"] + " " + SAMPLE["parent"]).encode()

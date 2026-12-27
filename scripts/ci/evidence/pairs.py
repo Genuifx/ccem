@@ -7,13 +7,26 @@ from evidence import CASES, HERE, ROOT, SHA, digest, record
 from sandbox import DEPS, tree, export, production, compare, evaluate
 
 
-# The fixing revision predates the runnable test harness for these cases.
+# The fixing revision predates the current harness or production API (for
+# example translated refresh labels, global navigation or post-pruning backfill).
 # Do not switch baselines in response to a failure.
-TRANSPLANTS = {80, 97, 121, 199, 296, 304, 340, 349, 406, 430, 436, 444, 485}
+TRANSPLANTS = {80, 97, 121, 199, 296, 304, 340, 349, 406, 430, 436, 444, 485, 489, 502, 545}
+
+# The stale PID assertion gained a descriptor writer in the same file.
+# Both revisions must load that setup too.
+CURRENT_HARNESS = {213}
 
 # Several runtime fixes also repaired cache / transcript bugs. Use those
 # deterministic checks instead of trying to force a particular thread schedule.
 ALTERNATES = {
+    # The slash-alias policy changed later. The skill body must still be omitted.
+    132: ("composer-skills", "selected skill references expand into lightweight prompt block"),
+    335: ("workspace-usage", "turn_total cost is session-cumulative: latest event wins instead of summing"),
+    # The parent had no launcher to import. Inspect the actual pnpm entry point.
+    353: ("dev-host-config", "desktop exposes the worktree-aware Tauri dev launcher as its canonical command"),
+    # Exercise duplicate content blocks without depending on a newer date API.
+    413: (None, "reparses an appended file without recounting the original response"),
+    492: ("workspace-annotations", "annotation rects can clip to the content box so offscreen lines keep their highlight"),
     543: ("workspace-event-subset-fold",
           "subset fold rebuilds todos when mergeWorkspaceReplayEvents replaces same-count events from sqlite"),
     544: ("workspace-event-subset-fold",
@@ -32,10 +45,12 @@ def materialize(root, files):
     return root
 
 
-def install_detector(src, file, title):
+def install_detector(src, file, title, i):
     head = (ROOT / file).read_bytes()
     target = src / file
-    if target.read_bytes() != head:
+    if i in CURRENT_HARNESS:
+        target.write_bytes(head)
+    elif target.read_bytes() != head:
         candidate = subprocess.check_output([
             "node", "--max-old-space-size=256", HERE / "current-test.mjs", ROOT / file, target, title
         ], timeout=20)
@@ -54,7 +69,8 @@ def run():
             title = "wraps a wider-than-terminal rule without losing the end of the command"
         if i in ALTERNATES:
             stem, title = ALTERNATES[i]
-            file = "apps/desktop/test/" + stem + ".test.mjs"
+            if stem:
+                file = "apps/desktop/test/" + stem + ".test.mjs"
         rev = case["commit"]
         fixed, parent = tree(rev), tree(rev + "^")
         changed = sorted(path for path in fixed.keys() | parent.keys()
@@ -71,7 +87,7 @@ def run():
                 broken.pop(path, None)
         with tempfile.TemporaryDirectory() as tmp:
             src = materialize(Path(tmp) / "fixed", sources)
-            detector, checksum = install_detector(src, file, title)
+            detector, checksum = install_detector(src, file, title, i)
 
             def negative():
                 dest = materialize(Path(tmp) / "parent", broken)

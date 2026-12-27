@@ -34,6 +34,12 @@ def prepare(source):
                 assert interpreter in ('Path::new("/usr/bin/python3")', 'python')
                 part = re.search(pattern, text, re.M | re.S)[0].replace("fn " + name, f"fn evidence_{i}_{side}")
                 part = part.replace("GatewayProcess::spawn(python,", "GatewayProcess::spawn(" + interpreter + ",")
+                # macOS can initialize the Xcode Python shim on a cold runner.
+                # Only startup gets more time. Keep the actual request, snapshot,
+                # shutdown budgets and the interpreter assertion unchanged.
+                startup = "let deadline = Instant::now() + Duration::from_secs(3);"
+                assert part.index(startup) < part.index('"host must start"')
+                part = part.replace(startup, startup.replace("secs(3)", "secs(15)"), 1)
             elif i == 50:
                 # CacheEntry gained environment, aggregate_model_breakdown gained prices,
                 # and the dedicated hour arm now calls extract_hour directly.
