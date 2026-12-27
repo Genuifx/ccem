@@ -95,7 +95,7 @@ function normalizeModelName(model: string): string {
 // 加载价格数据
 let pricesCache: Record<string, ModelPrice> | null = null;
 
-type UsageOptions = { offline?: boolean };
+type UsageOptions = { offline?: boolean; model?: string };
 
 export async function loadPrices({ offline }: UsageOptions = {}): Promise<Record<string, ModelPrice>> {
   if (offline) return loadLocalPrices();
@@ -553,7 +553,10 @@ async function loadUsageEntries(options: UsageOptions, signal?: AbortSignal): Pr
     saveCacheAsync(newCache).catch(() => {});
   }
 
-  return mergeClaudeUsage(newCache.files, CLAUDE_PROJECTS_DIRS);
+  const entries = mergeClaudeUsage(newCache.files, CLAUDE_PROJECTS_DIRS);
+  if (options.model === undefined) return entries;
+  const model = normalizeModelName(options.model.trim());
+  return entries.filter(entry => normalizeModelName(entry.model) === model);
 }
 
 export type DailyModelUsage = TokenUsageWithCost & { date: string; model: string };
