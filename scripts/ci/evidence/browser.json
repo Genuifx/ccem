@@ -67,6 +67,33 @@
       ["apps/desktop/src-tauri/tauri.conf.json","\"y\": 26","\"y\": 27"]
     ]
   },
+  "124": {
+    "reason": "Restore drag handling on the entire canvas, including the transparent top corner",
+    "edits": [
+      ["apps/desktop/src/components/pet-overlay/PetOverlayCat.tsx","'pet-overlay-cat pointer-events-none h-[256px] w-[256px]'","'pet-overlay-cat pointer-events-auto h-[256px] w-[256px]'"],
+      ["apps/desktop/src/components/pet-overlay/PetOverlayCat.tsx","data-cat-state={catState}","data-cat-state={catState}\n      onPointerDown={handlePointerDown}"],
+      ["apps/desktop/src/components/pet-overlay/PetOverlayCat.tsx","        onPointerDown={handlePointerDown}\n        onPointerEnter=","        onPointerEnter="]
+    ],
+    "title": "the desktop pet keeps its visual size and only its body starts a drag",
+    "file": "apps/desktop/test/layout-regressions.browser.mjs"
+  },
+  "125": {
+    "reason": "Restore the earlier wider pet hit area",
+    "edits": [
+      ["apps/desktop/src/index.css","--pet-cat-hit-left: 76px;\n  --pet-cat-hit-top: 132px;\n  --pet-cat-hit-width: 86px;\n  --pet-cat-hit-height: 108px;","--pet-cat-hit-left: 70px;\n  --pet-cat-hit-top: 128px;\n  --pet-cat-hit-width: 128px;\n  --pet-cat-hit-height: 112px;"]
+    ],
+    "title": "the desktop pet keeps its visual size and only its body starts a drag",
+    "file": "apps/desktop/test/layout-regressions.browser.mjs"
+  },
+  "131": {
+    "reason": "Restore the old draw scale and baseline on the smaller high-DPI canvas",
+    "edits": [
+      ["apps/desktop/src/components/pet-overlay/PetOverlayCat.tsx","(CAT_FRAME_DRAW_SCALE / sourcePixelRatio)","(0.66 / sourcePixelRatio)"],
+      ["apps/desktop/src/components/pet-overlay/PetOverlayCat.tsx","logicalHeight - CAT_BASELINE_INSET - frame.anchorY * scale;","logicalHeight - 24 - frame.anchorY * scale;"]
+    ],
+    "title": "the desktop pet keeps its visual size and only its body starts a drag",
+    "file": "apps/desktop/test/layout-regressions.browser.mjs"
+  },
   "133": {
     "reason": "Restore paint containment with no inline clearance",
     "edits": [
@@ -274,6 +301,12 @@
     "edits": [
       ["apps/desktop/src/components/workspace/WorkspaceSessionComposer.tsx","flex max-h-[min(45vh,400px)] flex-col gap-1","max-h-[min(35vh,280px)] space-y-1 overflow-hidden overscroll-contain"],
       ["apps/desktop/src/components/workspace/WorkspaceSessionComposer.tsx","workspace-attention-scroll min-h-0 flex-1 overflow-y-auto overscroll-contain","workspace-attention-scroll max-h-[min(35vh,280px)] overflow-y-auto overscroll-contain"]
+    ]
+  },
+  "484": {
+    "reason": "Restore horizontal scrollbars on the annotation editor textareas",
+    "edits": [
+      ["apps/desktop/src/components/workspace/WorkspaceAnnotations.tsx","resize-none overflow-x-hidden rounded","resize-none rounded",3]
     ]
   },
   "494": {

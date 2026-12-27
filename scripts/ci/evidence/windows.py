@@ -174,3 +174,46 @@ run(491, "agent_plugin_links", name, lambda s: prelude + (
     "fn same_link_target(left:&Path, right:&Path)->bool { left == right }") +
     "\n#[test]\n" + function(source(491, PREFIX + "agent_plugin_links_tests.rs"), name),
     "windows-fault")
+
+
+def agent_fixture(i, title):
+    if SELECT and i not in SELECT:
+        return
+    path = CASES[i]["path"]
+    codes, statuses, hashes = [], [], []
+    for parent in (False, True):
+        body = source(i, path, parent)
+        if i == 475:
+            # Keep the current child-close listener. The older teardown could
+            # wait forever when the helper had already exited on a bad path.
+            base = (ROOT / path).read_text(encoding="utf8")
+            if parent:
+                for bound, old in (("officialHome", "'/official/custom-codex'"),
+                                   ("officialSqlite", "'/official/custom-sqlite'")):
+                    assert old in body and bound not in body
+                    base = re.sub(r"^    const " + bound + r" = .*?;\n", "", base, flags=re.M)
+                    base = base.replace(bound, old)
+            body = base
+        hashes.append(digest(body.encode()))
+        script = (ROOT / path).with_name("evidence.mjs")
+        assert not script.exists()
+        try:
+            script.write_text(body, encoding="utf8")
+            test = sp.run(["node", "--test", "--test-reporter=tap", "--test-name-pattern=^" +
+                           re.escape(title) + "$", script], cwd=script.parent.parent,
+                          capture_output=True, timeout=50)
+        finally:
+            script.unlink(missing_ok=True)
+        result = test.stdout.decode(errors="replace").replace("\r\n", "\n")
+        status = tap(result, re.escape(title)).get(title, "absent")
+        if status.startswith("assert:") and "Codex child did not start" in result:
+            status = "initialization failure"
+        statuses.append(status)
+        codes.append(test.returncode)
+    record(i, "windows-test-revision", title, *codes,
+           hashes[0] != hashes[1] and statuses[0] == "pass" and statuses[1].startswith("assert:"),
+           path=path, body=hashes, positive=statuses[0], diagnostic=statuses[1])
+
+
+agent_fixture(475, "Codex helper pins shared mode before preferences change")
+agent_fixture(476, "builds a non-interactive Claude query environment for desktop sessions")

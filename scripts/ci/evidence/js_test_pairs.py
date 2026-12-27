@@ -21,6 +21,13 @@ def swap(src, path, parent):
 
 
 def split_stream(src):
+    test = src / CASES[481]["path"]
+    start_command = "send(session, { type: 'prompt', text: 'first race', command_id: 'race-one' });"
+    end_command = "send(session, { type: 'prompt', text: 'second race', command_id: 'race-two' });"
+    original = test.read_text()
+    assert original.count(start_command) == original.count(end_command) == 1
+    test.write_text(original.replace(start_command, "session.helper.stdin.cork(); " + start_command)
+                    .replace(end_command, end_command + " session.helper.stdin.uncork();"))
     path = src / "packages/native-runtime-helper/test/claude-command-lifecycle-harness.mjs"
     code = path.read_text()
     # A read boundary after rejection, with no reordering, loss or synthesis

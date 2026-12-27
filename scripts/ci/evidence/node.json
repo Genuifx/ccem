@@ -1,4 +1,10 @@
 {
+  "42": {
+    "reason": "Let the remote import choose Conf's platform default instead of the shared CLI directory",
+    "edits": [
+      ["apps/cli/src/remote.ts","    cwd: getCcemConfigDir(),",""]
+    ]
+  },
   "61": {
     "reason": "Group all thinking before text and tools",
     "edits": [

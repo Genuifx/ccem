@@ -1,5 +1,5 @@
 // Real desktop components with synthetic workspace state and no native runtime.
-import { useState } from 'react';
+import { lazy, Suspense, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { mockIPC, mockWindows } from '@tauri-apps/api/mocks';
 import { listen } from '@tauri-apps/api/event';
@@ -45,7 +45,7 @@ const usageStats = {
     ['2024-01-0' + (i + 1), { ...daily, inputTokens: i * 100 }])),
 };
 if (query.has('fullscreen')) Object.defineProperty(navigator, 'platform', { value: 'MacIntel' });
-mockWindows('main');
+mockWindows(query.has('pet') ? 'desktop-pet' : 'main');
 const windowActions: unknown[] = [];
 Object.assign(window, { windowActions });
 mockIPC(async (command, args) => {
@@ -58,6 +58,7 @@ mockIPC(async (command, args) => {
     return new Promise(() => {});
   }
   if (command === 'window_control') windowActions.push(args);
+  if (command === 'plugin:window|start_dragging') windowActions.push('drag');
   if (command === 'plugin:window|is_fullscreen') return query.has('fullscreen');
   if (command === 'get_settings') return { language: 'en' };
   if (command === 'list_workspace_session_references') return [];
@@ -171,8 +172,14 @@ function Transcript() {
     onUpdateAnnotation={() => true} onRemoveAnnotation={() => setAnnotations([])} />;
 }
 
+const Cat = lazy(() => import('@/components/pet-overlay/PetOverlayCat')
+  .then(({ PetOverlayCat }) => ({ default: PetOverlayCat })));
+
 function Fixture() {
   useZoom();
+  if (query.has('pet')) {
+    return <Suspense fallback={null}><Cat className="m-0" onDragStart={() => {}} /></Suspense>;
+  }
   return <LocaleProvider><TooltipProvider>
     <main style={{ display: 'flex', flexDirection: 'column', height: '100vh' }}>
       {query.has('toolbar') ? <Toolbar />

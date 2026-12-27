@@ -39,11 +39,11 @@ def replace(path, data):
             file.write_bytes(original)
 
 
-def check(i, path, args, pattern, *, fault=None, test=None, cwd=ROOT, build=False):
+def check(i, path, args, pattern, *, fault=None, test=None, title=None, cwd=ROOT, build=False):
     if SELECT and i not in SELECT:
         return
     print("Case", i, path, flush=True)
-    label = CASES[i]["check_or_reason"]
+    label = title or CASES[i]["check_or_reason"]
     if test:
         args = ["node", "--test", "--test-reporter=tap", "--test-name-pattern=^" + re.escape(label) + "$", test]
     records = []
@@ -138,6 +138,12 @@ if not SELECT or 594 in SELECT:
     sql_bounds()
 
 desktop = "apps/desktop/src/"
+check(105, "apps/desktop/src-tauri/capabilities/default.json", [], "the pet needs an explicit drag capability",
+      title="the desktop pet has permission to initiate a native drag",
+      test="scripts/ci/static-contracts.test.mjs")
+check(94, "apps/desktop/src-tauri/src/app_updates.rs", [], "must use the signed manifest",
+      title="the desktop updater has no rate-limited GitHub API endpoint",
+      test="scripts/ci/release-workspace.test.mjs")
 lint = ["node_modules/.bin/oxlint", "--deny-warnings"]
 check(5, desktop + "App.tsx", lint + [desktop + "App.tsx"], r"no-restricted-imports|Use @ccem/core/browser")
 analytics = desktop + "pages/Analytics.tsx"

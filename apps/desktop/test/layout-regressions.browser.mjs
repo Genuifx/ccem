@@ -87,6 +87,46 @@ test('sidebar survives collapse and distinguishes open from context menu at the 
   assert.equal(await project.getAttribute('aria-expanded'), 'false', 'explicit collapse survives a sidebar toggle');
 });
 
+test('the desktop pet keeps its visual size and only its body starts a drag', async t => {
+  const page = await browser.open(t, 'layout-regressions?pet', 350, 300, 2);
+  const cat = page.getByRole('img', { name: '桌面猫' });
+  const canvas = cat.locator('canvas');
+  await canvas.waitFor();
+  await page.waitForFunction(el => {
+    const { width, height } = el;
+    const data = el.getContext('2d').getImageData(0, 0, width, height).data;
+    return data.some((value, i) => i % 4 === 3 && value > 128);
+  }, await canvas.elementHandle());
+  const pixels = await canvas.evaluate(el => {
+    const { width, height } = el;
+    const data = el.getContext('2d').getImageData(0, 0, width, height).data;
+    let top = height;
+    let bottom = 0;
+    for (let i = 3; i < data.length; i += 4) {
+      if (data[i] < 128) continue;
+      const y = Math.floor(i / 4 / width);
+      top = Math.min(top, y);
+      bottom = Math.max(bottom, y);
+    }
+    const scale = height / el.clientHeight;
+    return { height: (bottom - top + 1) / scale, inset: (height - bottom - 1) / scale };
+  });
+  // The idle body ends just above the bottom of its 256 CSS pixel canvas.
+  assert.ok(pixels.inset >= 15 && pixels.inset <= 22 && pixels.height <= 135,
+    'idle sprite must stay inside its drag region ' + JSON.stringify(pixels));
+  const { x, y, width, height } = await cat.boundingBox();
+  const click = (u, v, button = 'left') => page.mouse.click(x + width * u, y + height * v, { button });
+  const actions = () => page.evaluate(() => window.windowActions);
+  await click(0.1, 0.1);
+  assert.deepEqual(await actions(), [], 'the empty top corner must pass through');
+  await click(0.71, 0.73);
+  assert.deepEqual(await actions(), [], 'the empty area beside the cat must pass through');
+  await click(0.47, 0.73, 'right');
+  assert.deepEqual(await actions(), [], 'right click must not start a drag');
+  await click(0.47, 0.73);
+  assert.deepEqual(await actions(), ['drag'], 'pressing the body starts one native drag');
+});
+
 test('all pinned sessions remain reachable without a second scrollbar', async t => {
   const page = await browser.open(t, 'project-tree-collapse?pins', 940, 770);
   await page.getByText(zh.workspace.pinnedSessions, { exact: true }).waitFor();
@@ -733,12 +773,18 @@ test('an unsaved annotation follows its words when a pane narrows', async t => {
   const { start } = await selectWords(page, words, words);
   const highlight = page.locator('[data-workspace-selection-highlight="candidate"]').first();
   await highlight.waitFor();
+  // A bare selection dismisses on resize. During editing it must remain
+  // anchored, including when a narrower viewport changes the line breaks.
+  await button(page, en.workspace.selectionAddToTask).click();
+  const note = page.getByRole('textbox');
+  await note.fill('Keep this draft');
   await page.setViewportSize({ width: 370, height: 560 });
   await paint(page);
   await paint(page);
   const line = await words.boundingBox();
   assert.ok(line.y > start.y + 12, 'the selected text wraps onto the next line');
-  const mark = await highlight.boundingBox();
+  assert.equal(await note.inputValue(), 'Keep this draft');
+  const mark = await highlight.count() ? await highlight.boundingBox() : null;
   assert.ok(mark && Math.abs(mark.x - line.x) < 5 && Math.abs(mark.y - line.y) < 6,
     'candidate highlight follows reflowed text ' + JSON.stringify({ line, mark }));
 });

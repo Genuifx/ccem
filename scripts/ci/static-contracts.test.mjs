@@ -1,8 +1,16 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import ts from 'typescript';
 import { checkTranslations, compareLocales, messages } from '../check-i18n.js';
 import { checkInvocations, commandSignatures, validateInvocation } from './check-tauri-invocations.mjs';
+
+test('the desktop pet has permission to initiate a native drag', () => {
+  const config = new URL('../../apps/desktop/src-tauri/capabilities/default.json', import.meta.url);
+  const { webviews, windows, permissions } = JSON.parse(readFileSync(config, 'utf8'));
+  assert.ok((webviews ?? windows ?? []).includes('desktop-pet'), 'the pet needs an explicit drag capability');
+  assert.ok(permissions.some(p => (p.identifier ?? p) === 'core:window:allow-start-dragging'));
+});
 
 test('catalogs reject duplicates, invalid values, omissions and placeholder drift', () => {
   for (const bad of [

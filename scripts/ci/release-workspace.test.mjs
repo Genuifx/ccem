@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { copyFile, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -71,6 +71,23 @@ test('desktop updates read the published manifest from the CLI repository', asyn
   const { plugins } = JSON.parse(await readFile(path.join(root, 'apps/desktop/src-tauri/tauri.conf.json'), 'utf8'));
   const repo = repository.url.replace(/^git\+/, '').replace(/\.git$/, '');
   assert.deepEqual(plugins.updater.endpoints, [repo + '/releases/latest/download/latest.json']);
+});
+
+test('the desktop updater has no rate-limited GitHub API endpoint', async () => {
+  const { parser } = await import('@lezer/rust');
+  const src = path.join(root, 'apps/desktop/src-tauri/src');
+  for (const file of await readdir(src, { recursive: true })) {
+    if (!/updat.*\.rs$/i.test(file)) continue;
+    const code = await readFile(path.join(src, file), 'utf8');
+    parser.parse(code).iterate({
+      enter({ name, from, to }) {
+        if (!name.includes('String')) return;
+        const literal = code.slice(from, to);
+        assert.doesNotMatch(literal, /\bapi\.github\.com\b/i,
+          file + ' must use the signed manifest without a GitHub API request');
+      },
+    });
+  }
 });
 
 test('manual desktop releases default to draft and forward the explicit input to publication', () => {

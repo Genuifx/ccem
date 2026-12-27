@@ -8,7 +8,7 @@ from evidence import CASES, SHA, HERE, git, record
 PACKAGES = {
     305: ["fast-uri"], 331: ["ip-address", "fast-uri"], 416: ["@xmldom/xmldom"],
     452: ["proxy-addr"], 500: ["dompurify"], 505: ["body-parser", "zod"], 525: ["decode-uri-component"],
-    542: ["cross-spawn", "dompurify", "ws"], 567: ["hast-util-from-html", "hast-util-raw"],
+    542: ["cross-spawn", "dompurify", "ws"], 567: ["parse5"],
     568: ["es-toolkit"],
 }
 

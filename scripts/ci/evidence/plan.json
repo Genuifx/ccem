@@ -1,21 +1,29 @@
 [
   {
-    "lane": "browser-0",
-    "ids": "111,243,350,484,109,540"
+    "lane": "windows",
+    "os": "windows-latest",
+    "ids": "475,476"
   },
   {
-    "lane": "browser-1",
-    "ids": "133,333,434,494,538"
-  },
-  {
-    "lane": "node-0",
-    "ids": "99,101,294,472"
+    "lane": "tooling",
+    "ids": "94,105"
   },
   {
     "lane": "node-fixtures"
   },
   {
-    "lane": "pair-0",
-    "ids": "304"
+    "lane": "node-0",
+    "ids": "42,472"
+  },
+  {
+    "lane": "audit"
+  },
+  {
+    "lane": "browser-0",
+    "ids": "124,131,484,538"
+  },
+  {
+    "lane": "browser-1",
+    "ids": "125,434,109,540"
   }
 ]
