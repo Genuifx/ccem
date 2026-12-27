@@ -279,6 +279,19 @@ test('macOS uses the native cat, whose transparent pixels let clicks through', a
   assert.match(libSource, /pet_native::set_enabled/);
 });
 
+test('every painted pet ships its pictures', async () => {
+  const tauriDir = path.join(desktopDir, 'src-tauri');
+  const looks = await fs.readFile(path.join(tauriDir, 'native', 'pet', 'Looks.swift'), 'utf8');
+  const config = JSON.parse(await fs.readFile(path.join(tauriDir, 'tauri.conf.json'), 'utf8'));
+  const ids = [...looks.matchAll(/id: "(\w+)"/g)].map((match) => match[1]).filter((id) => id !== 'golden');
+
+  assert.ok(ids.length > 0);
+  // Without its file a pet silently turns into the ginger cat.
+  const files = await fs.readdir(path.join(tauriDir, 'resources', 'pets'));
+  assert.deepEqual(files.filter((name) => name.endsWith('.heic')).sort(), ids.map((id) => `${id}.heic`).sort());
+  assert.ok(config.bundle.resources.includes('resources/pets/'));
+});
+
 test('desktop pet cat uses step-scheduled redraws instead of unconditional 60fps canvas redraws', async () => {
   const catSource = await fs.readFile(
     path.join(desktopDir, 'src', 'components', 'pet-overlay', 'PetOverlayCat.tsx'),

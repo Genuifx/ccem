@@ -43,8 +43,8 @@ private final class FloatingPanel: NSPanel {
 }
 
 private final class CatView: NSView {
-    static let size = NSSize(width: 172, height: 180)
-    static let feet = CGPoint(x: 86, y: 24)
+    static let size = NSSize(width: 204, height: 216)
+    static let feet = CGPoint(x: 102, y: 24)
 
     unowned let pet: Pet
 
@@ -62,13 +62,6 @@ private final class CatView: NSView {
 
     func place(_ event: NSEvent) -> CGPoint { convert(event.locationInWindow, from: nil) - CatView.feet }
 
-    private func onCat(_ place: CGPoint) -> Bool {
-        func inside(_ x: CGFloat, _ y: CGFloat, _ rx: CGFloat, _ ry: CGFloat) -> Bool {
-            pow((place.x - x) / rx, 2) + pow((place.y - y) / ry, 2) <= 1
-        }
-        return inside(0, 64, 42, 38) || inside(0, 20, 27, 24)
-    }
-
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
         trackingAreas.forEach(removeTrackingArea)
@@ -77,12 +70,12 @@ private final class CatView: NSView {
         ))
     }
 
-    override func mouseEntered(with event: NSEvent) { pet.cat.hover(onCat(place(event))) }
+    override func mouseEntered(with event: NSEvent) { pet.cat.hover(pet.cat.covers(place(event))) }
     override func mouseExited(with event: NSEvent) { pet.cat.hover(false) }
 
     override func mouseMoved(with event: NSEvent) {
         let place = place(event)
-        pet.cat.hover(onCat(place))
+        pet.cat.hover(pet.cat.covers(place))
         pet.cat.stroke(event.deltaX, at: place)
     }
 
@@ -118,7 +111,8 @@ final class Pet: NSObject, NSWindowDelegate {
 
     // -------------------------------------------------------------- window
 
-    func show(host: NSWindow?) {
+    func show(host: NSWindow?, pictures: URL?) {
+        Look.folder = pictures
         self.host = host
         cat.become(Look.named(UserDefaults.standard.string(forKey: Pet.lookKey)))
         prepare()
@@ -240,6 +234,7 @@ final class Pet: NSObject, NSWindowDelegate {
         lastFrame = CACurrentMediaTime()
         if #available(macOS 14.0, *) {
             let display = catView.displayLink(target: self, selector: #selector(frame))
+            display.preferredFrameRateRange = CAFrameRateRange(minimum: 30, maximum: cat.pace, preferred: cat.pace)
             display.add(to: .main, forMode: .common)
             link = display
         } else {
@@ -297,7 +292,7 @@ final class Pet: NSObject, NSWindowDelegate {
         lastLook = now
         let mouse = NSEvent.mouseLocation, origin = panel.frame.origin
         let place = CGPoint(x: mouse.x - origin.x, y: mouse.y - origin.y) - CatView.feet
-        if (place - Cat.headCenter).length < 420 {
+        if (place - cat.look.face).length < 420 {
             looking = true
             cat.look(at: place)
         } else if looking {
@@ -364,7 +359,7 @@ final class Pet: NSObject, NSWindowDelegate {
 
     private func clamped(_ feet: CGPoint, to screen: NSScreen) -> CGPoint {
         let area = screen.frame, top = screen.visibleFrame.maxY
-        return CGPoint(x: clamp(feet.x, area.minX + 44, area.maxX - 48), y: clamp(feet.y, area.minY + 4, top - cat.look.height))
+        return CGPoint(x: clamp(feet.x, area.minX + cat.look.girth - 4, area.maxX - cat.look.girth), y: clamp(feet.y, area.minY + 4, top - cat.look.height))
     }
 
     /// Where the user put the cat, or the bottom right corner above the Dock on
@@ -497,11 +492,17 @@ final class Pet: NSObject, NSWindowDelegate {
         let size = NSSize(width: 30, height: 30)
         return NSImage(size: size, flipped: false) { _ in
             guard let context = NSGraphicsContext.current?.cgContext else { return false }
-            // The whale girl is as tall as her spout.
-            let tall: CGFloat = look.whale ? 120 : 98, scale = size.height / tall
-            context.translateBy(x: size.width / 2, y: 1 - (tall - size.height / scale) * scale)
+            if look.build != nil {
+                guard let sheet = look.sheet, let head = Puppet.portrait(sheet, face: look.face, height: look.height)
+                else { return false }
+                context.interpolationQuality = .high
+                context.draw(head, in: CGRect(origin: .zero, size: size))
+                return true
+            }
+            let tall: CGFloat = 98, scale = size.height / tall
+            context.translateBy(x: size.width / 2, y: 1)
             context.scaleBy(x: scale, y: scale)
-            Rig(look).root.render(in: context)
+            Rig().root.render(in: context)
             return true
         }
     }

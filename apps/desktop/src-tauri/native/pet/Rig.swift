@@ -1,93 +1,47 @@
 import AppKit
 
-/// Everything about the cat that can move. Each part is a spring: behavior sets
-/// targets, and whatever was going on before bends into the new motion.
-enum Part: Int, CaseIterable {
-    /// Rotation around the grip, for swinging while carried.
-    case lean
-    /// 0 is at rest, positive is flattened, negative is stretched.
-    case squash
-    case headX, headY, tilt
-    /// Where the face points and where the eyes look, -1 to 1.
-    case lookX, lookY, gazeX, gazeY
-    /// 1 is the usual half-lidded look, 2 is wide awake.
-    case lids
-    case shut, joy, brow, gasp
-    case fur
-    case earLeft, earRight, fold
-    case raiseLeft, raiseRight, chin, waveLeft
-    /// The tip follows the middle a little later, like a whip.
-    case tail, tailTip
-}
-
-struct Spring {
-    var value: CGFloat = 0
-    var velocity: CGFloat = 0
-    var target: CGFloat = 0
-    /// Undamped frequency, radians a second.
-    var speed: CGFloat = 18
-    /// 1 settles without passing the target.
-    var damping: CGFloat = 0.8
-
-    var settled: Bool { abs(target - value) < 0.002 && abs(velocity) < 0.02 }
-
-    mutating func advance(_ dt: CGFloat) {
-        if settled {
-            value = target
-            velocity = 0
-            return
-        }
-        let steps = max(1, Int((dt * 240).rounded(.up)))
-        let h = dt / CGFloat(steps)
-        for _ in 0..<steps {
-            velocity += (speed * speed * (target - value) - 2 * damping * speed * velocity) * h
-            value += velocity * h
-        }
-    }
-}
-
-/// Colors that are the same for every look.
 enum Ink {
-    static let spark = ink(0xfcc82e)
-    static let heart = ink(0xf56b5c)
-    static let white = ink(0xffffff)
+    static let line = CGColor(srgbRed: 0.278, green: 0.114, blue: 0.031, alpha: 1)
+    static let eye = CGColor(srgbRed: 0.180, green: 0.078, blue: 0.020, alpha: 1)
+    static let coat = CGColor(srgbRed: 0.992, green: 0.749, blue: 0.271, alpha: 1)
+    static let cream = CGColor(srgbRed: 0.992, green: 0.851, blue: 0.643, alpha: 1)
+    static let orange = CGColor(srgbRed: 0.949, green: 0.518, blue: 0.192, alpha: 1)
+    static let spark = CGColor(srgbRed: 0.988, green: 0.784, blue: 0.180, alpha: 1)
+    static let heart = CGColor(srgbRed: 0.960, green: 0.420, blue: 0.360, alpha: 1)
+    static let white = CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 1)
 }
 
-/// Draws one pose of a look. The origin is between the feet, y up.
-final class Rig {
-    let look: Look
-    let root = CALayer()
-    private(set) var springs = [Spring](repeating: Spring(), count: Part.allCases.count)
+/// The ginger cat, drawn from outlines.
+final class Rig: Figure {
     private var drawn: [CGFloat] = []
     /// Arms currently drawn over the head.
     private var raisedArms: Set<Int> = []
 
     private let head = CALayer(), tail = CALayer(), leftArm = CALayer(), rightArm = CALayer()
-    private let tailFill: CAShapeLayer, tailBand: CAShapeLayer, tailLine: CAShapeLayer
-    private let bodyCoat: CAShapeLayer, bodyLine: CAShapeLayer
-    private let bodyMask = CAShapeLayer(), headMask = CAShapeLayer()
-    private let arms: [ArmLayers]
-    private let earLines: [CAShapeLayer], ears: [CAShapeLayer], innerEars: [CAShapeLayer]
-    private let headLine: CAShapeLayer, headFill: CAShapeLayer, faceMarks = CALayer()
-    private let muzzle: CAShapeLayer, chin: CAShapeLayer
-    private let whiskers: CAShapeLayer, nose: CAShapeLayer, mouth: CAShapeLayer, gasp: CAShapeLayer
-    private let irises: CAShapeLayer, pupils: CAShapeLayer, glints = Rig.shape(Ink.white)
-    private let lidSkin: CAShapeLayer, lids: CAShapeLayer
-    /// The whale girl's fringe, its edge, her cheeks and what she spouts.
-    private let fringe: CAShapeLayer, fringeLine: CAShapeLayer, blush = Rig.shape(ink(0xffada9))
-    private let spout: CAShapeLayer
+    private let tailFill = Rig.shape(Ink.coat), tailBand = Rig.shape(Ink.orange), tailLine = Rig.stroke(Art.line)
+    private let bodyCoat = Rig.shape(Ink.coat), bodyLine = Rig.stroke(Art.line)
+    private let arms = [ArmLayers(), ArmLayers()]
+    private let earLines = [Rig.stroke(Art.line * 2, fill: Ink.line), Rig.stroke(Art.line * 2, fill: Ink.line)]
+    private let ears = [Rig.shape(Ink.coat), Rig.shape(Ink.coat)]
+    private let innerEars = [Rig.shape(Ink.orange), Rig.shape(Ink.orange)]
+    private let headLine = Rig.stroke(Art.line * 2, fill: Ink.line), headFill = Rig.shape(Ink.coat)
+    private let muzzle = Rig.shape(Ink.cream), chin = Rig.stroke(Art.line)
+    private let whiskers = Rig.stroke(5.6), nose = Rig.shape(Ink.line), mouth = Rig.stroke(5.6)
+    private let gasp = Rig.shape(Ink.eye)
+    private let pupils = Rig.shape(Ink.eye), glints = Rig.shape(Ink.white)
+    private let lidSkin = Rig.shape(Ink.coat), lids = Rig.stroke(6, color: Ink.eye)
 
     private struct ArmLayers {
-        let fill: CAShapeLayer, stripes: CAShapeLayer, paw: CAShapeLayer, line: CAShapeLayer
+        let fill = Rig.shape(Ink.coat), paw = Rig.shape(Ink.orange), line = Rig.stroke(Art.line)
     }
 
-    private static func shape(_ fill: CGColor?) -> CAShapeLayer {
+    private static func shape(_ fill: CGColor) -> CAShapeLayer {
         let layer = CAShapeLayer()
         layer.fillColor = fill
         return layer
     }
 
-    private static func stroke(_ width: CGFloat, _ color: CGColor, fill: CGColor? = nil) -> CAShapeLayer {
+    private static func stroke(_ width: CGFloat, color: CGColor = Ink.line, fill: CGColor? = nil) -> CAShapeLayer {
         let layer = CAShapeLayer()
         layer.fillColor = fill
         layer.strokeColor = color
@@ -97,136 +51,40 @@ final class Rig {
         return layer
     }
 
-    /// Markings, cut off at the edge of what they are on.
-    private static func add(_ marks: [Look.Mark], to layer: CALayer, mask: CAShapeLayer) {
-        guard !marks.isEmpty else { return }
-        for mark in marks {
-            let shape = mark.line.map { Rig.stroke(5, $0, fill: mark.color) } ?? Rig.shape(mark.color)
-            shape.path = mark.path
-            layer.addSublayer(shape)
-        }
-        layer.mask = mask
-    }
-
-    /// Takes over the movement of `other`, for changing looks in mid-air.
-    init(_ look: Look = .golden, after other: Rig? = nil) {
-        self.look = look
-        let line = look.line, arm = look.arm ?? look.coat, ear = look.ear ?? look.coat
-        tailFill = Rig.shape(look.tail ?? look.coat)
-        tailBand = Rig.shape(look.band)
-        tailLine = Rig.stroke(look.whale ? Art.line * 2 : Art.line, line)
-        bodyCoat = Rig.shape(arm)
-        bodyLine = Rig.stroke(Art.line, line)
-        arms = (0..<2).map { _ in
-            ArmLayers(fill: Rig.shape(arm), stripes: Rig.shape(look.stripe), paw: Rig.shape(look.paw), line: Rig.stroke(Art.line, line))
-        }
-        earLines = (0..<2).map { _ in
-            look.whale ? Rig.stroke(Art.line, line) : Rig.stroke(Art.line * 2, line, fill: line)
-        }
-        ears = (0..<2).map { _ in Rig.shape(ear) }
-        innerEars = (0..<2).map { _ in Rig.shape(look.innerEar) }
-        headLine = Rig.stroke(Art.line * 2, line, fill: line)
-        headFill = Rig.shape(look.coat)
-        muzzle = Rig.shape(look.whale ? look.skin : look.muzzle)
-        chin = Rig.stroke(Art.line, line)
-        whiskers = Rig.stroke(5.6, line)
-        nose = Rig.shape(look.nose ?? line)
-        mouth = Rig.stroke(5.6, line)
-        gasp = Rig.shape(look.eye)
-        irises = Rig.shape(look.iris?.color)
-        pupils = Rig.shape(look.eye)
-        lidSkin = Rig.shape(look.skin ?? look.coat)
-        lids = Rig.stroke(6, look.eye)
-        fringe = Rig.shape(look.coat)
-        fringeLine = Rig.stroke(6.4, line)
-        spout = Rig.stroke(Art.line, line, fill: ink(0xe6f5ff))
-
-        let belly = Rig.shape(look.belly), feet = Rig.shape(look.foot ?? look.paw), marks = CALayer()
+    override init(after other: Figure? = nil) {
+        super.init(after: other)
+        let belly = Rig.shape(Ink.cream), feet = Rig.shape(Ink.orange)
         let corner = point(Art.belly.minX, Art.belly.maxY), far = point(Art.belly.maxX, Art.belly.minY)
         belly.path = CGPath(
             ellipseIn: CGRect(x: corner.x, y: corner.y, width: far.x - corner.x, height: far.y - corner.y),
             transform: nil
         )
         // Fills the armpits, which show when the arms go up.
-        let shoulders = Rig.shape(arm), pads = CGMutablePath()
-        for side: CGFloat in [-1, 1] { pads.addEllipse(in: Rig.box(point(305.5 + side * 64.5, 326), 7.8, 10.5)) }
+        let shoulders = Rig.shape(Ink.coat), pads = CGMutablePath()
+        for side: CGFloat in [-1, 1] {
+            let middle = point(305.5 + side * 64.5, 326)
+            pads.addEllipse(in: CGRect(x: middle.x - 7.8 * artScale, y: middle.y - 10.5 * artScale, width: 15.6 * artScale, height: 21 * artScale))
+        }
         shoulders.path = pads
         let both = CGMutablePath()
         both.addPath(Art.foot(right: false))
         both.addPath(Art.foot(right: true))
         feet.path = both
-        Rig.add(look.body, to: marks, mask: bodyMask)
-        let patches = CALayer()
-        Rig.add(look.face, to: patches, mask: headMask)
-        // The mask stays on the head while the markings slide with the face.
-        patches.sublayers?.forEach(faceMarks.addSublayer)
-        patches.addSublayer(faceMarks)
 
-        for layer in look.whale ? [tailLine, tailFill] : [tailFill, tailBand, tailLine] { tail.addSublayer(layer) }
+        for layer in [tailFill, tailBand, tailLine] { tail.addSublayer(layer) }
         for (arm, layers) in zip([leftArm, rightArm], arms) {
-            for layer in [layers.fill, layers.stripes, layers.paw, layers.line] { arm.addSublayer(layer) }
+            for layer in [layers.fill, layers.paw, layers.line] { arm.addSublayer(layer) }
         }
-        let eyes: [CALayer] = [irises, pupils, glints, lidSkin, lids]
-        let face: [CALayer] = look.whale
-            ? [spout, headLine, headFill, muzzle, blush, mouth, gasp] + eyes + [chin, fringe, fringeLine] + ears + innerEars + earLines
-            : earLines + [headLine, headFill, patches] + ears + innerEars + [muzzle, chin, whiskers, mouth, gasp, nose] + eyes
-        face.forEach(head.addSublayer)
-        for layer in [tail, bodyCoat, shoulders, belly, marks, feet, bodyLine, rightArm, leftArm, head] { root.addSublayer(layer) }
-
-        self[.lids] = 1
-        self[.gazeX] = Rig.sideEye
-        if let other {
-            springs = other.springs
-            draw()
-        } else {
-            snap()
-        }
-    }
-
-    /// The cat's resting expression looks off to the side.
-    static let sideEye: CGFloat = 0.85
-
-    /// The target of a part. Reading it gives where the part is heading.
-    subscript(part: Part) -> CGFloat {
-        get { springs[part.rawValue].target }
-        set { springs[part.rawValue].target = newValue }
-    }
-
-    func value(_ part: Part) -> CGFloat { springs[part.rawValue].value }
-    func kick(_ part: Part, _ velocity: CGFloat) { springs[part.rawValue].velocity += velocity }
-
-    func tune(_ part: Part, speed: CGFloat, damping: CGFloat) {
-        springs[part.rawValue].speed = speed
-        springs[part.rawValue].damping = damping
-    }
-
-    var settled: Bool { springs.allSatisfy(\.settled) }
-
-    func advance(_ dt: CGFloat) {
-        for index in springs.indices { springs[index].advance(dt) }
+        for layer in earLines + [headLine, headFill] + ears + innerEars + [
+            muzzle, chin, whiskers, mouth, gasp, nose, pupils, glints, lidSkin, lids,
+        ] { head.addSublayer(layer) }
+        for layer in [tail, bodyCoat, shoulders, belly, feet, bodyLine, rightArm, leftArm, head] { root.addSublayer(layer) }
         draw()
-    }
-
-    /// Jumps to the targets, for reduced motion.
-    func snap() {
-        for index in springs.indices {
-            springs[index].value = springs[index].target
-            springs[index].velocity = 0
-        }
-        draw()
-    }
-
-    func setScale(_ scale: CGFloat) {
-        func visit(_ layer: CALayer) {
-            layer.contentsScale = scale
-            layer.sublayers?.forEach(visit)
-        }
-        visit(root)
     }
 
     // ------------------------------------------------------------- drawing
 
-    private func draw() {
+    override func draw() {
         let now = springs.map(\.value)
         let first = drawn.isEmpty
         func moved(_ parts: Part...) -> Bool {
@@ -242,9 +100,8 @@ final class Rig {
         if moved(.raiseRight, .fur) { drawArm(1, raise: value(.raiseRight), wave: 0, chin: 0, layer: rightArm) }
         if moved(.fur, .fold, .earLeft, .earRight, .lookX, .lookY) { drawEars() }
         if moved(.fur) { drawHead() }
-        if moved(.lookX, .lookY, .gasp, .brow, .fold) { drawFace() }
-        if moved(.lookX, .lookY, .gazeX, .gazeY, .lids, .shut, .joy, .brow, .fold) { drawEyes() }
-        if look.whale, moved(.tailTip, .lookX, .squash, .joy) { drawSpout() }
+        if moved(.lookX, .lookY, .gasp, .brow) { drawFace() }
+        if moved(.lookX, .lookY, .gazeX, .gazeY, .lids, .shut, .joy, .brow) { drawEyes() }
         if moved(.headX, .headY, .tilt) {
             // Around the neck.
             let neck = point(305.5, 318)
@@ -259,46 +116,26 @@ final class Rig {
     private var fur: CGFloat { max(0, value(.fur)) }
 
     private func drawBody() {
-        let path = Art.body.path(bristle: fur, outward: Rig.bodyOutward, height: 12)
-        bodyCoat.path = path
-        bodyMask.path = path
+        bodyCoat.path = Art.body.path(bristle: fur, outward: Rig.bodyOutward, height: 12)
         bodyLine.path = Art.body.path(bristle: fur, outward: Rig.bodyOutward, height: 12, range: Art.bodyRange)
     }
 
     private func drawTail() {
-        let base = CGPoint(x: 372, y: 404), out: CGFloat = look.whale ? 1 : 0
+        let base = CGPoint(x: 372, y: 404)
         let puff = 1 + fur * 0.55
         let middle = value(.tail), tip = value(.tailTip)
         let curve = cubic(
             base,
-            CGPoint(x: 402 + out * 6, y: 421 + out * 4).rotated(middle * 0.4, around: base),
-            CGPoint(x: 441 - out * 2, y: 412 + out * 8).rotated(middle, around: base),
-            CGPoint(x: 443 + out * 9, y: 377 + out * 11).rotated(tip, around: base)
+            CGPoint(x: 402, y: 421).rotated(middle * 0.4, around: base),
+            CGPoint(x: 441, y: 412).rotated(middle, around: base),
+            CGPoint(x: 443, y: 377).rotated(tip, around: base)
         )
         func radius(_ t: CGFloat) -> CGFloat { mix(15.5, 14, t) * mix(1, puff, min(1, t * 2.2)) }
-        if look.whale { return drawFlukes(curve) }
         let tube = Tube(curve, radius: radius, fur: 0.9)
         let path = tube.contour.path(bristle: fur, outward: 1, height: 17)
         tailFill.path = path
         tailLine.path = path
-        let bands = CGMutablePath()
-        for band in look.bands {
-            func along(_ t: CGFloat) -> CGFloat { mix(band.lowerBound, band.upperBound, t) }
-            let end: CGFloat = band.upperBound == 1 ? 1 : 0.5
-            bands.addPath(Tube({ curve(along($0)) }, radius: { radius(along($0)) }, roundness: end).contour.path())
-        }
-        tailBand.path = bands
-    }
-
-    private func drawFlukes(_ curve: @escaping (CGFloat) -> CGPoint) {
-        let path = CGMutablePath()
-        path.addPath(Tube({ curve($0 * 0.96) }, radius: { mix(15, 7, $0) }).contour.path())
-        let end = curve(0.96), along = (curve(0.96) - curve(0.88)).unit
-        let across = CGPoint(x: along.y, y: -along.x)
-        path.addPath(Art.trace(Art.flukes.map { end + along * $0.x + across * $0.y }))
-        // One line around both: twice as wide, behind the fill.
-        tailLine.path = path
-        tailFill.path = path
+        tailBand.path = Tube({ curve($0 * 0.56) }, radius: { radius($0 * 0.56) }, roundness: 0.5).contour.path()
     }
 
     private func drawArm(_ side: Int, raise: CGFloat, wave: CGFloat, chin: CGFloat, layer: CALayer) {
@@ -330,23 +167,6 @@ final class Rig {
         let start = Int(mix(mix(1, 8, clamp(raise, 0, 1)), 3, clamp(chin, 0, 1)).rounded())
         arms[side].line.path = contour.path(bristle: fur, outward: outward, height: 8, range: gap..<(count - 1 - start))
 
-        if look.stripe != nil {
-            let stripes = CGMutablePath()
-            for t: CGFloat in [0.4, 0.68] {
-                let along = (curve(t + 0.02) - curve(t - 0.02)).unit
-                let out = CGPoint(x: -along.y, y: along.x)
-                func at(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
-                    let q = mirror(curve(t) + out * x + along * y)
-                    return point(q.x, q.y)
-                }
-                stripes.move(to: at(15, -7))
-                stripes.addQuadCurve(to: at(-9, 2), control: at(2, -8))
-                stripes.addQuadCurve(to: at(15, 5), control: at(2, 2))
-                stripes.closeSubpath()
-            }
-            arms[side].stripes.path = stripes
-        }
-
         let reach = (curve(1) - curve(0.94)).unit
         let paw = mirror(curve(1) + reach * 3)
         let center = point(paw.x, paw.y), size = 13.4 * artScale
@@ -362,7 +182,6 @@ final class Rig {
     }
 
     private func drawEars() {
-        if look.whale { return drawFins() }
         let fold = value(.fold)
         let shift = CGPoint(x: -value(.lookX) * 2.4, y: value(.lookY) * 1.6)
         for side in 0..<2 {
@@ -384,36 +203,6 @@ final class Rig {
         }
     }
 
-    private func drawFins() {
-        // They droop rather than fold.
-        let droop = value(.fold) * 0.62, slide = value(.lookX) * 2.4
-        for side in 0..<2 {
-            let turn = value(side == 0 ? .earLeft : .earRight) + droop
-            func place(_ contour: Contour) -> Contour {
-                contour.mapped { p in
-                    let p = p.rotated(-turn, around: Art.finRoot)
-                    return CGPoint(x: (side == 0 ? p.x : 611 - p.x) - slide, y: p.y + self.value(.lookY) * 1.6)
-                }
-            }
-            let fin = place(Art.fin)
-            ears[side].path = fin.path()
-            earLines[side].path = fin.path(range: Art.finEdge)
-            innerEars[side].path = place(Art.finBelly).path()
-        }
-    }
-
-    /// Water leans back when something jolts her.
-    private func drawSpout() {
-        let sway = value(.tailTip) * 0.22 - value(.lookX) * 0.05
-        let tall = 1 + clamp(value(.squash), -0.3, 0.3) * 1.2 + max(0, value(.joy)) * 0.12
-        spout.path = Art.spout.mapped { p in
-            let d = p - Art.spoutRoot
-            // The top gives way more than the root.
-            let bend = sway * clamp(-d.y / 88, 0, 1)
-            return (Art.spoutRoot + CGPoint(x: d.x * (2 - tall), y: d.y * tall)).rotated(bend, around: Art.spoutRoot)
-        }.path()
-    }
-
     private static func outward(_ contour: Contour) -> CGFloat {
         // The sign that makes a shape larger.
         let grown = contour.offset(1).points.map(\.x), plain = contour.points.map(\.x)
@@ -421,21 +210,11 @@ final class Rig {
     }
 
     private static let headOutward = outward(Art.head), bodyOutward = outward(Art.body)
-    private static let hairOutward = outward(Art.hairFill)
 
     private func drawHead() {
-        if look.whale {
-            let path = Art.hairFill.path(bristle: fur, outward: Rig.hairOutward, height: 20)
-            headLine.path = path
-            headFill.path = path
-            chin.path = Art.faceLine
-            muzzle.path = Art.face
-            return
-        }
         let path = Art.head.path(bristle: fur, outward: Rig.headOutward, height: 17)
         headLine.path = path
         headFill.path = path
-        headMask.path = path
         chin.path = Art.headLine.path(range: Art.chinRange)
     }
 
@@ -447,9 +226,6 @@ final class Rig {
         let shift = faceShift, near = shift * 1.35
         func at(_ x: CGFloat, _ y: CGFloat) -> CGPoint { point(x + shift.x, y + shift.y) }
         func front(_ x: CGFloat, _ y: CGFloat) -> CGPoint { point(x + near.x, y + near.y) }
-
-        faceMarks.transform = CATransform3DMakeTranslation(shift.x * 0.8 * artScale, -shift.y * 0.8 * artScale, 0)
-        if look.whale { return drawGirl() }
 
         let patch = CGMutablePath()
         patch.move(to: at(305.5, 230))
@@ -510,82 +286,12 @@ final class Rig {
         )
     }
 
-    /// Fringe, cheeks and mouth.
-    private func drawGirl() {
-        let shift = faceShift
-        func at(_ x: CGFloat, _ y: CGFloat) -> CGPoint { point(x + shift.x, y + shift.y) }
-        let hair = Art.fringe.map { $0 + shift * 0.45 }
-        let edge = Art.trace(hair, closed: false), cover = CGMutablePath()
-        cover.addPath(edge)
-        cover.addLine(to: point(414, 146))
-        cover.addLine(to: point(197, 146))
-        cover.closeSubpath()
-        fringe.path = cover
-        let lines = CGMutablePath()
-        lines.addPath(edge)
-        lines.addPath(Art.strands)
-        fringeLine.path = lines
-
-        let cheeks = CGMutablePath()
-        for side: CGFloat in [-1, 1] { cheeks.addEllipse(in: Rig.box(at(305.5 + side * 76, 273), 15.5, 9.6)) }
-        blush.path = cheeks
-
-        let cross = clamp(max(value(.brow), value(.fold) * 0.85), 0, 1), open = max(0, value(.gasp))
-        let lips = CGMutablePath()
-        lips.move(to: at(291, mix(268, 276, cross)))
-        lips.addCurve(
-            to: at(320, mix(268, 276, cross)),
-            control1: at(295, mix(280, 266, cross)), control2: at(316, mix(280, 266, cross))
-        )
-        mouth.path = lips
-        mouth.opacity = open > 0.35 ? 0 : 1
-        gasp.path = CGPath(ellipseIn: Rig.box(at(305.5, 274), 7 * open, 9 * open), transform: nil)
-    }
-
-    /// Open eyes that close into a curve.
-    private func drawGirlEyes() {
-        let shift = faceShift
-        let closed = clamp(value(.shut), 0, 1.15), joy = clamp(value(.joy), 0, 1.15)
-        // Cross slants them in, sad slants them out.
-        let brow = value(.brow) - value(.fold) * 0.9
-        let hidden = clamp(max(closed, joy), 0, 1), wide = clamp(value(.lids) - 1, -0.5, 1)
-        let eyes = CGMutablePath(), shine = CGMutablePath(), lines = CGMutablePath()
-        for side: CGFloat in [-1, 1] {
-            let x = 305.5 + side * 52.5 + shift.x, y = 246 + shift.y
-            let tall = (20 + wide * 2) * (1 - hidden)
-            if hidden < 0.85 {
-                let center = CGPoint(x: x + value(.gazeX) * 4.5, y: y - value(.gazeY) * 2.5 + hidden * 6)
-                eyes.addEllipse(in: Rig.box(point(center.x, center.y), 15.5 + wide, max(tall, 3)))
-                let gleam = 1 - hidden
-                shine.addEllipse(in: Rig.box(
-                    point(center.x + 2 + value(.gazeX) * 2, center.y - 8.5 * gleam - value(.gazeY)), 4.8 * gleam, 4.8 * gleam
-                ))
-            }
-            if hidden > 0.6 {
-                let bend = joy > closed ? -CGFloat(20) : 14, level = joy > closed ? y + 9 : y + 4
-                lines.move(to: point(x - 16, level))
-                lines.addCurve(
-                    to: point(x + 16, level),
-                    control1: point(x - 7, level + bend), control2: point(x + 7, level + bend)
-                )
-            }
-            if abs(brow) > 0.15 {
-                lines.move(to: point(x - side * 16, y - 24 + brow * 6))
-                lines.addLine(to: point(x + side * 14, y - 24 - brow * 5))
-            }
-        }
-        pupils.path = eyes
-        glints.path = shine
-        lids.path = lines
-    }
-
     private func drawEyes() {
-        if look.whale { return drawGirlEyes() }
         let shift = faceShift
         let closed = clamp(value(.shut), 0, 1.15), joy = clamp(value(.joy), 0, 1.15)
         let wide = value(.lids) - 1, brow = value(.brow)
         let hidden = clamp(max(closed, joy) * 1.7, 0, 1)
-        let eyes = CGMutablePath(), color = CGMutablePath(), shine = CGMutablePath(), skin = CGMutablePath(), lines = CGMutablePath()
+        let eyes = CGMutablePath(), shine = CGMutablePath(), skin = CGMutablePath(), lines = CGMutablePath()
         for sign: CGFloat in [-1, 1] {
             let x = 306.5 + sign * 62.3 + shift.x, y = 222 + shift.y
             func place(_ px: CGFloat, _ py: CGFloat) -> CGPoint { point(px, py) }
@@ -593,20 +299,7 @@ final class Rig {
             let size = (1 - hidden) * (1 + max(0, wide) * 0.12 + max(0, brow) * 0.12)
             let pupilX = x + value(.gazeX) * 12.5, pupilY = y + 8.6 - value(.gazeY) * 3.5 - max(0, wide) * 3
             if size > 0.05 {
-                if let iris = look.iris {
-                    let center = CGPoint(x: x + value(.gazeX) * 12.5 * iris.follow, y: y + iris.drop - value(.gazeY) * 3.5 * iris.follow - max(0, wide) * 3)
-                    color.addEllipse(in: Rig.box(
-                        place(center.x, center.y), iris.radius.width * size, iris.radius.height * size
-                    ))
-                    // A small pupil sits where a colored eye looks.
-                    let lean = (1 - iris.pupil / 10.8) * 5
-                    eyes.addEllipse(in: Rig.box(
-                        place(pupilX + value(.gazeX) * lean, pupilY - value(.gazeY) * lean * 0.6),
-                        iris.pupil * size, iris.pupil * 1.08 * size
-                    ))
-                } else {
-                    eyes.addEllipse(in: Rig.box(place(pupilX, pupilY), 10.8 * size, 11.8 * size))
-                }
+                eyes.addEllipse(in: Rig.box(place(pupilX, pupilY), 10.8 * size, 11.8 * size))
                 let gleam = clamp((wide - 0.25) * 2, 0, 1)
                 if gleam > 0 { shine.addEllipse(in: Rig.box(place(pupilX - 3.6, pupilY - 4), 3.4 * gleam, 3.4 * gleam)) }
             }
@@ -633,7 +326,6 @@ final class Rig {
                 skin.closeSubpath()
             }
         }
-        irises.path = color
         pupils.path = eyes
         glints.path = shine
         lidSkin.path = skin

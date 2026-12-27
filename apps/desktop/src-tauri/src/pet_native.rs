@@ -17,17 +17,21 @@ use std::{
     cmp::Reverse,
     collections::{HashMap, HashSet},
     ffi::{c_char, c_void, CStr, CString},
-    path::Path,
+    path::{Path, PathBuf},
     sync::{
         mpsc::{self, Receiver, RecvTimeoutError, Sender},
         Arc, Mutex, OnceLock,
     },
     time::Duration,
 };
-use tauri::{AppHandle, Emitter, Listener, Manager};
+use tauri::{path::BaseDirectory, AppHandle, Emitter, Listener, Manager};
 
 extern "C" {
-    fn ccem_pet_show(host: *mut c_void, callback: extern "C" fn(*const c_char));
+    fn ccem_pet_show(
+        host: *mut c_void,
+        pictures: *const c_char,
+        callback: extern "C" fn(*const c_char),
+    );
     fn ccem_pet_hide();
     fn ccem_pet_apply(json: *const c_char);
 }
@@ -424,6 +428,16 @@ fn refresh() {
     }
 }
 
+/// The folder with the painted pets. Dev builds do not copy resources.
+fn pictures(app: &AppHandle) -> PathBuf {
+    if cfg!(debug_assertions) {
+        return PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("resources/pets");
+    }
+    app.path()
+        .resolve("resources/pets", BaseDirectory::Resource)
+        .unwrap_or_default()
+}
+
 /// Shows or hides the cat. Also called after every settings change.
 pub(crate) fn set_enabled(app: &AppHandle, enabled: bool) -> Result<(), String> {
     if APP.set(app.clone()).is_ok() {
@@ -448,8 +462,12 @@ pub(crate) fn set_enabled(app: &AppHandle, enabled: bool) -> Result<(), String> 
         .get_webview_window("main")
         .and_then(|window| window.ns_window().ok())
         .unwrap_or(std::ptr::null_mut());
-    // SAFETY: the main window lives as long as the app; Swift retains it.
-    unsafe { ccem_pet_show(host, on_action) };
+    let pictures = pictures(app);
+    let pictures = CString::new(pictures.to_string_lossy().as_ref())
+        .map_err(|error| format!("desktop pet pictures: {error}"))?;
+    // SAFETY: the main window lives as long as the app; Swift retains it, and
+    // copies the path before it returns.
+    unsafe { ccem_pet_show(host, pictures.as_ptr(), on_action) };
     let (sender, receiver) = mpsc::channel();
     let app = app.clone();
     std::thread::Builder::new()

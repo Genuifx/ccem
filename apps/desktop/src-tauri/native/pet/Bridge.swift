@@ -4,16 +4,18 @@ import AppKit
 
 public typealias PetCallback = @convention(c) (UnsafePointer<CChar>) -> Void
 
-/// `host` is the main window, whose screen the cat keeps to.
+/// `host` is the main window, whose screen the cat keeps to. `pictures` is the
+/// folder with the painted pets.
 @_cdecl("ccem_pet_show")
-public func ccemPetShow(_ host: UnsafeMutableRawPointer?, _ callback: @escaping PetCallback) {
+public func ccemPetShow(_ host: UnsafeMutableRawPointer?, _ pictures: UnsafePointer<CChar>, _ callback: @escaping PetCallback) {
     let window = host.map { Unmanaged<NSWindow>.fromOpaque($0).takeUnretainedValue() }
+    let folder = URL(fileURLWithPath: String(cString: pictures), isDirectory: true)
     DispatchQueue.main.async {
         Pet.shared.act = { action in
             guard let data = try? JSONEncoder().encode(action), let json = String(data: data, encoding: .utf8) else { return }
             json.withCString(callback)
         }
-        Pet.shared.show(host: window)
+        Pet.shared.show(host: window, pictures: folder)
     }
 }
 

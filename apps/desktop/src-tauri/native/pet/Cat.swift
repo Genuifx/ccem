@@ -4,7 +4,7 @@ import AppKit
 enum Mood: String, Decodable { case idle, thinking, working, attention, failed }
 
 /// The cat's behavior: turns moods, the pointer and the passing of time into
-/// targets for the rig. Between gestures nothing runs in this process; breathing
+/// targets for the figure. Between gestures nothing runs in this process; breathing
 /// belongs to the window server.
 final class Cat {
     let layer = CALayer()
@@ -13,7 +13,8 @@ final class Cat {
     /// Told when the cat falls asleep or wakes, since only an awake cat looks around.
     var sleepChanged: () -> Void = {}
 
-    private var rig = Rig()
+    private(set) var look = Look.golden
+    private var figure: Figure = Rig()
     private let ground = CALayer(), breath = CALayer(), effects = CALayer()
     private(set) var mood = Mood.idle
     private var still = false
@@ -28,41 +29,39 @@ final class Cat {
     private(set) var asleep = false
     private var glance: CGPoint?
     /// Lids and tilt of the current pose, which following the pointer adds to.
-    private var restingLids: CGFloat = 1, restingTilt: CGFloat = 0
+    private var restingLids: CGFloat = 1, restingTilt: CGFloat = 0, restingGaze = CGPoint.zero
     /// In the middle of a routine that the pointer must not interrupt.
     private var performing = false
 
     private var script: [DispatchWorkItem] = []
     private var life: Timer?, doze: Timer?, purr: Timer?
 
-    static let headCenter = CGPoint(x: 0, y: 62)
-
     init() {
         layer.addSublayer(ground)
         ground.addSublayer(breath)
-        breath.addSublayer(rig.root)
+        breath.addSublayer(figure.root)
         layer.addSublayer(effects)
         tune()
     }
 
-    var look: Look { rig.look }
-
     /// Turns into another character with a hop and a puff.
     func become(_ look: Look) {
-        guard look.id != rig.look.id else { return }
-        let before = rig
-        rig = Rig(look, after: before)
-        rig.setScale(effects.contentsScale)
+        guard look.id != self.look.id else { return }
+        self.look = look
+        let before = figure
+        figure = look.figure(after: before)
+        figure.setScale(effects.contentsScale)
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        breath.replaceSublayer(before.root, with: rig.root)
+        breath.replaceSublayer(before.root, with: figure.root)
         CATransaction.commit()
         stayAwake()
+        if !performing { pose() }
         guard hold == .none, !still, !paused else { return }
-        rig.kick(.squash, -5)
-        rig.kick(.earLeft, 5)
-        rig.kick(.earRight, -5)
-        rig.kick(.tailTip, -3)
+        figure.kick(.squash, -5)
+        figure.kick(.earLeft, 5)
+        figure.kick(.earRight, -5)
+        figure.kick(.tailTip, -3)
         climb = 130
         burst()
         move()
@@ -70,7 +69,7 @@ final class Cat {
 
     private func tune() {
         func set(_ parts: [Part], _ speed: CGFloat, _ damping: CGFloat) {
-            for part in parts { rig.tune(part, speed: speed, damping: damping) }
+            for part in parts { figure.tune(part, speed: speed, damping: damping) }
         }
         set([.lean], 11, 0.28)
         set([.squash], 26, 0.36)
@@ -87,10 +86,11 @@ final class Cat {
         set([.waveLeft], 22, 0.6)
         set([.tail], 10, 0.55)
         set([.tailTip], 7.5, 0.4)
+        set([.sway], 7, 0.26)
     }
 
     func setScale(_ scale: CGFloat) {
-        rig.setScale(scale)
+        figure.setScale(scale)
         effects.contentsScale = scale
     }
 
@@ -110,7 +110,7 @@ final class Cat {
             stopScript()
             life?.invalidate()
             doze?.invalidate()
-            rig.snap()
+            figure.snap()
             breath.removeAllAnimations()
         } else {
             pose()
@@ -122,6 +122,9 @@ final class Cat {
 
     // -------------------------------------------------------------- frames
 
+    /// Bending pictures costs more than moving shapes, and looks no better at 120.
+    var pace: Float { figure.painted ? 60 : 120 }
+
     /// Returns false once everything has come to rest.
     func advance(_ dt: CGFloat) -> Bool {
         if hold == .carried {
@@ -129,22 +132,25 @@ final class Cat {
             climb = lift * 14
             height += climb * dt
         } else if height > 0 || climb > 0 {
-            climb -= 1500 * dt
+            // A leap has to last long enough to be seen.
+            climb -= (figure.stance == .cheer ? 640 : 1500) * dt
             height += climb * dt
             if height <= 0 {
                 height = 0
-                rig.kick(.squash, min(4.6, -climb * 0.021))
-                rig.kick(.tailTip, climb * 0.02)
+                figure.kick(.squash, min(4.6, -climb * 0.021))
+                figure.kick(.tailTip, climb * 0.02)
+                figure.kick(.sway, climb * 0.012)
                 climb = 0
+                if figure.painted, figure.stance == .cheer { show(.happy) }
             }
         }
-        rig.advance(dt)
+        figure.advance(dt)
         place()
-        return !rig.settled || height > 0 || hold == .carried
+        return !figure.settled || height > 0 || hold == .carried
     }
 
     private func place() {
-        let squash = clamp(rig.value(.squash), -0.35, 0.35), lean = rig.value(.lean)
+        let squash = clamp(figure.value(.squash), -0.35, 0.35), lean = figure.value(.lean)
         var transform = CATransform3DMakeTranslation(0, height, 0)
         if abs(lean) > 0.0005 {
             transform = CATransform3DTranslate(transform, grip.x, grip.y, 0)
@@ -161,7 +167,7 @@ final class Cat {
 
     private func move() {
         if still || paused {
-            rig.snap()
+            figure.snap()
             height = 0
             climb = 0
             place()
@@ -205,8 +211,8 @@ final class Cat {
             perk()
             wave()
         case .failed:
-            rig.kick(.squash, 2.2)
-            rig.kick(.tilt, 1.2)
+            figure.kick(.squash, 2.2)
+            figure.kick(.tilt, 1.2)
         case .thinking where before == .idle, .working where before == .idle:
             perk()
         default:
@@ -222,25 +228,30 @@ final class Cat {
         stopScript()
         pose()
         performing = true
-        rig[.squash] = 0.11
-        rig[.lookX] = 0
-        rig[.gazeX] = 0
+        figure[.squash] = 0.11
+        figure[.lookX] = 0
+        figure[.gazeX] = 0
         move()
         after(0.13) {
-            self.rig[.squash] = 0
-            self.rig.kick(.squash, -4)
+            self.figure[.squash] = 0
+            self.figure.kick(.squash, -4)
             self.climb = 205
-            self.rig[.joy] = 1
-            self.rig[.raiseLeft] = 1
-            self.rig[.raiseRight] = 1
-            self.rig[.tail] = -0.25
-            self.rig[.tailTip] = -0.4
+            self.show(.cheer)
+            self.figure[.joy] = 1
+            self.figure[.raiseLeft] = 1
+            self.figure[.raiseRight] = 1
+            if self.figure.painted {
+                self.figure.kick(.tail, -1.5)
+            } else {
+                self.figure[.tail] = -0.25
+                self.figure[.tailTip] = -0.4
+            }
             self.burst()
         }
-        after(0.62) { self.climb = 120 }
+        after(figure.painted ? 0.95 : 0.62) { self.climb = 120 }
         after(1.7) {
-            self.rig[.raiseLeft] = 0
-            self.rig[.raiseRight] = 0
+            self.figure[.raiseLeft] = 0
+            self.figure[.raiseRight] = 0
         }
         after(2.4) {
             self.performing = false
@@ -253,9 +264,9 @@ final class Cat {
     func arrive() {
         guard !still, !paused else { return }
         height = 34
-        rig.kick(.squash, -1.5)
-        rig.kick(.earLeft, 3)
-        rig.kick(.earRight, -3)
+        figure.kick(.squash, -1.5)
+        figure.kick(.earLeft, 3)
+        figure.kick(.earRight, -3)
         move()
     }
 
@@ -263,92 +274,118 @@ final class Cat {
     func perk() {
         stayAwake()
         guard hold == .none, !still, !paused else { return }
-        rig.kick(.earLeft, 5)
-        rig.kick(.earRight, -5)
-        rig.kick(.headY, 26)
-        rig.kick(.tailTip, -2.5)
+        figure.kick(.earLeft, 5)
+        figure.kick(.earRight, -5)
+        figure.kick(.headY, 26)
+        figure.kick(.tailTip, -2.5)
         spark()
         move()
     }
 
+    private var stance: Stance {
+        if hold == .carried { return .held }
+        if petted { return .happy }
+        if bristled { return .angry }
+        if asleep { return .asleep }
+        switch mood {
+        case .idle: return .rest
+        case .thinking: return .think
+        case .working: return .work
+        case .attention: return .wave
+        case .failed: return .sad
+        }
+    }
+
+    /// Pictures change in the middle of a squeeze, which hides the seam.
+    private func show(_ stance: Stance) {
+        guard figure.stance != stance else { return }
+        figure.stance = stance
+        guard figure.painted, !still, !paused else { return }
+        figure.kick(.squash, stance == .asleep || stance == .sad ? 2.4 : -2.4)
+        figure.kick(.sway, 3)
+    }
+
     /// The posture for whatever is going on now.
     private func pose() {
-        for part in Part.allCases { rig[part] = 0 }
-        rig[.lids] = 1
-        rig[.gazeX] = Rig.sideEye
+        for part in Part.allCases { figure[part] = 0 }
+        figure[.lids] = 1
+        figure[.gazeX] = figure.painted ? 0 : Figure.sideEye
         defer {
-            restingLids = rig[.lids]
-            restingTilt = rig[.tilt]
+            restingLids = figure[.lids]
+            restingTilt = figure[.tilt]
+            restingGaze = CGPoint(x: figure[.gazeX], y: figure[.gazeY])
             follow()
             move()
         }
 
+        show(stance)
+        guard !figure.painted else { return }
         if hold == .carried {
-            rig[.lids] = 2
-            rig[.gasp] = 1
-            rig[.gazeX] = 0
-            rig[.gazeY] = -0.6
-            rig[.squash] = -0.1
-            rig[.raiseLeft] = 0.42
-            rig[.raiseRight] = 0.42
-            rig[.earLeft] = 0.16
-            rig[.earRight] = 0.16
-            rig[.tail] = 0.35
-            rig[.tailTip] = 0.8
+            figure[.lids] = 2
+            figure[.gasp] = 1
+            figure[.gazeX] = 0
+            figure[.gazeY] = -0.6
+            figure[.squash] = -0.1
+            figure[.raiseLeft] = 0.42
+            figure[.raiseRight] = 0.42
+            figure[.earLeft] = 0.16
+            figure[.earRight] = 0.16
+            figure[.tail] = 0.35
+            figure[.tailTip] = 0.8
             return
         }
         if petted {
-            rig[.joy] = 1
-            rig[.headY] = -1
-            rig[.earLeft] = 0.14
-            rig[.earRight] = 0.14
-            rig[.tailTip] = -0.35
+            figure[.joy] = 1
+            figure[.headY] = -1
+            figure[.earLeft] = 0.14
+            figure[.earRight] = 0.14
+            figure[.tailTip] = -0.35
             return
         }
         if bristled {
-            rig[.fur] = 1
-            rig[.brow] = 1
-            rig[.lids] = 1.15
-            rig[.gazeX] = 0
-            rig[.headY] = 1
-            rig[.squash] = -0.03
-            rig[.tail] = -0.22
-            rig[.tailTip] = -0.5
+            figure[.fur] = 1
+            figure[.brow] = 1
+            figure[.lids] = 1.15
+            figure[.gazeX] = 0
+            figure[.headY] = 1
+            figure[.squash] = -0.03
+            figure[.tail] = -0.22
+            figure[.tailTip] = -0.5
             return
         }
         if asleep {
-            rig[.shut] = 1
-            rig[.headY] = -2.6
-            rig[.tilt] = -0.07
-            rig[.squash] = 0.05
-            rig[.earLeft] = 0.1
-            rig[.earRight] = 0.1
-            rig[.tail] = 0.08
-            rig[.tailTip] = 0.25
+            figure[.shut] = 1
+            figure[.headY] = -2.6
+            figure[.tilt] = -0.07
+            figure[.squash] = 0.05
+            figure[.earLeft] = 0.1
+            figure[.earRight] = 0.1
+            figure[.tail] = 0.08
+            figure[.tailTip] = 0.25
             return
         }
         switch mood {
         case .idle:
             break
         case .thinking:
-            rig[.chin] = 1
-            rig[.tilt] = 0.05
-            rig[.gazeX] = 0.4
-            rig[.gazeY] = 1
-            rig[.lids] = 1.2
+            figure[.chin] = 1
+            figure[.tilt] = 0.05
+            figure[.gazeX] = 0.4
+            figure[.gazeY] = 1
+            figure[.lids] = 1.2
         case .working:
-            rig[.lids] = 1.15
+            figure[.lids] = 1.15
         case .attention:
-            rig[.raiseLeft] = 1
-            rig[.lids] = 1.6
-            rig[.gazeX] = 0
-            rig[.tilt] = -0.05
+            figure[.raiseLeft] = 1
+            figure[.lids] = 1.6
+            figure[.gazeX] = 0
+            figure[.tilt] = -0.05
         case .failed:
-            rig[.fold] = 1
-            rig[.tail] = 0.12
-            rig[.tailTip] = 0.42
-            rig[.headY] = -1.6
-            rig[.gazeY] = -0.8
+            figure[.fold] = 1
+            figure[.tail] = 0.12
+            figure[.tailTip] = 0.42
+            figure[.headY] = -1.6
+            figure[.gazeY] = -0.8
         }
     }
 
@@ -395,7 +432,7 @@ final class Cat {
         if asleep {
             snore()
             if Int.random(in: 0..<4) == 0 {
-                rig.kick(.earRight, 4)
+                figure.kick(.earRight, 4)
                 move()
             }
             return
@@ -406,16 +443,17 @@ final class Cat {
         case (.thinking, 0..<3):
             // A new idea, or not.
             let side: CGFloat = Bool.random() ? 1 : -1
-            if glance == nil { rig[.gazeX] = 0.7 * side }
-            rig[.tilt] = 0.05 * side
+            if glance == nil { figure[.gazeX] = 0.7 * side }
+            figure[.tilt] = 0.05 * side
             swish()
+        case (.working, 0..<6) where figure.painted: type()
         case (.working, 0..<4): swish()
-        case (.failed, 0..<2): rig.kick(.headY, -14)
+        case (.failed, 0..<2): figure.kick(.headY, -14)
         case (_, 7):
-            rig.kick(.earLeft, 6)
+            figure.kick(.earLeft, 6)
         case (_, 8):
-            rig.kick(.earRight, -6)
-            after(0.16) { self.rig.kick(.earRight, -5) }
+            figure.kick(.earRight, -6)
+            after(0.16) { self.figure.kick(.earRight, -5) }
         case (_, 9): swish()
         default: blink()
         }
@@ -423,35 +461,53 @@ final class Cat {
     }
 
     private func blink() {
-        rig[.shut] = 1
-        after(0.11) { self.rig[.shut] = 0 }
+        figure[.shut] = 1
+        after(0.11) { self.figure[.shut] = 0 }
         if Int.random(in: 0..<5) == 0 {
-            after(0.28) { self.rig[.shut] = 1 }
-            after(0.39) { self.rig[.shut] = 0 }
+            after(0.28) { self.figure[.shut] = 1 }
+            after(0.39) { self.figure[.shut] = 0 }
         }
         move()
     }
 
+    /// A few words on the keyboard.
+    private func type() {
+        let strokes = Int.random(in: 5...10)
+        for step in 0..<strokes {
+            after(Double(step) * 0.1) { self.figure[.waveLeft] = step % 2 == 0 ? 1 : -1 }
+        }
+        after(Double(strokes) * 0.1) { self.figure[.waveLeft] = 0 }
+        figure.kick(.headY, -9)
+        move()
+    }
+
     private func swish() {
-        let rest = rig[.tail], tip = rig[.tailTip]
-        rig[.tail] = rest - 0.2
-        rig[.tailTip] = tip - 0.45
+        figure.kick(.sway, Bool.random() ? 5 : -5)
+        let rest = figure[.tail], tip = figure[.tailTip]
+        figure[.tail] = rest - 0.2
+        figure[.tailTip] = tip - 0.45
         after(0.42) {
-            self.rig[.tail] = rest + 0.1
-            self.rig[.tailTip] = tip + 0.25
+            self.figure[.tail] = rest + 0.1
+            self.figure[.tailTip] = tip + 0.25
         }
         after(0.9) {
-            self.rig[.tail] = rest
-            self.rig[.tailTip] = tip
+            self.figure[.tail] = rest
+            self.figure[.tailTip] = tip
         }
     }
 
     private func wave() {
         for step in 0..<3 {
-            after(0.24 + Double(step) * 0.34) { self.rig[.waveLeft] = -1 }
-            after(0.41 + Double(step) * 0.34) { self.rig[.waveLeft] = 0.55 }
+            after(0.24 + Double(step) * 0.34) { self.figure[.waveLeft] = -1 }
+            after(0.41 + Double(step) * 0.34) { self.figure[.waveLeft] = 0.55 }
+            guard figure.painted else { continue }
+            after(0.24 + Double(step) * 0.34) { self.figure[.tilt] = self.restingTilt + 0.045 }
+            after(0.41 + Double(step) * 0.34) { self.figure[.tilt] = self.restingTilt - 0.045 }
         }
-        after(1.3) { self.rig[.waveLeft] = 0 }
+        after(1.3) {
+            self.figure[.waveLeft] = 0
+            self.figure[.tilt] = self.restingTilt
+        }
     }
 
     // --------------------------------------------------------------- sleep
@@ -468,7 +524,7 @@ final class Cat {
             pose()
             breathe()
             // Wakes with a stretch.
-            rig.kick(.squash, -2.4)
+            figure.kick(.squash, -2.4)
             blink()
             live()
         }
@@ -481,6 +537,19 @@ final class Cat {
 
     func sleep() {
         guard mood == .idle, hold == .none, !hovered, !paused, !still else { return stayAwake() }
+        stopScript()
+        guard figure.painted, figure.stance != .yawn else { return nap() }
+        show(.yawn)
+        figure.kick(.tilt, 0.8)
+        performing = true
+        after(1.7) {
+            self.performing = false
+            self.nap()
+        }
+        move()
+    }
+
+    private func nap() {
         asleep = true
         sleepChanged()
         stopScript()
@@ -496,12 +565,12 @@ final class Cat {
         glance = place
         guard !asleep, !petted, !performing, hold == .none else { return }
         if place == nil {
-            rig[.lookX] = 0
-            rig[.lookY] = 0
-            rig[.gazeX] = mood == .idle || mood == .working ? Rig.sideEye : 0
-            rig[.gazeY] = mood == .thinking ? 1 : 0
-            rig[.lids] = restingLids
-            rig[.tilt] = restingTilt
+            figure[.lookX] = 0
+            figure[.lookY] = 0
+            figure[.gazeX] = restingGaze.x
+            figure[.gazeY] = restingGaze.y
+            figure[.lids] = restingLids
+            figure[.tilt] = restingTilt
         }
         follow()
         move()
@@ -509,15 +578,17 @@ final class Cat {
 
     private func follow() {
         guard !asleep, !petted, hold != .carried, let place = glance else { return }
-        let d = place - Cat.headCenter
+        let d = place - look.face
         let x = CGFloat(tanh(Double(d.x / 130))), y = CGFloat(tanh(Double(d.y / 130)))
-        rig[.gazeX] = x
-        rig[.gazeY] = y
-        rig[.lookX] = x * 0.9
-        rig[.lookY] = y * 0.9
-        rig[.lids] = restingLids + 0.12 + max(0, y) * 0.35
-        rig[.tilt] = restingTilt - x * 0.03
+        figure[.gazeX] = x
+        figure[.gazeY] = y
+        figure[.lookX] = x * 0.9
+        figure[.lookY] = y * 0.9
+        figure[.lids] = restingLids + 0.12 + max(0, y) * 0.35
+        figure[.tilt] = restingTilt - x * 0.03
     }
+
+    func covers(_ place: CGPoint) -> Bool { figure.covers(place) }
 
     func hover(_ inside: Bool) {
         guard hovered != inside else { return }
@@ -529,7 +600,7 @@ final class Cat {
             bristled = true
             stopScript()
             pose()
-            rig.kick(.squash, -1.6)
+            figure.kick(.squash, -1.6)
         } else {
             strokes = 0
             bristled = false
@@ -561,15 +632,15 @@ final class Cat {
         }
         if petted {
             // Pushes its head into the hand.
-            rig[.headX] = clamp(place.x / 12, -2.6, 2.6)
-            rig[.tilt] = clamp(-place.x / 260, -0.13, 0.13)
+            figure[.headX] = clamp(place.x / 12, -2.6, 2.6)
+            figure[.tilt] = clamp(-place.x / 260, -0.13, 0.13)
             move()
         }
     }
 
     private func keepPurring() {
         if Date().timeIntervalSince(lastStroke) < 0.9 {
-            rig.kick(.squash, 0.5)
+            figure.kick(.squash, 0.5)
             love()
             move()
         } else {
@@ -590,7 +661,7 @@ final class Cat {
         stopScript()
         hold = .pressed
         grip = place
-        rig[.squash] = 0.1
+        figure[.squash] = 0.1
         move()
     }
 
@@ -602,11 +673,12 @@ final class Cat {
             if petted { calmDown() }
             breathe()
             pose()
-            rig.kick(.squash, -2)
+            figure.kick(.squash, -2)
         }
         // Trails behind the hand like a pendulum.
-        rig[.lean] = clamp(-velocity / 1500, -0.5, 0.5)
-        rig[.tail] = 0.35 + clamp(velocity / 2200, -0.3, 0.3)
+        figure[.lean] = clamp(-velocity / 1500, -0.5, 0.5)
+        figure[.tail] = (figure.painted ? 0 : 0.35) + clamp(velocity / 2200, -0.3, 0.3)
+        figure[.sway] = clamp(-velocity / 1000, -0.9, 0.9)
         move()
     }
 
@@ -617,8 +689,8 @@ final class Cat {
         bristled = hovered && !petted && clicked
         pose()
         if clicked {
-            rig.kick(.squash, -3.4)
-            rig.kick(.tailTip, -3)
+            figure.kick(.squash, -3.4)
+            figure.kick(.tailTip, -3)
         } else {
             breathe()
             live()
@@ -661,19 +733,19 @@ final class Cat {
 
     /// Three strokes beside the ear.
     private func spark() {
-        for (angle, x, y) in [(CGFloat(1.0), CGFloat(34), CGFloat(97)), (0.5, 39, 92), (-0.05, 41, 85)] {
+        for (angle, x, y) in [(CGFloat(1.0), CGFloat(0), CGFloat(0)), (0.5, 5, -5), (-0.05, 7, -12)] {
             let along = CGPoint(x: cos(angle), y: sin(angle))
             let path = CGMutablePath()
             path.move(to: .zero)
             path.addLine(to: along * 6.5)
-            for (color, width) in [(rig.look.line, CGFloat(4.6)), (Ink.spark, 2.8)] {
+            for (color, width) in [(look.line, CGFloat(4.6)), (Ink.spark, 2.8)] {
                 let shape = CAShapeLayer()
                 shape.path = path
                 shape.strokeColor = color
                 shape.lineWidth = width
                 shape.lineCap = .round
                 shape.fillColor = nil
-                let start = CGPoint(x: x, y: y)
+                let start = look.spark + CGPoint(x: x, y: y)
                 emit(shape, at: start, for: 0.7, [
                     track("strokeEnd", [0, 1, 1], [0, 0.3, 1]),
                     track("strokeStart", [0, 0, 1], [0, 0.45, 1]),
@@ -689,11 +761,11 @@ final class Cat {
             let angle = CGFloat(index) / 8 * 2 * .pi + .random(in: -0.2...0.2)
             let shape = CAShapeLayer()
             shape.path = CGPath(ellipseIn: CGRect(x: -2.6, y: -2.6, width: 5.2, height: 5.2), transform: nil)
-            shape.fillColor = rig.look.confetti[index % 3]
-            shape.strokeColor = rig.look.line
+            shape.fillColor = look.confetti[index % 3]
+            shape.strokeColor = look.line
             shape.lineWidth = 1.1
-            let start = CGPoint(x: cos(angle) * 30, y: 72 + sin(angle) * 26)
-            let end = CGPoint(x: cos(angle) * 58, y: 76 + sin(angle) * 48)
+            let start = look.face + CGPoint(x: cos(angle) * 30, y: 10 + sin(angle) * 26)
+            let end = look.face + CGPoint(x: cos(angle) * 60, y: 14 + sin(angle) * 48)
             emit(shape, at: start, for: 0.75, [
                 track("position", [start, end, end + CGPoint(x: 0, y: -7)], [0, 0.6, 1]),
                 track("transform.scale", [0.2, 1.1, 0], [0, 0.35, 1]),
@@ -706,10 +778,10 @@ final class Cat {
         let shape = CAShapeLayer()
         shape.path = Art.heart
         shape.fillColor = Ink.heart
-        shape.strokeColor = rig.look.line
+        shape.strokeColor = look.line
         shape.lineWidth = 1.4
         shape.lineJoin = .round
-        let start = CGPoint(x: .random(in: -26...26), y: 100), drift = CGFloat.random(in: -7...7)
+        let start = CGPoint(x: look.face.x + .random(in: -26...26), y: look.height - 4), drift = CGFloat.random(in: -7...7)
         emit(shape, at: start, for: 1.2, [
             track("position", [start, start + CGPoint(x: drift, y: 16), start + CGPoint(x: drift * 0.4, y: 32)]),
             track("transform.scale", [0.2, 1.15, 0.95, 0.8], [0, 0.22, 0.5, 1]),
@@ -719,7 +791,7 @@ final class Cat {
 
     private func snore() {
         for index in 0..<2 {
-            for (color, width) in [(Ink.white, CGFloat(4.4)), (rig.look.line, 2)] {
+            for (color, width) in [(Ink.white, CGFloat(4.4)), (look.line, 2)] {
                 let shape = CAShapeLayer()
                 shape.path = Art.snore
                 shape.strokeColor = color
@@ -727,7 +799,7 @@ final class Cat {
                 shape.lineCap = .round
                 shape.lineJoin = .round
                 shape.fillColor = nil
-                let start = CGPoint(x: 30 + CGFloat(index) * 5, y: 86 + CGFloat(index) * 8)
+                let start = look.snore + CGPoint(x: CGFloat(index) * 5, y: CGFloat(index) * 8)
                 let drift = track("position", [start, start + CGPoint(x: 9, y: 12), start + CGPoint(x: 6, y: 25)])
                 let grow = track("transform.scale", [0.4, 0.9 + CGFloat(index) * 0.25])
                 let fade = track("opacity", [0, 0, 1, 1, 0], [0, NSNumber(value: Double(index) * 0.2), 0.45, 0.7, 1])
