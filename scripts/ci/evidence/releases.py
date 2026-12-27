@@ -52,21 +52,25 @@ def tar_git(dest, rev):
 
 def replay(commit, reason, callback, error, kind="release-input"):
     i = BY_HASH[commit]
-    if (i == 384) != (os.environ['LANE'] == 'mac-release'):
+    if (i in (115, 384)) != (os.environ['LANE'] == 'mac-release'):
         return
     if os.getenv("CASE_IDS") and str(i) not in os.environ["CASE_IDS"].split(","):
         return
     rev = CASES[i]["commit"]
     statuses, hashes, notes, titles, inputs = [], [], [], [], []
+    paths = []
+    if kind == "swift-fault":
+        paths = [PET_BEHAVIOR]
+    elif kind == "workflow-fault":
+        paths = [".github/workflows/release-cli.yml" if i == 366 else ".github/workflows/release-desktop.yml"]
     for ref in (rev, rev + "^"):
         with tempfile.TemporaryDirectory(dir=root / "apps/desktop" if i == 384 else root) as work:
             dest = Path(work)
             cmd, env = callback(dest, ref)
             probe = dest / (cmd[-1] if "--test" in cmd else cmd[1])
             hashes.append(digest(probe.read_bytes()))
-            if kind == "workflow-fault":
-                file = "release-cli.yml" if i == 366 else "release-desktop.yml"
-                inputs.append(digest((dest / ".github/workflows" / file).read_bytes()))
+            if paths:
+                inputs.append(digest((dest / paths[0]).read_bytes()))
             if commit in {"0f890376", "a20e78e9", "1f15cacc", "a3475d97", "268b5f05"}:
                 for dep in DEPS:
                     (dest / dep).mkdir(parents=True, exist_ok=True)
@@ -90,7 +94,7 @@ def replay(commit, reason, callback, error, kind="release-input"):
            and (not titles or (titles[0] and titles[0] == titles[1])))
     source = probe.relative_to(dest if probe.is_relative_to(dest) else root)
     record(i, kind, reason, *statuses, hit, test_sha256=hashes[0], expected=error,
-           diagnostic=notes, tests=titles, body=inputs, path=str(source))
+           diagnostic=notes, tests=titles, body=inputs, path=str(source), paths=paths)
 
 
 def setup(dest, rev, script, files, command=None):
@@ -287,6 +291,25 @@ def updater_lifetime(dest, rev):
 
 replay("1b3c3b3f", "Inspect the native macOS updater before cleanup", updater_lifetime,
        "updater cleanup started before signature verification", "release-reverse")
+
+
+PET_BEHAVIOR = "apps/desktop/src-tauri/native/pet/WindowBehavior.swift"
+
+
+def pet_window(dest, rev):
+    script = "apps/desktop/test/pet-window-behavior.test.mjs"
+    current(dest, script, PET_BEHAVIOR)
+    if rev.endswith("^"):
+        path = dest / PET_BEHAVIOR
+        code = path.read_text()
+        assert code.count("return behavior") == 1
+        path.write_text(code.replace("return behavior", "return behavior.union(.moveToActiveSpace)"))
+    return test(script, "the desktop pet joins Spaces"), {}
+
+
+replay("d1615133", "Reject the conflicting move-to-active-space flag in the Swift panel",
+       pet_window, "pet panel retained an incompatible AppKit flag", "swift-fault")
+
 
 def schemas(dest, rev):
     script = "apps/desktop/test/tauri-ipc-isolation.test.mjs"

@@ -24,7 +24,7 @@ GROUPS = {
         "windows-test-revision", "node-test-revision", "rust-test-revision", "shell-test-revision",
     },
     "Reintroduced faults in the current implementation": {
-        "tool-fault", "rust-fault", "node-fault", "browser-fault", "windows-fault", "workflow-fault",
+        "tool-fault", "rust-fault", "node-fault", "browser-fault", "windows-fault", "workflow-fault", "swift-fault",
     },
 }
 GROUP = {method: category for category, methods in GROUPS.items() for method in methods}
@@ -40,7 +40,7 @@ METHODS = {
     "rust": {"rust-fault", "rust-test-revision", "rust-excerpt"},
     "audit": {"dependency-audit"},
     "release": {"release-input", "workflow-fault", "git-index", "locked-versions"},
-    "mac-release": {"release-reverse"},
+    "mac-release": {"release-reverse", "swift-fault"},
 }
 
 
@@ -191,6 +191,21 @@ def credited(row):
     return category(row) != FIXTURES and detected(row)
 
 
+def trace_fault(row):
+    """Compare each injected production site with the original repair's file list."""
+    if not row["method"].endswith("-fault") or category(row) == FIXTURES:
+        return
+    sites = row.get("paths") or [row["path"]]
+    if row["method"] == "rust-fault":
+        sites = ["apps/desktop/src-tauri/src/" + path for path in sites]
+    changed = git("diff", "--no-renames", "--name-only", "-z", row["parent"], row["commit"])
+    files = set(changed.decode().split("\0")) - {""}
+    original = sorted(files.intersection(sites))
+    if not original:
+        print("RELOCATED " + json.dumps([row["id"], sites, sorted(files)]))
+    row.update(injected_files=sites, original_files=original)
+
+
 def enforce(caught, missed):
     require(10 * len(REPAIRS.intersection(caught)) >= 9 * len(REPAIRS), "Original benchmark below 90%")
     require(len(caught) >= MINIMUM and not missed, "Historical regression check failed")
@@ -228,6 +243,8 @@ def signal(row):
 def report(rows):
     observed = {i: row for i, row in rows.items() if detected(row)}
     caught = {i: row for i, row in observed.items() if credited(row)}
+    for row in caught.values():
+        trace_fault(row)
     missed = sorted(rows.keys() - observed.keys())
     counts = Counter(category(r) for r in observed.values())
     original = len(REPAIRS.intersection(caught))
@@ -251,18 +268,19 @@ def report(rows):
         summary.append("Scheduled cases without a valid rejection: " + ", ".join(map(str, missed)))
     with (OUT / "measurements.tsv").open("w", encoding="utf8", newline="") as f:
         write = csv.writer(f, delimiter="\t", lineterminator="\n").writerow
-        write(["id", "repair", "result", "lane", "method", "control", "fault", "check", "signal", "details", "subject"])
+        write(["id", "repair", "result", "lane", "method", "control", "fault", "check", "signal", "details",
+               "injected_files", "original_files", "subject"])
         for i, case in sorted(CASES.items()):
             row = rows.get(i, {})
             status = ("caught" if i in caught else "supplemental" if i in observed
                       else "miss" if i in rows else "unverified")
             details = row.get("reason") or row.get("detector", "")
-            if row.get("method") == "rust-fault":
-                details = ", ".join(row.get("paths", []))
             if row.get("method") == "dependency-audit":
                 details = "fixed tree " + row["base"]
             write([i, case["commit"], status, *(row.get(k, "") for k in
-                  ("lane", "method", "control", "negative", "check")), signal(row), details, case["subject"]])
+                  ("lane", "method", "control", "negative", "check")), signal(row), details,
+                   ", ".join(row.get("injected_files", [])), ", ".join(row.get("original_files", [])),
+                   case["subject"]])
     with (OUT / "comparisons.jsonl").open("w", encoding="utf8") as f:
         for _, row in sorted(rows.items()):
             print(json.dumps(dict(row, credited=credited(row)), ensure_ascii=False, separators=(",", ":")), file=f)

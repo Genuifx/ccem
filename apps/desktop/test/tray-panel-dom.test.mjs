@@ -200,15 +200,16 @@ test('a target that is gone falls back to the first lead, then the first project
   assert.deepEqual(resolveTarget(project, SNAPSHOT), project);
   assert.deepEqual(resolveTarget({ kind: 'project', id: 'gone' }, SNAPSHOT), { kind: 'lead', id: 'main' });
   assert.deepEqual(resolveTarget(null, { ...SNAPSHOT, leads: [] }), project);
-  assert.equal(resolveTarget(null, { ...SNAPSHOT, leads: [], projects: [] }), null);
+  assert.ok(resolveTarget(null, { ...SNAPSHOT, leads: [], projects: [] }) === null,
+    'no target remains when there are no projects or leads');
 });
 
 test('selection stops at the last row and leaves the list above the first', () => {
   const { moveSelection, age } = lib;
   assert.equal(moveSelection(['a', 'b'], null, 1), 'a');
   assert.equal(moveSelection(['a', 'b'], 'b', 1), 'b');
-  assert.equal(moveSelection(['a', 'b'], 'a', -1), null);
-  assert.equal(moveSelection([], null, 1), null);
+  assert.ok(moveSelection(['a', 'b'], 'a', -1) === null, 'up from the first row returns to the composer');
+  assert.ok(moveSelection([], null, 1) === null, 'down cannot select a row in an empty list');
   assert.deepEqual(age(0, 59_000), ['now', 0]);
   assert.deepEqual(age(0, 61 * 60_000), ['hours', 1]);
   assert.deepEqual(age(0, 49 * 3_600_000), ['days', 2]);

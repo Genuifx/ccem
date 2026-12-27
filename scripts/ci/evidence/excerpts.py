@@ -99,6 +99,20 @@ fn before(webview: &tauri::Webview, session: &Session) -> Option<String> {
      extra=["--extern", f"tauri={tauri}"])
 
 
+def pet_drag_monitor(source):
+    # Preserve the conditional assignment and the declaration's attributes.
+    # Rust drops the macOS block when compiling for Windows.
+    declaration = "let mut dragging = is_pet_dragging();"
+    before, after = source.split(declaration)
+    block = before.rsplit("\n\n", 1)[1] + declaration + after.split("if PET_DOCUMENT_HIDDEN", 1)[0]
+    return ("fn is_pet_dragging() -> bool { false }\nfn monitor() {\n" + block +
+            "\nstd::hint::black_box(dragging);\n}")
+
+
+pair("b2df5b07", "pet_window", pet_drag_monitor, "unused_mut",
+     "Only the macOS monitor updates the dragging flag", windows=True)
+
+
 def shell_exit():
     # Exercise the historical test with an actual bash exit 126 from a non-executable command.
     i = 326

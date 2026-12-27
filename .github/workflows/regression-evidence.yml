@@ -2,6 +2,14 @@ name: Regression evidence
 
 on:
   workflow_dispatch:
+  # Recheck the benchmark when a PR changes how it is measured. Regular
+  # app changes use the current regression tests in ci.yml.
+  pull_request:
+    branches: [main]
+    paths:
+      - 'scripts/ci/evidence/**'
+      - '.github/workflows/regression-evidence.yml'
+      - 'docs/ci-regressions*.tsv'
   push:
     branches: ['codex/ci-regression-guards-current']
     paths:
