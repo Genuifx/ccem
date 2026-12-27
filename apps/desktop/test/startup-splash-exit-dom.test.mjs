@@ -222,7 +222,7 @@ test('the farewell ends on a timer even when animation frames are suspended', as
   mounted.exit();
   // A fast start lets the word finish instead of cutting it off.
   await clock.advance(439, harness.act);
-  assert.equal(leaving(), undefined);
+  assert.ok(leaving() === undefined);
   await clock.advance(1, harness.act);
   // From here on the app under the farewell is usable.
   assert.equal(leaving(), 'true');
@@ -289,14 +289,14 @@ test('progress appears at 3 seconds, follows the current stage, and disappears o
   const mounted = harness.mount(container);
   t.after(() => { mounted.unmount(); clock.restore(); restore(); });
   await clock.advance(2999, harness.act);
-  assert.equal(container.querySelector('[role="progressbar"]'), null);
+  assert.ok(container.querySelector('[role="progressbar"]') === null);
   await clock.advance(1, harness.act);
   assert.equal(container.querySelector('[role="progressbar"]').getAttribute('data-state'), 'indeterminate');
   assert.equal(container.querySelector('[role="progressbar"]').hasAttribute('aria-valuenow'), false);
   mounted.phase('restoringSessions');
   assert.equal(container.querySelector('[role="status"]').textContent, 'startup.restoringSessions');
   mounted.exit();
-  assert.equal(container.querySelector('[role="progressbar"]'), null);
+  assert.ok(container.querySelector('[role="progressbar"]') === null);
   assert.equal(mounted.exitCalls(), 1);
 });
 
@@ -314,12 +314,12 @@ test('startup stays gated beyond the old 4.8 second deadline until native recove
   });
   await harness.act(async () => {});
   await clock.advance(5000, harness.act);
-  assert.equal(container.querySelector('[data-testid="workspace"]'), null);
+  assert.ok(container.querySelector('[data-testid="workspace"]') === null);
   assert.equal(container.querySelector('[role="status"]').textContent, 'startup.restoringSessions');
   phase = 'ready';
   await clock.advance(250, harness.act);
   assert.ok(container.querySelector('[data-testid="workspace"]'));
-  assert.equal(container.querySelector('[role="progressbar"]'), null);
+  assert.ok(container.querySelector('[role="progressbar"]') === null);
 });
 
 test('fast startup never shows progress and failed recovery never opens the workspace', async (t) => {
@@ -337,15 +337,15 @@ test('fast startup never shows progress and failed recovery never opens the work
   await harness.act(async () => {});
   // A ready native host and loaded config must not wait for a branding timer.
   assert.ok(container.querySelector('[data-testid="workspace"]'));
-  assert.equal(container.querySelector('[role="progressbar"]'), null);
+  assert.ok(container.querySelector('[role="progressbar"]') === null);
   mounted.unmount();
   phase = 'failed';
   mounted = harness.mountStartup(container);
   await harness.act(async () => {});
   await clock.advance(5000, harness.act);
-  assert.equal(container.querySelector('[data-testid="workspace"]'), null);
+  assert.ok(container.querySelector('[data-testid="workspace"]') === null);
   assert.equal(container.querySelector('[role="alert"]').textContent, 'startup.failed');
-  assert.equal(container.querySelector('[role="progressbar"]'), null);
+  assert.ok(container.querySelector('[role="progressbar"]') === null);
 });
 
 test('rejected startup status reads release all timers on unmount', async (t) => {
@@ -382,7 +382,7 @@ test('unresponsive startup status eventually shows failure without opening the w
   });
   await harness.act(async () => {});
   await clock.advance(31_250, harness.act);
-  assert.equal(container.querySelector('[data-testid="workspace"]'), null);
-  assert.equal(container.querySelector('[role="progressbar"]'), null);
+  assert.ok(container.querySelector('[data-testid="workspace"]') === null);
+  assert.ok(container.querySelector('[role="progressbar"]') === null);
   assert.equal(container.querySelector('[role="alert"]').textContent, 'startup.failed');
 });

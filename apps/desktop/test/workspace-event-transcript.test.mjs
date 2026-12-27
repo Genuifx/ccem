@@ -309,6 +309,7 @@ test('live transcript renders context compaction progress and replaces it with a
     event(3, { type: 'lifecycle', stage: 'compacting', detail: 'Claude is compacting the context.' }),
   ]);
 
+  assert.equal(compacting.length, 3, 'expect the prompt, assistant output and compaction status');
   assert.equal(compacting[1].msgType, 'assistant');
   assert.equal(compacting[2].msgType, 'summary');
   assert.equal(compacting[2].summary, COMPACTING_SUMMARY_TOKEN);

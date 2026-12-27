@@ -1,0 +1,483 @@
+{
+  "13": {
+    "reason": "Read the global permission mode in every session row as the list did before the audit",
+    "edits": [
+      ["apps/desktop/src/components/sessions/SessionList.tsx","import type { Session } from '@/store';","import { useAppStore, type Session } from '@/store';"],
+      ["apps/desktop/src/components/sessions/SessionList.tsx","const { t } = useLocale();","const { t } = useLocale();\n  const { permissionMode } = useAppStore();"],
+      ["apps/desktop/src/components/sessions/SessionList.tsx","{session.permMode}","{permissionMode}",2]
+    ],
+    "title": "each session shows its own permission mode independently of the global default",
+    "file": "apps/desktop/test/layout-regressions.browser.mjs"
+  },
+  "17": {
+    "reason": "Restore the 60/25/15 split into invented providers when the chart has no measured per-model usage",
+    "edits": [
+      ["apps/desktop/src/components/analytics/AnalyticsInsights.tsx","breakdown: toBreakdown(activeBreakdown?.[bucketKey]),","breakdown: activeBreakdown ? toBreakdown(activeBreakdown[bucketKey]) : {\n          official: Math.floor((usage.inputTokens + usage.outputTokens) * 0.6),\n          'GLM-4': Math.floor((usage.inputTokens + usage.outputTokens) * 0.25),\n          DeepSeek: Math.floor((usage.inputTokens + usage.outputTokens) * 0.15),\n        },",2]
+    ],
+    "title": "analytics shows measured totals without inventing a model split while details load",
+    "file": "apps/desktop/test/layout-regressions.browser.mjs"
+  },
+  "19": {
+    "reason": "Drop the Tailwind chart palette",
+    "edits": [
+      ["apps/desktop/tailwind.config.js","        \"chart-1\": \"hsl(var(--chart-1))\",\n        \"chart-2\": \"hsl(var(--chart-2))\",\n        \"chart-3\": \"hsl(var(--chart-3))\",\n        \"chart-4\": \"hsl(var(--chart-4))\",\n        \"chart-5\": \"hsl(var(--chart-5))\",",""]
+    ]
+  },
+  "22": {
+    "reason": "Toggle the dark class in a stylesheet whose override is light",
+    "edits": [
+      ["apps/desktop/src/pages/Settings.tsx","root.classList.remove('light');","root.classList.add('dark');",2],
+      ["apps/desktop/src/pages/Settings.tsx","root.classList.add('light');","root.classList.remove('dark');",2]
+    ]
+  },
+  "38": {
+    "reason": "Save the dark preference without applying it to the active document",
+    "edits": [
+      ["apps/desktop/src/pages/Settings.tsx","if (theme === 'dark') {\n      root.classList.remove('light');","if (theme === 'dark') {\n      return;"]
+    ]
+  },
+  "52": {
+    "reason": "Omit the reading-position compensation after a batch is prepended",
+    "edits": [
+      ["apps/desktop/src/components/workspace/WorkspaceConversationDetail.tsx","container.scrollTop += container.scrollHeight - previousScrollHeight;",""]
+    ]
+  },
+  "56": {
+    "reason": "Restore the 52px bottom-aligned titlebar row",
+    "edits": [
+      ["apps/desktop/src/components/workspace/WorkspaceStatusStrip.tsx","'h-12',","'h-[52px] items-end',"]
+    ]
+  },
+  "58": {
+    "reason": "Use the pre-alignment fullscreen control vertical inset",
+    "edits": [
+      ["apps/desktop/src/index.css","top: var(--ccem-window-controls-top);","top: 11px;"]
+    ]
+  },
+  "83": {
+    "reason": "Remove native scrollbar suppression on the Radix viewport",
+    "edits": [
+      ["apps/desktop/src/index.css",".ccem-scroll-area-viewport {\n  scrollbar-width: none;",".ccem-scroll-area-viewport {\n  scrollbar-width: auto;"],
+      ["apps/desktop/src/index.css",".ccem-scroll-area-viewport::-webkit-scrollbar {",".__disabled::-webkit-scrollbar {"]
+    ]
+  },
+  "85": {
+    "reason": "Use the original fullscreen control top of 11px",
+    "edits": [
+      ["apps/desktop/src/index.css","var(--ccem-titlebar-control-center-y) - var(--ccem-window-controls-half-size)","11px"]
+    ]
+  },
+  "109": {
+    "reason": "Accept any control chord including an Alt modifier",
+    "edits": [
+      ["apps/desktop/src/hooks/useZoom.ts","if (!isZoomModifier(e, isMac)) return;","if (!(e.metaKey || e.ctrlKey)) return;"]
+    ]
+  },
+  "111": {
+    "reason": "Restore the old contenteditable wrap and overflow classes",
+    "edits": [
+      ["apps/desktop/src/components/prompt-area.tsx","w-full min-w-0 max-w-full overflow-x-hidden break-words whitespace-pre-wrap outline-none [overflow-wrap:anywhere] [word-break:break-word]","w-full min-w-0 break-words whitespace-pre-wrap outline-none"]
+    ]
+  },
+  "119": {
+    "reason": "Reproduce the former decorum inset of 30pt in current overlay coordinates (30/2 + 4 + 8)",
+    "edits": [
+      ["apps/desktop/src-tauri/tauri.conf.json","\"y\": 26","\"y\": 27"]
+    ]
+  },
+  "124": {
+    "reason": "Restore drag handling on the entire canvas, including the transparent top corner",
+    "edits": [
+      ["apps/desktop/src/components/pet-overlay/PetOverlayCat.tsx","'pet-overlay-cat pointer-events-none h-[256px] w-[256px]'","'pet-overlay-cat pointer-events-auto h-[256px] w-[256px]'"],
+      ["apps/desktop/src/components/pet-overlay/PetOverlayCat.tsx","data-cat-state={catState}","data-cat-state={catState}\n      onPointerDown={handlePointerDown}"],
+      ["apps/desktop/src/components/pet-overlay/PetOverlayCat.tsx","        onPointerDown={handlePointerDown}\n        onPointerEnter=","        onPointerEnter="]
+    ],
+    "title": "the desktop pet keeps its visual size and only its body starts a drag",
+    "file": "apps/desktop/test/layout-regressions.browser.mjs"
+  },
+  "125": {
+    "reason": "Restore the earlier wider pet hit area",
+    "edits": [
+      ["apps/desktop/src/index.css","--pet-cat-hit-left: 76px;\n  --pet-cat-hit-top: 132px;\n  --pet-cat-hit-width: 86px;\n  --pet-cat-hit-height: 108px;","--pet-cat-hit-left: 70px;\n  --pet-cat-hit-top: 128px;\n  --pet-cat-hit-width: 128px;\n  --pet-cat-hit-height: 112px;"]
+    ],
+    "title": "the desktop pet keeps its visual size and only its body starts a drag",
+    "file": "apps/desktop/test/layout-regressions.browser.mjs"
+  },
+  "131": {
+    "reason": "Restore the old draw scale and baseline on the smaller high-DPI canvas",
+    "edits": [
+      ["apps/desktop/src/components/pet-overlay/PetOverlayCat.tsx","(CAT_FRAME_DRAW_SCALE / sourcePixelRatio)","(0.66 / sourcePixelRatio)"],
+      ["apps/desktop/src/components/pet-overlay/PetOverlayCat.tsx","logicalHeight - CAT_BASELINE_INSET - frame.anchorY * scale;","logicalHeight - 24 - frame.anchorY * scale;"]
+    ],
+    "title": "the desktop pet keeps its visual size and only its body starts a drag",
+    "file": "apps/desktop/test/layout-regressions.browser.mjs"
+  },
+  "133": {
+    "reason": "Restore paint containment with no inline clearance",
+    "edits": [
+      ["apps/desktop/src/index.css",".workspace-msg-virtualized {\n  margin-inline: -8px;\n  padding-inline: 8px;\n}",""]
+    ]
+  },
+  "134": {
+    "reason": "Reproduce the former decorum inset of 24pt in current overlay coordinates (24/2 + 4 + 8)",
+    "edits": [
+      ["apps/desktop/src-tauri/tauri.conf.json","\"y\": 26","\"y\": 24"]
+    ]
+  },
+  "156": {
+    "reason": "Remove the skill file path from suggestions",
+    "edits": [
+      ["apps/desktop/src/components/trigger-popover.tsx","const path = kind === 'skill' ? getSuggestionPath(suggestion) : null","const path = null"]
+    ]
+  },
+  "163": {
+    "reason": "Restore the timestamp and copy bar inside the painted user bubble",
+    "edits": [
+      ["apps/desktop/src/components/workspace/WorkspaceMessageBubble.tsx","className=\"relative ml-auto max-w-[78%] min-w-[220px] pb-6\"","className=\"relative ml-auto max-w-[78%] min-w-[220px]\""],
+      ["apps/desktop/src/components/workspace/WorkspaceMessageBubble.tsx","className=\"rounded-[24px] border border-border/30 bg-[hsl(var(--chat-assistant-bg)/0.7)] px-5 py-4 text-foreground\">\n              {message.fromHermes ? (","className=\"relative rounded-[24px] border border-border/30 bg-[hsl(var(--chat-assistant-bg)/0.7)] px-5 pt-4 pb-10 text-foreground\">\n              {message.fromHermes ? ("],
+      ["apps/desktop/src/components/workspace/WorkspaceMessageBubble.tsx","            </div>\n            <MessageMetaBar\n              message={message}\n              isUser\n              visible={showMessageActions}\n              t={t}\n              onRewindFiles={onRewindFiles}\n            />","            <MessageMetaBar\n              message={message}\n              isUser\n              visible={showMessageActions}\n              t={t}\n              onRewindFiles={onRewindFiles}\n            />\n            </div>"]
+    ],
+    "title": "the outgoing copy action sits below the bubble and copies just the request",
+    "file": "apps/desktop/test/layout-regressions.browser.mjs"
+  },
+  "173": {
+    "reason": "Leave multi-launch visible at the 880px minimum window width",
+    "edits": [
+      ["apps/desktop/src/components/sessions/SessionsPageActions.tsx","hidden xl:flex rounded-full border","flex rounded-full border"]
+    ],
+    "title": "the sessions toolbar keeps single launch available when narrowing the window",
+    "file": "apps/desktop/test/layout-regressions.browser.mjs"
+  },
+  "174": {
+    "reason": "Restore intrinsic minimum width and remove the overflow region on the status row",
+    "edits": [
+      ["apps/desktop/src/components/workspace/WorkspaceStatusStrip.tsx","workspace-status-strip flex shrink-0 items-center min-w-0","workspace-status-strip flex shrink-0 items-center min-w-max"],
+      ["apps/desktop/src/components/workspace/WorkspaceStatusStrip.tsx","flex min-w-0 flex-1 items-center h-full pr-4 overflow-x-auto","flex flex-1 items-center h-full pr-4"]
+    ]
+  },
+  "180": {
+    "reason": "Leave actions visible and interactive for every message while idle",
+    "edits": [
+      ["apps/desktop/src/components/workspace/WorkspaceMessageBubble.tsx","const showMessageActions = TOUCH_ONLY_POINTER || isActionHovering || isActionFocusWithin;","const showMessageActions = true;"]
+    ]
+  },
+  "181": {
+    "reason": "Restore the constrained chart width and automatic tick skipping",
+    "edits": [
+      ["apps/desktop/src/components/workspace/StreakChart.tsx","interval={0}","interval=\"preserveStartEnd\""],
+      ["apps/desktop/src/components/workspace/WorkspaceStatusCapsule.tsx","w-[360px] overflow-hidden","w-72 overflow-hidden"],
+      ["apps/desktop/src/components/workspace/StreakUsagePopover.tsx","<div className=\"p-4\">","<div className=\"w-[320px] p-4\">"]
+    ]
+  },
+  "182": {
+    "reason": "Expand the assistant hover target to the whole row including trailing whitespace",
+    "edits": [
+      ["apps/desktop/src/components/workspace/WorkspaceMessageBubble.tsx","className=\"relative w-fit max-w-full pb-6\"","className=\"relative w-full max-w-full pb-6\""]
+    ]
+  },
+  "190": {
+    "reason": "Restore the separate 148px scrolling region for pinned sessions",
+    "edits": [
+      ["apps/desktop/src/components/workspace/ProjectTreeSections.tsx","className=\"mt-0.5 pr-0.5\">\n        {pinnedSessions.map","className=\"mt-1 max-h-[148px] overflow-y-auto pr-0.5\">\n        {pinnedSessions.map"]
+    ]
+  },
+  "191": {
+    "reason": "Drop overlay compensation from the native position",
+    "edits": [
+      ["apps/desktop/src-tauri/tauri.conf.json","\"y\": 26","\"y\": 18"]
+    ]
+  },
+  "192": {
+    "reason": "Keep the expanded search field on narrow windows",
+    "edits": [
+      ["apps/desktop/src/components/workspace/WorkspaceStatusStrip.tsx","browserOpen || width < SEARCH_ICON_ONLY_WIDTH","browserOpen"]
+    ]
+  },
+  "195": {
+    "reason": "Return the overlaid close control instead of reserving room in the search row",
+    "edits": [
+      ["apps/desktop/src/components/workspace/WorkspaceGlobalSearch.tsx","className=\"inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-muted-foreground","className=\"absolute right-5 top-4 inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-muted-foreground"],
+      ["apps/desktop/src/components/workspace/WorkspaceGlobalSearch.tsx","font-medium text-muted-foreground sm:inline-block","font-medium text-muted-foreground"]
+    ]
+  },
+  "201": {
+    "reason": "Restore the original modal dropdown and unconditional tooltip on the hover launcher",
+    "edits": [
+      ["apps/desktop/src/components/workspace/WorkspaceNativeSessionView.tsx","<DropdownMenu modal={false} open={isExternalActionsOpen} onOpenChange={handleExternalActionsOpenChange}>","<DropdownMenu open={isExternalActionsOpen} onOpenChange={setIsExternalActionsOpen}>"],
+      ["apps/desktop/src/components/workspace/WorkspaceNativeSessionView.tsx","{!isExternalActionsOpen && (\n                    <TooltipContent side=\"top\">{t('workspace.externalActions')}</TooltipContent>\n                  )}","<TooltipContent side=\"top\">{t('workspace.externalActions')}</TooltipContent>"]
+    ]
+  },
+  "207": {
+    "reason": "Use the click-triggered dropdown again for session rows",
+    "edits": [
+      ["apps/desktop/src/components/workspace/ProjectTree.tsx","import {\n  ContextMenu,\n  ContextMenuContent,\n  ContextMenuItem,\n  ContextMenuSeparator,\n  ContextMenuShortcut,\n  ContextMenuTrigger,\n} from '@/components/ui/context-menu';","import {\n  DropdownMenu as ContextMenu,\n  DropdownMenuContent as ContextMenuContent,\n  DropdownMenuItem as ContextMenuItem,\n  DropdownMenuSeparator as ContextMenuSeparator,\n  DropdownMenuShortcut as ContextMenuShortcut,\n  DropdownMenuTrigger as ContextMenuTrigger,\n} from '@/components/ui/dropdown-menu';"]
+    ]
+  },
+  "226": {
+    "reason": "Return ten project rows before the first load-more operation",
+    "edits": [
+      ["apps/desktop/src/components/workspace/ProjectTreeSections.tsx","const PROJECT_TREE_PAGE_SIZE = 6;","const PROJECT_TREE_PAGE_SIZE = 10;"]
+    ]
+  },
+  "243": {
+    "reason": "Skip the imperative DOM clear after an admitted prompt",
+    "edits": [
+      ["apps/desktop/src/components/workspace/WorkspaceSessionComposer.tsx","promptAreaRef.current?.clear();",""],
+      ["apps/desktop/src/components/use-prompt-area.ts","lastRenderedValue.current = []",""]
+    ]
+  },
+  "247": {
+    "reason": "Use the old hard-coded English relative time",
+    "edits": [
+      ["apps/desktop/src/lib/utils.ts","if (minutes < 1) return t('time.justNow');","if (minutes < 1) return 'just now';"]
+    ]
+  },
+  "266": {
+    "reason": "Keep all status details and full spacing in a small window",
+    "edits": [
+      ["apps/desktop/src/components/workspace/WorkspaceStatusStrip.tsx","browserOpen || width < COMPACT_WIDTH","browserOpen"]
+    ]
+  },
+  "273": {
+    "reason": "Disable shadcn enter animations in the production Tailwind build",
+    "edits": [
+      ["apps/desktop/tailwind.config.js","plugins: [tailwindcssAnimate],","plugins: [],"]
+    ]
+  },
+  "276": {
+    "reason": "Replay the entrance transition on all existing tasks when new runs arrive",
+    "edits": [
+      ["apps/desktop/src/pages/CronTasks.tsx","return !seenCronMotionTargetsRef.current.has(key);","return true;"]
+    ],
+    "title": "a completed run updates cron history without fading the existing task again",
+    "file": "apps/desktop/test/layout-regressions.browser.mjs"
+  },
+  "280": {
+    "reason": "Restore the always-visible enable switch on grid cards",
+    "edits": [
+      ["apps/desktop/src/components/environments/EnvList.tsx","absolute bottom-2.5 right-2.5 opacity-0 group-hover:opacity-100","absolute bottom-2.5 right-2.5 opacity-100 group-hover:opacity-100"]
+    ]
+  },
+  "281": {
+    "reason": "Return the switch to the top action row instead of the bottom-right corner",
+    "edits": [
+      ["apps/desktop/src/components/environments/EnvList.tsx","absolute bottom-2.5 right-2.5 opacity-0","absolute top-2 right-2 opacity-0"]
+    ]
+  },
+  "289": {
+    "reason": "Restore outside-interaction dismissal during draft edits",
+    "edits": [
+      ["apps/desktop/src/components/workspace/WorkspaceReviewPopover.tsx","onInteractOutside={handleInteractOutside}",""]
+    ]
+  },
+  "291": {
+    "reason": "Keep the single column cron timeline at desktop widths",
+    "edits": [
+      ["apps/desktop/src/pages/CronTasks.tsx","grid-cols-1 lg:grid-cols-[minmax(0,1.45fr)_minmax(280px,0.95fr)] xl:grid-cols-[minmax(0,1.55fr)_minmax(300px,0.9fr)] 2xl:grid-cols-[minmax(0,1.65fr)_minmax(320px,0.85fr)]","grid-cols-1"]
+    ],
+    "title": "cron tasks and recent runs share a wide window and stack on a narrow one",
+    "file": "apps/desktop/test/layout-regressions.browser.mjs"
+  },
+  "299": {
+    "reason": "Restore the auto-growing editor's 70dvh fallback instead of honoring maxHeight",
+    "edits": [
+      ["apps/desktop/src/components/prompt-area.tsx","maxHeight: maxHeight ? `${maxHeight}px` : '70dvh',","maxHeight: '70dvh',"]
+    ]
+  },
+  "302": {
+    "reason": "Always expand active projects after a manual collapse",
+    "edits": [
+      ["apps/desktop/src/components/workspace/ProjectTree.tsx","if (hasUserToggled && expandedProjects !== null) {","if (false && expandedProjects !== null) {"]
+    ]
+  },
+  "306": {
+    "reason": "Restore a scroll affordance shown only while hovering",
+    "edits": [
+      ["apps/desktop/src/components/workspace/EnvironmentPicker.tsx","type=\"always\"\n        data-ccem-composer-environment-scroll","type=\"hover\"\n        data-ccem-composer-environment-scroll"]
+    ]
+  },
+  "307": {
+    "reason": "Move the temporary group outside the main scroll area and reserve a separate bottom section",
+    "edits": [
+      ["apps/desktop/src/components/workspace/ProjectTreeSections.tsx","      <ScrollArea className=\"flex-1 min-h-0 py-1\">",""],
+      ["apps/desktop/src/components/workspace/ProjectTreeSections.tsx","          <>\n            {isRecentMode ?","          <>\n            <ScrollArea className=\"flex-1 min-h-0 py-1\">\n            {isRecentMode ?"],
+      ["apps/desktop/src/components/workspace/ProjectTreeSections.tsx","            {groupNodes.length > 0 && (","            </ScrollArea>\n            {groupNodes.length > 0 && ("],
+      ["apps/desktop/src/components/workspace/ProjectTreeSections.tsx","      </ScrollArea>\n    </>","    </>"]
+    ],
+    "title": "active temporary tasks scroll with the other project rows and remain selectable",
+    "file": "apps/desktop/test/layout-regressions.browser.mjs"
+  },
+  "336": {
+    "reason": "Revert the context ring to click-only opening",
+    "edits": [
+      ["apps/desktop/src/components/workspace/ContextWindowIndicator.tsx","if (next) {\n      setOpen(true);","if (next) {\n      return;"]
+    ]
+  },
+  "338": {
+    "reason": "Place saved routing profiles below bindings even on a wide display",
+    "edits": [
+      ["apps/desktop/src/components/EnvironmentsRouterRules.tsx","grid items-start gap-x-6 gap-y-5 xl:grid-cols-[minmax(0,2fr)_minmax(320px,1fr)]","space-y-5"]
+    ],
+    "title": "router profiles sit beside default bindings on wide windows and remain editable after resize",
+    "file": "apps/desktop/test/layout-regressions.browser.mjs"
+  },
+  "350": {
+    "reason": "Read the displayed selection with its synthetic paragraph boundary instead of the raw DOM quote",
+    "edits": [
+      ["apps/desktop/src/components/workspace/WorkspaceAnnotations.tsx","normalizeWorkspaceSelection(domTextBetween(root, anchor) ?? '')","normalizeWorkspaceSelection(rawText)"]
+    ],
+    "title": "a selection across paragraphs saves the DOM quote and leaves the top line uncovered"
+  },
+  "415": {
+    "reason": "Clip the nested effort menu in the parent popup",
+    "edits": [
+      ["apps/desktop/src/components/workspace/ComposerControls.tsx","w-[340px] flex-col overflow-visible p-0","w-[340px] flex-col overflow-hidden p-0"]
+    ]
+  },
+  "419": {
+    "reason": "Leave plan exits expanded regardless of the collapsed prompt set",
+    "edits": [
+      ["apps/desktop/src/components/workspace/WorkspaceNativeSessionView.tsx","const isCollapsed = isPlanExitPrompt && collapsedPromptIds.has(promptOccurrenceId);","const isCollapsed = false;"]
+    ]
+  },
+  "434": {
+    "reason": "Stop refreshing the candidate rectangle from the selection range after reflow",
+    "edits": [
+      ["apps/desktop/src/components/workspace/WorkspaceAnnotations.tsx","candidateRangeRef.current = range.cloneRange();","",2]
+    ],
+    "title": "an unsaved annotation follows its words when a pane narrows"
+  },
+  "479": {
+    "reason": "Restore the scrollable attention wrapper around a separately scrolling list",
+    "edits": [
+      ["apps/desktop/src/components/workspace/WorkspaceSessionComposer.tsx","flex max-h-[min(45vh,400px)] flex-col gap-1","max-h-[min(35vh,280px)] space-y-1 overflow-y-auto overscroll-contain"],
+      ["apps/desktop/src/components/workspace/WorkspaceSessionComposer.tsx","className=\"max-h-[min(35vh,280px)]\"","className=\"max-h-[min(45vh,400px)]\""]
+    ]
+  },
+  "480": {
+    "reason": "Restore the shared dock height cap and clip the interruption panel before its actions",
+    "edits": [
+      ["apps/desktop/src/components/workspace/WorkspaceSessionComposer.tsx","flex max-h-[min(45vh,400px)] flex-col gap-1","max-h-[min(35vh,280px)] space-y-1 overflow-hidden overscroll-contain"],
+      ["apps/desktop/src/components/workspace/WorkspaceSessionComposer.tsx","workspace-attention-scroll min-h-0 flex-1 overflow-y-auto overscroll-contain","workspace-attention-scroll max-h-[min(35vh,280px)] overflow-y-auto overscroll-contain"]
+    ]
+  },
+  "484": {
+    "reason": "Restore horizontal scrollbars on the annotation editor textareas",
+    "edits": [
+      ["apps/desktop/src/components/workspace/WorkspaceAnnotations.tsx","resize-none overflow-x-hidden rounded","resize-none rounded",3]
+    ]
+  },
+  "494": {
+    "reason": "Use the original above-selection clamping when no room remains above the line",
+    "edits": [
+      ["apps/desktop/src/components/workspace/WorkspaceAnnotations.tsx","colorTop: colorPosition.top,","colorTop: Math.max(12, firstRect.top - 44),",2],
+      ["apps/desktop/src/components/workspace/WorkspaceAnnotations.tsx","colorLeft: colorPosition.left,","colorLeft: Math.max(70, Math.min(window.innerWidth - 70, firstRect.left + firstRect.width / 2)) - 65,",2]
+    ],
+    "title": "a selection across paragraphs saves the DOM quote and leaves the top line uncovered"
+  },
+  "495": {
+    "reason": "Use global text offsets where a node index is required for a multi-node quote",
+    "edits": [
+      ["apps/desktop/src/components/workspace/workspaceAnnotationAnchors.ts","indicesByNode.set(node, nodes.length);","indicesByNode.set(node, total);"]
+    ]
+  },
+  "497": {
+    "reason": "Restore the removed WebKit paint-skipping rule when remounting the project list",
+    "edits": [
+      ["apps/desktop/src/components/workspace/ProjectTreeSections.tsx","// after the sidebar reopens. Rows are already paginated; paint groups eagerly.\n        className=\"mt-1 first:mt-0\"","// after the sidebar reopens. Rows are already paginated; paint groups eagerly.\n        className=\"mt-1 first:mt-0 [content-visibility:auto] [contain-intrinsic-size:44px]\""]
+    ]
+  },
+  "498": {
+    "reason": "Subscribe to the window while native events target the child webview",
+    "edits": [
+      ["apps/desktop/src/components/workspace/WorkspaceSessionComposer.tsx","import { getCurrentWebview } from '@tauri-apps/api/webview';","import { getCurrentWindow } from '@tauri-apps/api/window';"],
+      ["apps/desktop/src/components/workspace/WorkspaceSessionComposer.tsx","void getCurrentWebview()","void getCurrentWindow()"]
+    ]
+  },
+  "506": {
+    "reason": "Remove the Radix available-height ceiling on the model menu",
+    "edits": [
+      ["apps/desktop/src/components/workspace/ComposerControls.tsx","flex max-h-[min(480px,var(--radix-dropdown-menu-content-available-height))] w-[340px] flex-col","flex w-[340px] flex-col"]
+    ]
+  },
+  "507": {
+    "reason": "Let singleton and grouped environment rows use different block sizes",
+    "edits": [
+      ["apps/desktop/src/components/workspace/EnvironmentPicker.tsx","'h-8 gap-1.5 px-2 text-[13px] leading-none text-foreground/90',","only ? 'py-1 gap-1.5 px-2 text-[13px] leading-none' : 'h-8 gap-1.5 px-2 text-[13px] leading-none text-foreground/90',"]
+    ]
+  },
+  "508": {
+    "reason": "Ignore the border and padding while measuring the environment submenu",
+    "edits": [
+      ["apps/desktop/src/components/workspace/EnvironmentPicker.tsx","const height = inner.offsetHeight + chrome;","const height = inner.offsetHeight;"]
+    ]
+  },
+  "509": {
+    "reason": "Recover the negative leading margin and half-step gap",
+    "edits": [
+      ["apps/desktop/src/components/workspace/WorkspaceStatusStrip.tsx","className=\"mr-1 flex shrink-0 items-center\"","className=\"-ml-1 mr-1 flex shrink-0 items-center gap-0.5\""]
+    ]
+  },
+  "510": {
+    "reason": "Recover the previous 4px gap",
+    "edits": [
+      ["apps/desktop/src/components/workspace/WorkspaceStatusStrip.tsx","className=\"mr-1 flex shrink-0 items-center\"","className=\"mr-1 flex shrink-0 items-center gap-1\""]
+    ]
+  },
+  "513": {
+    "reason": "Lose the started confirmation in the action button when the child appears",
+    "edits": [
+      ["apps/desktop/src/components/workspace/WorkspaceNextStepsCard.tsx","{justStartedId === id ? t('workspace.nextStepStarted') : t('workspace.nextStepOpen')}","{t('workspace.nextStepOpen')}"]
+    ]
+  },
+  "520": {
+    "reason": "Use viewport width for compactness instead of the space left inside the toolbar",
+    "edits": [
+      ["apps/desktop/src/components/workspace/WorkspaceStatusStrip.tsx","const width = stripWidth ?? Number.POSITIVE_INFINITY;","const width = window.innerWidth;"]
+    ]
+  },
+  "537": {
+    "reason": "Collapse the narrow model selector to the same icon-only width as the engine",
+    "edits": [
+      ["apps/desktop/src/components/workspace/ComposerControls.tsx","flex h-8 min-w-0 max-w-full items-center gap-1.5 rounded-xl px-2.5 text-[12px] text-foreground","flex h-8 w-8 overflow-hidden min-w-0 max-w-full items-center gap-1.5 rounded-xl px-2.5 text-[12px] text-foreground"]
+    ]
+  },
+  "538": {
+    "reason": "Restore unbroken Markdown paragraphs and let long tokens dictate the intrinsic width",
+    "edits": [
+      ["apps/desktop/src/components/history/MarkdownRenderer.tsx","<p className=\"break-words text-[14px] leading-[1.75] mb-3 last:mb-0\">{wrapLongTokens(children)}</p>","<p className=\"text-[14px] leading-[1.75] mb-3 last:mb-0\">{children}</p>"]
+    ]
+  },
+  "540": {
+    "reason": "Replace rem scaling with the old CSS zoom behavior",
+    "edits": [
+      ["apps/desktop/src/hooks/useZoom.ts","root.style.fontSize = `${roundZoom(BASE_ROOT_FONT_SIZE_PX * value)}px`;","root.style.zoom = String(value);"]
+    ]
+  },
+  "541": {
+    "reason": "Restore the previous 28pt overlay origin",
+    "edits": [
+      ["apps/desktop/src-tauri/tauri.conf.json","\"y\": 26","\"y\": 28"]
+    ]
+  },
+  "573": {
+    "reason": "Remove space for shadows at the scroller end",
+    "edits": [
+      ["apps/desktop/src/components/workspace/WorkspaceStatusStrip.tsx","h-full pr-4 overflow-x-auto","h-full overflow-x-auto"]
+    ]
+  },
+  "578": {
+    "reason": "Remove the two light button color rules added for the session confirmation",
+    "edits": [
+      ["apps/desktop/src/index.css",".light .glass-btn-destructive {\n  background: hsl(var(--destructive) / 0.75);\n}\n.light .glass-btn-destructive:hover {\n  background: hsl(var(--destructive) / 0.85);\n}",""]
+    ],
+    "title": "the session close confirmation adapts to light glass and cancel leaves the session running",
+    "file": "apps/desktop/test/layout-regressions.browser.mjs"
+  },
+  "587": {
+    "reason": "Offer dismissal for running tasks as well as completed tasks",
+    "edits": [
+      ["apps/desktop/src/components/workspace/WorkspaceBackgroundTasksPopover.tsx","const showDismiss = !hasActive && Boolean(onDismiss);","const showDismiss = Boolean(onDismiss);"]
+    ]
+  }
+}

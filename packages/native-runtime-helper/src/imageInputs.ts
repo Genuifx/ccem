@@ -1,6 +1,7 @@
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
+import type { UserInput } from '@openai/codex-sdk';
 
 const MAX_SINGLE_IMAGE_BYTES = 30 * 1024 * 1024; // 30 MB
 const MAX_TOTAL_IMAGE_BYTES = 300 * 1024 * 1024; // 300 MB
@@ -21,7 +22,7 @@ export interface TextPart {
 export type ContentPart = TextPart | PromptImagePart;
 
 export interface LocalImageInputs {
-  inputs: Array<{ type: string; text?: string; path?: string }>;
+  inputs: UserInput[];
   tempFiles: string[];
 }
 
@@ -35,7 +36,7 @@ export function createLocalImageInputs(parts: ContentPart[]): LocalImageInputs {
   const tempDir = path.join(os.tmpdir(), 'ccem-images');
   fs.mkdirSync(tempDir, { recursive: true });
 
-  const inputs: Array<{ type: string; text?: string; path?: string }> = [];
+  const inputs: UserInput[] = [];
   const tempFiles: string[] = [];
   let totalSize = 0;
 

@@ -10,6 +10,15 @@ host = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(host)
 
 class GatewayHostTest(unittest.TestCase):
+    def test_conversation_help_explains_the_host_and_only_available_commands(self):
+        for native in (False, True):
+            with self.subTest(native=native):
+                help_text = host._conversation_module.conversation_help(native)
+                for term in ("Hermes", "CCEM", "/new", "/reset"):
+                    self.assertIn(term, help_text)
+                self.assertEqual("/skills" in help_text, native)
+                self.assertEqual("/stop" in help_text, native)
+
     def test_mobile_confirmation_copy_normalizes_only_a_whole_control_reply(self):
         challenge = "0123456789abcdef" * 3
         for prefix in ("/ccem", "!ccem"):

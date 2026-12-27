@@ -344,6 +344,13 @@ fn check_ccem_launch_support() -> bool {
 }
 
 fn binary_exists(path: &std::path::Path) -> bool {
+    // GUI fixtures must never execute a globally installed CLI as a probe.
+    #[cfg(all(test, target_os = "macos"))]
+    if let Some(root) = std::env::var_os(crate::launch_regression_tests::GUI_HOME) {
+        if !path.starts_with(root) {
+            return false;
+        }
+    }
     path.exists() && path.is_file()
 }
 
@@ -3046,10 +3053,23 @@ mod tests {
         let secret_json =
             "{\"provider\":{\"anthropic\":{\"options\":{\"apiKey\":\"sk-test-LEAK-CANARY\"}}}}";
 
-        let path = write_opencode_secret_env_file(&session_id, secret_json)
-            .expect("secret env file should be written");
-        // Ensure the test file is removed even if an assert below panics.
-        let _cleanup = RemoveOnDrop(Some(path.clone()));
+        // Exercise the same split and command construction as the launcher.
+        // Testing the file writer alone misses a config exported inline.
+        let env = HashMap::from([
+            (OPENCODE_CONFIG_CONTENT_KEY.to_owned(), secret_json.to_owned()),
+            ("CCEM_TEST_LABEL".to_owned(), "public-marker".to_owned()),
+        ]);
+        let (remaining, secret_file) =
+            split_opencode_secret_env(env, &session_id).expect("split launch environment");
+        let _cleanup = RemoveOnDrop(secret_file.as_deref().map(PathBuf::from));
+        let command =
+            build_opencode_shell_command(&remaining, "/tmp", &session_id, None, secret_file.as_deref());
+        assert!(!command.contains("sk-test-LEAK-CANARY"), "OpenCode config leaked into launch arguments");
+        assert!(command.contains("public-marker"), "ordinary exports should remain available");
+        assert!(!remaining.contains_key(OPENCODE_CONFIG_CONTENT_KEY));
+        let file = secret_file.expect("secret env file should be written");
+        assert!(command.contains(&file), "the launch must use the protected file");
+        let path = PathBuf::from(file);
 
         let on_disk = std::fs::read_to_string(&path).expect("file should be readable by owner");
         assert!(

@@ -1,6 +1,6 @@
 import { useCallback, useState } from 'react';
 import { parsePairingLink, type PairingOffer } from '@ccem/relay-protocol';
-import { QrCodeIcon } from '@hugeicons/core-free-icons';
+import QrCodeIcon from '@hugeicons/core-free-icons/QrCodeIcon';
 import { Button } from '../components/ui/button';
 import { Input } from '../components/ui/input';
 import { Icon } from '../components/Icon';

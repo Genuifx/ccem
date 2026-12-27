@@ -1,0 +1,6 @@
+# Wry can panic while the page URL is unavailable. Browser state already
+# tracks validated navigation metadata without a synchronous native URL read.
+disallowed-methods = [
+    { path = "tauri::Webview::url", reason = "use the browser's navigation metadata" },
+    { path = "tauri::WebviewWindow::url", reason = "use the browser's navigation metadata" },
+]

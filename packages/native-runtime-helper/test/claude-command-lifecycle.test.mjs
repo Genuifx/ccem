@@ -1025,18 +1025,15 @@ test('FullLifecycle normal completion projects turn_completed with the assistant
     initial_prompt: 'turn with a fork anchor',
   });
 
-  await waitForOutput(session, (output) => output.type === 'event'
+  const first = await waitForOutput(session, (output) => output.type === 'event'
     && output.payload?.type === 'lifecycle'
-    && output.payload.stage === 'turn_completed'
-    && output.payload.assistant_message_uuid === 'assistant-anchor-1', [
-    'turn_completed with assistant_message_uuid',
-    'the desktop transcript needs the provider uuid to offer the per-turn fork anchor',
-  ].join(': '));
+    && output.payload.stage === 'turn_completed', 'first turn_completed');
+  assert.equal(first.payload.assistant_message_uuid, 'assistant-anchor-1');
 
   send(session, { type: 'prompt', text: 'second turn keeps anchors per turn', command_id: 'anchor-two' });
-  await waitForOutput(session, (output) => output.type === 'event'
+  const second = await waitForOutput(session, (output) => output.type === 'event'
     && output.payload?.type === 'lifecycle'
     && output.payload.stage === 'turn_completed'
-    && output.payload.assistant_message_uuid === 'assistant-anchor-2'
     && output.payload.command_id === 'anchor-two', 'second turn_completed anchors its own uuid');
+  assert.equal(second.payload.assistant_message_uuid, 'assistant-anchor-2');
 });

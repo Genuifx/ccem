@@ -391,9 +391,7 @@ test('composition end moves committed text out of the trailing-newline sentinel'
   promptArea.endComposition('第二行');
 
   assert.equal(promptArea.getPlainText(), `${firstLine}\n第二行`);
-  assert.equal(
-    promptArea.editor.querySelector('[data-sentinel="true"]'),
-    null,
+  assert.ok(promptArea.editor.querySelector('[data-sentinel="true"]') === null,
     'committed IME text must not remain inside the internal sentinel',
   );
   assert.equal(promptArea.editor.lastChild.nodeType, Node.TEXT_NODE);
@@ -404,7 +402,7 @@ test('composition end moves committed text out of the trailing-newline sentinel'
   );
 
   const selection = window.getSelection();
-  assert.equal(selection.anchorNode, promptArea.editor.lastChild);
+  assert.ok(selection.anchorNode === promptArea.editor.lastChild);
   assert.equal(selection.anchorOffset, '第二行'.length);
 });
 

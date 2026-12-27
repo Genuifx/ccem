@@ -1,0 +1,11 @@
+id	commit	path	check_or_reason	subject
+596	cb287f2aa93a57bf72c891ed25de33ead78eddba	-	Menu bar redesign and removal of the unused usage menu item	feat(desktop): rebuild the menu bar panel natively
+597	2e0f709582adc93746057b019127a335640ad7bd	-	Windows tray migration	feat(desktop): give Windows the new tray panel
+598	cd84d795ea7d9acefa7606b387c5c1511426c3a9	-	Three CI test portability repairs	test: stop three suites depending on the machine they run on
+599	89dc1b10c29647eb6916f85a6335e579222487ba	apps/desktop/src-tauri/src/pet_native.rs	a_finished_turn_is_done_not_running	feat(desktop): rebuild the desktop cat natively on macOS
+600	92e350fb258a98cf6ca2ded082225785f3fc2b6b	-	Desktop pet appearance and illustration corrections	feat(desktop): let the desktop pet change its looks
+601	b2df5b0729ad1de99301bed5887f87c4b5ecf4bd	-	Platform-specific lint and build fixes for the old pet and shell tests	fix(desktop): clear the Windows lint errors and test build
+602	ddfa4cb886851eac33bc9dcb51103e3db0454718	-	Native painted pet hit masks	feat(desktop): paint the desktop pets and bend them natively
+603	bd8b9d25b59e35e6126dd836b0065bf0c79d3b32	apps/desktop/test/browser-runtime-manifest-checkout-bytes.test.mjs	Windows checkout preserves the embedded lead rules	fix(desktop): get the Rust tests through on Windows
+604	6ea8413565692d1ff0bcbf35b91ec3ef70e4c103	apps/desktop/src-tauri/src/lead/settings.rs	a_project_holds_its_subfolders_on_windows_too	fix(desktop): match sessions in Windows subfolders to the lead's project
+605	b5c35edb74119d999947e81fe2ba5139673f8479	apps/desktop/test/lead-model.test.mjs	focus projects take Windows paths, and leave a backslash alone elsewhere	fix(desktop): offer and name Windows folders in the lead's project picker

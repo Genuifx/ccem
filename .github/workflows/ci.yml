@@ -3,6 +3,11 @@ name: CI
 on:
   push:
     branches: [main, refactor, 'codex/**']
+    # The isolated evidence workflow has its own runners. Do not rebuild
+    # all three installers on every audit-only experiment. PRs still run CI.
+    paths-ignore:
+      - 'scripts/ci/evidence/**'
+      - '.github/workflows/regression-evidence.yml'
   pull_request:
     branches: [main]
 
@@ -33,6 +38,7 @@ jobs:
   test:
     name: Test & Build (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
@@ -59,7 +65,7 @@ jobs:
           python-version: '3.11'
 
       - name: Install dependencies
-        run: pnpm install
+        run: pnpm install --frozen-lockfile
 
       - name: Install tmux integration-test dependency
         if: runner.os == 'macOS'
@@ -78,7 +84,7 @@ jobs:
 
       - name: Run tests
         # Collect downstream platform failures in the same run; any failure still fails this step.
-        run: pnpm -r --no-bail test:run
+        run: pnpm -r --workspace-concurrency=2 --no-bail test:run
 
       - name: Build all packages
         run: pnpm -r build
@@ -95,14 +101,18 @@ jobs:
           CCEM_REQUIRE_TMUX_TESTS: ${{ runner.os == 'macOS' && '1' || '0' }}
         run: node scripts/ci/run-rust-tests.mjs apps/desktop/src-tauri
 
+      - name: Verify the Windows library test manifest
+        if: runner.os == 'Windows'
+        run: python -B scripts/ci/check-windows-harness.py
+
   desktop-bundle-smoke:
     name: Desktop Bundle Smoke (${{ matrix.target }})
     needs:
       - production-audit
       - test
+      - regression-checks
     runs-on: ${{ matrix.platform }}
     timeout-minutes: 45
-    if: ${{ needs.production-audit.result == 'success' && needs.test.result == 'success' }}
     strategy:
       fail-fast: false
       matrix:
@@ -142,7 +152,7 @@ jobs:
           key: desktop-bundle-smoke-${{ matrix.target }}
 
       - name: Install dependencies
-        run: pnpm install
+        run: pnpm install --frozen-lockfile
 
       - name: Build core package
         run: pnpm --filter @ccem/core build
@@ -198,74 +208,63 @@ jobs:
           path: apps/desktop/src-tauri/target/${{ matrix.target }}/release/bundle/nsis/*.exe
           if-no-files-found: error
 
-  i18n-check:
-    name: i18n Key Consistency
+  regression-checks:
+    name: Regression checks
     runs-on: ubuntu-latest
-
+    timeout-minutes: 15
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
 
-      - name: Setup Node.js
-        uses: actions/setup-node@v6
+      - uses: pnpm/action-setup@v6
+
+      - uses: actions/setup-node@v6
         with:
           node-version: '22'
+          cache: pnpm
 
-      - name: Check i18n key consistency
+      - id: dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Set up Python for offline Hermes tests
+        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.11'
+
+      - name: Validate the historical ledger and scoring rules without replay
+        env:
+          LANE: plan
+        run: python3 -B scripts/ci/evidence/test_aggregate.py
+
+      - name: Types, lint, IPC, translations, release and bundled CLI contracts
+        run: pnpm check:regressions
+
+      - name: Exercise offline Hermes gateway and onboarding contracts
+        if: ${{ !cancelled() && steps.dependencies.outcome == 'success' }}
+        run: pnpm test:gateway
+
+      - name: Install test browser
+        id: browser
+        if: ${{ !cancelled() && steps.dependencies.outcome == 'success' }}
+        run: pnpm --filter @ccem/desktop exec playwright install --with-deps chromium
+
+      - name: Exercise desktop interactions and layout in Chromium
+        if: ${{ !cancelled() && steps.browser.outcome == 'success' }}
+        run: pnpm test:browser
+
+      - name: Check for stale checked-in helper bundles
+        if: ${{ !cancelled() && steps.dependencies.outcome == 'success' }}
         run: |
-          node -e "
-          const fs = require('fs');
-          const path = require('path');
-
-          const zhPath = 'apps/desktop/src/locales/zh.json';
-          const enPath = 'apps/desktop/src/locales/en.json';
-
-          if (!fs.existsSync(zhPath) || !fs.existsSync(enPath)) {
-            console.log('⚠️  Locale files not found, skipping check');
-            process.exit(0);
-          }
-
-          const zh = JSON.parse(fs.readFileSync(zhPath, 'utf8'));
-          const en = JSON.parse(fs.readFileSync(enPath, 'utf8'));
-
-          function flattenKeys(obj, prefix = '') {
-            let keys = [];
-            for (const [key, value] of Object.entries(obj)) {
-              const fullKey = prefix ? \`\${prefix}.\${key}\` : key;
-              if (typeof value === 'object' && value !== null && !Array.isArray(value)) {
-                keys = keys.concat(flattenKeys(value, fullKey));
-              } else {
-                keys.push(fullKey);
-              }
-            }
-            return keys;
-          }
-
-          const zhKeys = new Set(flattenKeys(zh));
-          const enKeys = new Set(flattenKeys(en));
-
-          const missingInEn = [...zhKeys].filter(k => !enKeys.has(k));
-          const missingInZh = [...enKeys].filter(k => !zhKeys.has(k));
-
-          let hasError = false;
-
-          if (missingInEn.length > 0) {
-            console.error('❌ Keys missing in en.json:');
-            missingInEn.forEach(k => console.error('  - ' + k));
-            hasError = true;
-          }
-
-          if (missingInZh.length > 0) {
-            console.error('❌ Keys missing in zh.json:');
-            missingInZh.forEach(k => console.error('  - ' + k));
-            hasError = true;
-          }
-
-          if (!hasError) {
-            console.log('✅ i18n keys are consistent');
-          } else {
-            process.exit(1);
-          }
-          "
+          node apps/desktop/scripts/prepare-native-runtime-sidecar.mjs
+          cd apps/desktop/src-tauri/resources
+          # A missing tracked bundle would otherwise be regenerated as an
+          # untracked file and silently pass git diff.
+          git ls-files --error-unmatch -- native-runtime-helper.mjs \
+            dsh-history/package.json dsh-history/lib/dsh-history-helper.mjs
+          git diff --exit-code --stat HEAD -- native-runtime-helper.mjs dsh-history/
 
   file-size-check:
     name: File Size Check

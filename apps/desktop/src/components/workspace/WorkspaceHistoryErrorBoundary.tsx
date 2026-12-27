@@ -16,13 +16,13 @@ export class WorkspaceHistoryErrorBoundary extends Component<
   WorkspaceHistoryErrorBoundaryProps,
   WorkspaceHistoryErrorBoundaryState
 > {
-  state: WorkspaceHistoryErrorBoundaryState = { hasError: false };
+  override state: WorkspaceHistoryErrorBoundaryState = { hasError: false };
 
   static getDerivedStateFromError(): WorkspaceHistoryErrorBoundaryState {
     return { hasError: true };
   }
 
-  componentDidCatch(error: Error, info: ErrorInfo) {
+  override componentDidCatch(error: Error, info: ErrorInfo) {
     console.error('Failed to render workspace history transcript:', error, info);
   }
 
@@ -30,7 +30,7 @@ export class WorkspaceHistoryErrorBoundary extends Component<
     this.setState({ hasError: false });
   };
 
-  render() {
+  override render() {
     if (this.state.hasError) {
       return (
         <div className="flex min-h-0 flex-1 items-center justify-center px-6 py-10">

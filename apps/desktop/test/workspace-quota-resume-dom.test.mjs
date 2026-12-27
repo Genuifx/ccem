@@ -69,7 +69,7 @@ test('quota card toggles the current incident and preserves the choice on reopen
     await window.toggle();
     assert.equal(checkbox()?.checked, false);
     await window.show('other');
-    assert.equal(checkbox(), null);
+    assert.ok(checkbox() === null);
     await window.show('waiting');
     assert.equal(checkbox()?.checked, false);
     await window.toggle();

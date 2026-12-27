@@ -728,9 +728,7 @@ test('native queued prompt renders in the dock before and outside the composer c
     item.querySelector('[aria-label="workspace.composerRemoveQueued"]'),
     'pending backend-owned queue rows must expose the safe cancel action',
   );
-  assert.equal(
-    queue.querySelector('button:not([aria-label="workspace.composerRemoveQueued"])'),
-    null,
+  assert.ok(queue.querySelector('button:not([aria-label="workspace.composerRemoveQueued"])') === null,
     'backend-owned queue rows must not expose the legacy flush action',
   );
 });
@@ -746,9 +744,7 @@ test('mixed native and legacy queues expose no misleading list-wide flush action
     rows.map((row) => row.getAttribute('data-ccem-composer-queued-message')),
     ['native-first', 'legacy-second'],
   );
-  assert.equal(
-    queue.querySelector('button:not([aria-label="workspace.composerRemoveQueued"])'),
-    null,
+  assert.ok(queue.querySelector('button:not([aria-label="workspace.composerRemoveQueued"])') === null,
     'mixed queues must not expose a list-wide flush action that only flushes legacy rows',
   );
 });
@@ -1178,7 +1174,7 @@ test('accepted attention reply keeps new draft and cannot become retryable on re
   assert.equal(mounted.state.result, true);
   assert.equal(mounted.text(), 'new pending feedback');
   assert.equal(mounted.state.optimistic.length, 1);
-  assert.equal(container.querySelector('[data-composer-rejected-draft]'), null);
+  assert.ok(container.querySelector('[data-composer-rejected-draft]') === null);
   mounted.unmount();
 });
 
@@ -1232,6 +1228,8 @@ test('independent acceptance: ACK does not leave visible image chips with no cor
   const mounted = harness.mountFailure(container, true);
   t.after(() => { mounted.unmount(); restore(); });
   await mounted.pasteImage('submitted-A.png');
+  assert.equal(container.querySelectorAll('button[aria-label="workspace.composerRemoveAttachment"]').length, 1,
+    'the pasted image must be ready before submitting');
   await mounted.submit();
   const originalImage = mounted.state.payloads[0].attachments[0];
   mounted.appendText(' follow-up B about this image');
@@ -1286,7 +1284,7 @@ for (const limit of ['count', 'chars']) {
     mounted.state.removeAnnotation(extraId);
     mounted.recover();
     assert.equal(container.querySelectorAll('[data-composer-rejected-draft]').length, 0);
-    assert.equal(container.querySelector('[role="alert"]'), null);
+    assert.ok(container.querySelector('[role="alert"]') === null);
     assert.ok(mounted.state.annotations.pendingAnnotations.some(a => a.id === editedId && a.note.startsWith('N')));
     assert.ok(mounted.state.annotations.pendingAnnotations.some(a => a.note === (limit === 'count' ? 'original 0' : 'o'.repeat(1000))));
     assert.match(mounted.text(), /current B/);
@@ -1319,6 +1317,10 @@ test('same-tick structured submission recovers its image chip and exact appended
   await mounted.pasteImage('A.png');
   await mounted.appendAndSubmitSameTick('EXACT_SAME_TICK');
   const first = mounted.state.payloads[0];
+  assert.ok(first, 'a pasted image and fresh input submit together');
+  assert.match(first.text, /EXACT_SAME_TICK/);
+  assert.equal(first.attachments.length, 1);
+  assert.ok(first.text.includes(first.attachments[0].placeholder));
   mounted.typeText('NEW B');
   await mounted.reject();
   mounted.recover();
@@ -1523,14 +1525,14 @@ test('unreadable skill read failure shows a persistent inline error strip with r
   assert.match(strip.textContent, /composerSkillReadErrorHint/);
   assert.match(strip.textContent, /qa-review/, 'failing skill identity uses the skill directory name');
   await mounted.click('[data-composer-skill-read-error] [aria-label="common.close"]');
-  assert.equal(container.querySelector('[data-composer-skill-read-error]'), null, 'dismiss removes the strip');
+  assert.ok(container.querySelector('[data-composer-skill-read-error]') === null, 'dismiss removes the strip');
 
   // Retry: the same draft resubmits, and a now-readable skill reaches admission
   // while the strip is cleared by the new submit attempt.
   globalThis.__acceptanceInvoke = () => [];
   mounted.typeText(original);
   await mounted.submit();
-  assert.equal(container.querySelector('[data-composer-skill-read-error]'), null, 'a fresh submit attempt clears the stale strip');
+  assert.ok(container.querySelector('[data-composer-skill-read-error]') === null, 'a fresh submit attempt clears the stale strip');
   assert.equal(mounted.state.calls, 1, 'retry path reaches admission once the skill reads');
   await mounted.resolve();
 });
@@ -1723,7 +1725,7 @@ for (const scenario of [
     assert.match(mounted.text(), /saved context/);
     assert.equal(container.querySelectorAll('[data-composer-rejected-draft]').length, 0);
     assert.equal(harness.recoveryCounts().uncertain, 1);
-    assert.equal(harness.recoveryDraft(key), null);
+    assert.ok(harness.recoveryDraft(key) === null);
     mounted.unmount();
     const remounted = harness.mountFailure(container, Boolean(scenario.processing), scenario.interactiveKind, null, route);
     assert.equal(remounted.text(), '');
@@ -1753,7 +1755,7 @@ for (const launch of ['compose', 'history', 'split-history', 'split-ended']) {
       assert.equal(harness.recoveryDraft(key).text, 'keep this task until runtime is ready');
       assert.equal(harness.recoveryCounts().uncertain, 0);
       assert.equal(mounted.state.calls, 1, 'opening setup does not resend the prompt');
-      assert.equal(mounted.state.panes, undefined, 'rejected submission does not replace a split pane');
+      assert.ok(mounted.state.panes === undefined, 'rejected submission does not replace a split pane');
       assert.match(mounted.text(), /keep this task until runtime is ready/);
     });
   }
@@ -1829,9 +1831,9 @@ for (const launch of ['split-history', 'split-ended']) {
       await mounted.submit();
       await mounted.resolve({ runtime_id: 'resumed-runtime' });
       assert.equal(mounted.state.result, true);
-      assert.equal(mounted.state.runtimeRequired, undefined);
+      assert.ok(mounted.state.runtimeRequired === undefined);
       assert.deepEqual(mounted.state.errors, []);
-      assert.equal(harness.recoveryDraft(key), null);
+      assert.ok(harness.recoveryDraft(key) === null);
       assert.equal(harness.recoveryCounts().uncertain, 0);
       assert.equal(mounted.state.calls, 1);
       assert.equal(mounted.text(), '');

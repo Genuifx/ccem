@@ -399,12 +399,12 @@ test('paired userName, local folder picker, revision-preserving route update, an
   assert.equal(updateCall.args.payload.generation, 1);
   assert.equal(updateCall.args.payload.revision, 0);
   assert.deepEqual(updateCall.args.payload.workspaces, ['/projects/alpha', '/Users/wzt/CustomRepo']);
-  assert.equal(drawer.querySelector('[data-hermes-route-editor]'), null, 'editor closes cleanly when revision increments');
+  assert.ok(drawer.querySelector('[data-hermes-route-editor]') === null, 'editor closes cleanly when revision increments');
 
   // Remove disabled zombie route
   await click(drawer.querySelector('[data-hermes-remove-route="route-disabled"]'));
   assert.ok(invokeCalls.some((c) => c.name === 'hermes_action' && c.args.action === 'removeRoute' && c.args.payload.id === 'route-disabled'));
-  assert.equal(drawer.querySelector('[data-hermes-route="route-disabled"]'), null);
+  assert.ok(drawer.querySelector('[data-hermes-route="route-disabled"]') === null);
 });
 
 test('activity feed renders session title, bot label, message preview, and retryDelivery action', async () => {
@@ -531,7 +531,7 @@ test('workspace transcript marks remote Hermes user prompts with fromHermes prov
   ]);
   assert.equal(messages.length, 2);
   assert.equal(messages[0].fromHermes, true);
-  assert.equal(messages[1].fromHermes, undefined);
+  assert.ok(messages[1].fromHermes === undefined);
 });
 
 test('route access defaults to direct execution without confirmation and allows optional confirmation opt-in', async () => {
@@ -640,7 +640,7 @@ test('bot identity surfaces real avatar, bot name, handle, 1-click chat entry li
 
   // WeCom card rejects SVG data URL, and falls back to the platform icon
   const wecomCard = mountPoint.querySelector('[data-hermes-connection="wecom-bot-account-02"]');
-  assert.equal(wecomCard.querySelector('[data-hermes-bot-avatar]'), null);
+  assert.ok(wecomCard.querySelector('[data-hermes-bot-avatar]') === null);
   assert.ok(wecomCard.querySelector('[data-platform-icon="wecom"]'));
 
   // Open Feishu bot drawer: verify 1-click Open Bot button & inline rename
@@ -673,6 +673,6 @@ test('bot identity surfaces real avatar, bot name, handle, 1-click chat entry li
   await flush();
   await click(mountPoint.querySelector('[data-hermes-open="wecom-bot-account-02"]'));
   const wecomDrawer = document.querySelector('[data-hermes-connection-details="wecom-bot-account-02"]');
-  assert.equal(wecomDrawer.querySelector('[data-hermes-open-bot]'), null, 'spoofed openUrl is rejected');
+  assert.ok(wecomDrawer.querySelector('[data-hermes-open-bot]') === null, 'spoofed openUrl is rejected');
   assert.match(wecomDrawer.querySelector('[data-hermes-locate-hint]').textContent, /工作台 → 智能机器人.*aib_wecom_prod_88/);
 });

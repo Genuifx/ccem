@@ -1,52 +1,45 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import { createRequire } from 'node:module';
+import { compileFunction } from 'node:vm';
+import { setImmediate as flushListeners } from 'node:timers/promises';
+import { transform } from 'esbuild';
+import { JSDOM } from 'jsdom';
+import React, { act } from 'react';
+import { createRoot } from 'react-dom/client';
 
-/**
- * Test the late-resolve cleanup pattern used by useTauriEvent hook and CronTasks.
- *
- * The race condition: if the component unmounts before listen() resolves,
- * the returned unlisten function is never called, leaking the listener.
- *
- * The fix: check a mounted flag AFTER listen() resolves. If already unmounted,
- * immediately call the cleanup function.
- */
+const { code } = await transform(await readFile(
+  new URL('../src/hooks/useTauriEvents.ts', import.meta.url), 'utf8',
+), { loader: 'ts', format: 'cjs' });
 
-function createSafeListenerSetup(mockListen) {
-  let mounted = true;
-  let unlistenFn = undefined;
-  const calls = [];
-
-  async function setup(eventName, handler) {
-    try {
-      const cleanup = await mockListen(eventName, (event) => {
-        if (mounted) handler(event.payload);
-      });
-
-      if (!mounted) {
-        cleanup();
-        calls.push('late-cleanup');
-        return;
-      }
-      unlistenFn = cleanup;
-    } catch (err) {
-      calls.push('error');
-    }
+function mountListener(mockListen) {
+  // Mount the real hook. Only the native event transport is substituted.
+  const require = createRequire(import.meta.url);
+  const module = { exports: {} };
+  const load = compileFunction(code, ['module', 'require']);
+  load(module, (id) => id === '@tauri-apps/api/event' ? { listen: mockListen } : require(id));
+  const { useTauriEvent } = module.exports;
+  function Listener({ eventName, handler }) {
+    useTauriEvent(eventName, handler);
+    return null;
   }
-
-  function start(eventName, handler) {
-    setup(eventName, handler);
-  }
-
-  function cleanup() {
-    mounted = false;
-    if (unlistenFn) {
-      unlistenFn();
-      calls.push('normal-cleanup');
-    }
-  }
-
-  return { start, cleanup, calls };
+  const root = createRoot(document.createElement('div'));
+  return {
+    start(eventName, handler) {
+      act(() => root.render(React.createElement(Listener, { eventName, handler })));
+    },
+    cleanup() {
+      act(() => root.unmount());
+    },
+  };
 }
+
+const dom = new JSDOM();
+globalThis.window = dom.window;
+globalThis.document = dom.window.document;
+globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+test.after(() => dom.window.close());
 
 test('late-resolve cleanup: listener is cleaned up when listen resolves after unmount', async () => {
   let resolveListen;
@@ -60,7 +53,7 @@ test('late-resolve cleanup: listener is cleaned up when listen resolves after un
     });
   };
 
-  const { start, cleanup } = createSafeListenerSetup(mockListen);
+  const { start, cleanup } = mountListener(mockListen);
   start('test-event', () => {});
 
   // Unmount before listen resolves
@@ -71,7 +64,7 @@ test('late-resolve cleanup: listener is cleaned up when listen resolves after un
   resolveListen();
 
   // Wait for microtask queue to process
-  await new Promise((r) => setTimeout(r, 10));
+  await flushListeners();
 
   assert.equal(unlistenCalls.length, 1, 'unlisten should be called once after late resolve');
   assert.equal(unlistenCalls[0], 'test-event', 'unlisten should be for the correct event');
@@ -86,11 +79,11 @@ test('normal cleanup: listener is cleaned up on unmount when listen already reso
     });
   };
 
-  const { start, cleanup } = createSafeListenerSetup(mockListen);
+  const { start, cleanup } = mountListener(mockListen);
   start('test-event', () => {});
 
   // Wait for listen to resolve
-  await new Promise((r) => setTimeout(r, 10));
+  await flushListeners();
 
   // Now unmount — should call normal cleanup
   cleanup();
@@ -113,7 +106,7 @@ test('handler does not fire after unmount', async () => {
     });
   };
 
-  const { start, cleanup } = createSafeListenerSetup(mockListen);
+  const { start, cleanup } = mountListener(mockListen);
   start('test-event', () => { handlerCalls++; });
 
   // Unmount
@@ -121,7 +114,7 @@ test('handler does not fire after unmount', async () => {
 
   // Resolve listen — handler should NOT fire because mounted=false
   resolveListen();
-  await new Promise((r) => setTimeout(r, 10));
+  await flushListeners();
 
   assert.equal(handlerCalls, 0, 'handler should not fire after unmount');
 });
@@ -136,36 +129,16 @@ test('multiple listeners: late-resolve cleanup handles each independently', asyn
     });
   };
 
-  // Simulate the CronTasks pattern with 3 listeners
-  let mounted = true;
-  const unsubs = [];
-
-  async function setup() {
-    for (const evt of ['cron-task-started', 'cron-task-completed', 'cron-task-failed']) {
-      const fn = await mockListen(evt, () => { if (mounted) {} });
-      if (!mounted) { fn(); return; }
-      unsubs.push(fn);
-    }
-  }
-
-  setup();
-
-  // Unmount after first listen resolves but before second resolves
-  resolvers[0](); // First listen resolves
-  await new Promise((r) => setTimeout(r, 5));
-
-  mounted = false;
-  unsubs.forEach((fn) => fn()); // Normal cleanup for first listener
-
-  // Resolve second listen — late-resolve cleanup runs, setup() returns (third never created)
+  const first = mountListener(mockListen);
+  const second = mountListener(mockListen);
+  first.start('cron-task-started', () => {});
+  second.start('cron-task-completed', () => {});
+  resolvers[0]();
+  await flushListeners();
+  second.cleanup();
   resolvers[1]();
-  await new Promise((r) => setTimeout(r, 10));
-
-  // First listener: cleaned up via normal cleanup
-  // Second listener: cleaned up via late-resolve, setup() returns early
-  // Third listener: never created (setup() returned after second)
-  assert.equal(unlistenCalls.length, 2, 'two listeners should be cleaned up');
-  assert.ok(unlistenCalls.includes('cron-task-started'));
-  assert.ok(unlistenCalls.includes('cron-task-completed'));
-  assert.equal(resolvers.length, 2, 'only two listeners were created');
+  await flushListeners();
+  assert.deepEqual(unlistenCalls, ['cron-task-completed']);
+  first.cleanup();
+  assert.deepEqual(unlistenCalls, ['cron-task-completed', 'cron-task-started']);
 });

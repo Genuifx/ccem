@@ -229,7 +229,7 @@ test('MarkdownRenderer renders mermaid fences via Pele into SVG, supports previe
     await harness.act(async () => {
       sourceBtn.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
     });
-    assert.equal(readyBlock.querySelector('[data-pele-canvas="true"]'), null, 'canvas unmounted in source view');
+    assert.ok(readyBlock.querySelector('[data-pele-canvas="true"]') === null, 'canvas unmounted in source view');
     assert.match(readyBlock.querySelector('pre code')?.textContent || '', /flowchart LR/);
 
     await harness.act(async () => {

@@ -32,6 +32,13 @@ vi.mock('conf', () => ({
   },
 }));
 
+// Import the real CLI, but don't cold-load the unrelated interactive Ink renderer.
+vi.mock('../components/index.js', () => ({
+  runSkillSelector: () => {
+    throw new Error('Desktop commands must not open the interactive skill selector');
+  },
+}));
+
 vi.mock('../desktopControl.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../desktopControl.js')>();
   return {

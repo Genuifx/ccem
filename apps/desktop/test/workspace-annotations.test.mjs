@@ -5,6 +5,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { pathToFileURL } from 'node:url';
 import { build } from 'esbuild';
+import postcss from 'postcss';
 
 const desktopDir = path.resolve(import.meta.dirname, '..');
 
@@ -97,7 +98,8 @@ test('annotation highlights use selected text boxes instead of broad layout boxe
     endOffset: lastText.data.length,
     intersectsNode: () => true,
     getClientRects() {
-      throw new Error('aggregate Range boxes include block element areas and must not be used');
+      // A multi-block range includes empty space between lines.
+      return [{ left: 0, top: 10, right: 300, bottom: 100, width: 300, height: 90 }];
     },
   };
 
@@ -383,13 +385,12 @@ test('sent annotation snapshots reject overflow instead of silently truncating m
 });
 
 test('live and history workspace paths wire transcript selections into successful composer sends', async () => {
-  const [composerSource, liveSource, historySource, detailSource, annotationSource, styleSource] = await Promise.all([
+  const [composerSource, liveSource, historySource, detailSource, annotationSource] = await Promise.all([
     fs.readFile(path.join(desktopDir, 'src', 'components', 'workspace', 'WorkspaceSessionComposer.tsx'), 'utf8'),
     fs.readFile(path.join(desktopDir, 'src', 'components', 'workspace', 'WorkspaceNativeSessionView.tsx'), 'utf8'),
     fs.readFile(path.join(desktopDir, 'src', 'pages', 'Workspace.tsx'), 'utf8'),
     fs.readFile(path.join(desktopDir, 'src', 'components', 'workspace', 'WorkspaceConversationDetail.tsx'), 'utf8'),
     fs.readFile(path.join(desktopDir, 'src', 'components', 'workspace', 'WorkspaceAnnotations.tsx'), 'utf8'),
-    fs.readFile(path.join(desktopDir, 'src', 'index.css'), 'utf8'),
   ]);
 
   assert.match(composerSource, /text = buildComposerPromptWithAnnotations\(text, promptAnnotations\)/);
@@ -420,20 +421,23 @@ test('live and history workspace paths wire transcript selections into successfu
   assert.match(annotationSource, /document\.addEventListener\('mousedown', handleMouseDown, true\)/);
   assert.match(annotationSource, /event\.shiftKey[\s\S]*'Home'[\s\S]*'PageDown'[\s\S]*\.includes\(event\.key\)/);
   assert.match(annotationSource, /event\.metaKey \|\| event\.ctrlKey/);
-  const suppressionRuleStart = styleSource.indexOf('[data-workspace-selection-highlight-active');
-  assert.ok(suppressionRuleStart >= 0, 'native selection suppression rule must exist');
-  const suppressionRuleEnd = styleSource.indexOf('}', suppressionRuleStart);
-  const suppressionRule = styleSource.slice(suppressionRuleStart, suppressionRuleEnd + 1);
-  assert.match(
-    suppressionRule,
-    /background-color:\s*transparent/,
-    'selection suppression must paint the native ::selection background transparent via the background-color longhand',
-  );
-  assert.doesNotMatch(
-    suppressionRule,
-    /background:\s*transparent/,
-    'the background shorthand is invalid in ::selection and would let the native blue selection layer show through',
-  );
+});
+
+test('annotation highlights suppress native selection using a supported paint property', async () => {
+  const css = await fs.readFile(path.join(desktopDir, 'src', 'index.css'), 'utf8');
+  const suppressions = [];
+  postcss.parse(css).walkRules(rule => {
+    const selectors = rule.selectors.filter(s =>
+      s.includes('[data-workspace-selection-highlight-active') && s.endsWith('::selection'));
+    if (!selectors.length) return;
+    // The shorthand can work in Chromium while WebKit still paints a second selection.
+    rule.walkDecls(/^background(?:-color)?$/i, decl => {
+      assert.equal(decl.prop.toLowerCase(), 'background-color', 'use the ::selection longhand');
+      if (decl.value.toLowerCase() === 'transparent') suppressions.push(...selectors);
+    });
+  });
+  assert.ok(suppressions.some(s => /\]\s*::selection$/.test(s)), 'suppress the selected text');
+  assert.ok(suppressions.some(s => /\*::selection$/.test(s)), 'suppress selections inside children');
 });
 
 test('anchored annotations never fall back to first-match quote search', async () => {

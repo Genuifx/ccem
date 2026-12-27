@@ -122,7 +122,7 @@ test('backfill status stays singular, exposes failure, and retries without hidin
     mounted.render('loading');
     assert.equal(container.querySelectorAll('[role="status"]').length, 1);
     assert.match(container.textContent, /Loading full transcript/);
-    assert.equal(container.querySelector('[role="alert"]'), null);
+    assert.ok(container.querySelector('[role="alert"]') === null);
 
     mounted.render('error');
     assert.equal(container.querySelectorAll('[role="alert"]').length, 1);
@@ -135,12 +135,12 @@ test('backfill status stays singular, exposes failure, and retries without hidin
     assert.equal(container.querySelectorAll('[role="alert"]').length, 1);
     assert.match(container.textContent, /Some earlier transcript entries are unavailable/);
     assert.match(container.querySelector('[data-testid="visible-tail"]').textContent, /latest visible/);
-    assert.equal(container.querySelector('.animate-spin'), null);
+    assert.ok(container.querySelector('.animate-spin') === null);
     mounted.click(container.querySelector('button'));
     assert.equal(retryCalls, 2);
 
     mounted.render('idle');
-    assert.equal(container.querySelector('[role="status"], [role="alert"]'), null);
+    assert.ok(container.querySelector('[role="status"], [role="alert"]') === null);
   } finally {
     mounted.unmount();
     dom.window.close();

@@ -5,8 +5,8 @@
   "type": "module",
   "scripts": {
     "build": "esbuild src/index.ts --bundle --platform=node --format=esm --target=node20 --outfile=dist/native-runtime-helper.mjs && esbuild src/dshHistory.ts --bundle --platform=node --format=esm --target=node22 --outfile=dist/dsh-history-helper.mjs --external:koffi",
-    "test": "node --test test/*.test.mjs",
-    "test:run": "pnpm build && node --test test/*.test.mjs"
+    "test": "node ../../scripts/ci/run-node-tests.mjs test/*.test.mjs",
+    "test:run": "pnpm build && node ../../scripts/ci/run-node-tests.mjs test/*.test.mjs"
   },
   "dependencies": {
     "@anthropic-ai/claude-agent-sdk": "^0.3.220",
@@ -22,6 +22,7 @@
     "zod": "^4.1.12"
   },
   "devDependencies": {
+    "@types/node": "^20.19.27",
     "esbuild": "^0.25.11",
     "typescript": "^5.9.3"
   }

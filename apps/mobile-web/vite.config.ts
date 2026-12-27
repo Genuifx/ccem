@@ -35,6 +35,9 @@ export default defineConfig({
     chunkSizeWarningLimit: 900,
   },
   test: {
+    // Preserve the individual passing cases for comparison with the historical evidence.
+    ...(process.env.GITHUB_ACTIONS === 'true' ? { reporters: ['verbose', 'github-actions'] } : {}),
+    maxWorkers: 2,
     environment: 'node',
     include: ['test/**/*.test.ts'],
   },

@@ -550,8 +550,11 @@ pnpm workspaces 单仓。**前端**：Vite、Tailwind CSS、Zustand、shadcn/ui�
 pnpm install
 pnpm --filter @ccem/core build   # 先构建 core
 pnpm run dev                     # 所有包进入开发模式
-pnpm verify                      # 完整的本地 CI 检查
+pnpm check:lint                  # 快速静态检查
+pnpm verify                      # 本地检查、构建和原生测试
 ```
+
+在仓库根目录运行 `pnpm test` 会串行测试各工作区，完成后退出。[回归检查说明](docs/ci-regressions.md)介绍了 GitHub Actions 中的浏览器和安装包验证、资源限制与历史故障覆盖情况。
 
 Desktop 开发请运行 `cd apps/desktop && pnpm tauri:dev`。开发实例的规则见 [CLAUDE.md](./CLAUDE.md)。
 

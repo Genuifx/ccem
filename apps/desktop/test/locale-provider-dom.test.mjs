@@ -61,6 +61,9 @@ async function importLocaleHarness() {
             root.render(<LocaleProvider><LocaleProbe /></LocaleProvider>);
           });
           return {
+            translate(key, params) {
+              return latestLocale.t(key, params);
+            },
             captureHydration() {
               return latestLocale.captureLanguageHydration();
             },
@@ -202,6 +205,21 @@ function deferred() {
   return { promise, resolve, reject };
 }
 
+test('the locale provider interpolates counters before and after a language change', async () => {
+  await withLocaleProbe(async ({ harness, mounted }) => {
+    await harness.flushLocaleEffects();
+    assert.equal(mounted.translate('settings.language'), '语言');
+    assert.equal(mounted.translate('environments.enabledCount', { count: 0 }), '已启用 0 个');
+    await mounted.selectLanguageAndWait('en');
+    assert.equal(mounted.translate('settings.language'), 'Language');
+    assert.equal(mounted.translate('environments.enabledCount', { count: 24 }), 'Enabled 24');
+  }, {
+    beforeMount() {
+      globalThis.__ccemLocaleInvoke = async command => command === 'get_settings' ? { language: 'zh' } : undefined;
+    },
+  });
+});
+
 test('backend language hydrates the provider and replaces the legacy cache', async () => {
   await withLocaleProbe(async ({ container, harness }) => {
     await harness.flushLocaleEffects();
@@ -212,7 +230,7 @@ test('backend language hydrates the provider and replaces the legacy cache', asy
       JSON.parse(localStorage.getItem('ccem-settings')),
       { theme: 'dark', language: 'en' },
     );
-    assert.equal(localStorage.getItem('ccem-locale'), null);
+    assert.ok(localStorage.getItem('ccem-locale') === null);
   }, {
     beforeMount() {
       localStorage.setItem('ccem-settings', JSON.stringify({ theme: 'dark', language: 'zh' }));
@@ -346,7 +364,7 @@ test('a missing backend field migrates legacy language once and only clears it a
     migrationSave.resolve();
     await harness.flushLocaleEffects();
 
-    assert.equal(localStorage.getItem('ccem-locale'), null);
+    assert.ok(localStorage.getItem('ccem-locale') === null);
     assert.equal(JSON.parse(localStorage.getItem('ccem-settings')).language, 'en');
   });
 });
@@ -364,6 +382,6 @@ test('a failed legacy migration keeps the compatibility key for the next retry',
 
     assert.equal(container.querySelector('[data-testid="language"]').textContent, 'zh');
     assert.equal(localStorage.getItem('ccem-locale'), 'en');
-    assert.equal(localStorage.getItem('ccem-settings'), null);
+    assert.ok(localStorage.getItem('ccem-settings') === null);
   });
 });

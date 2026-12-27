@@ -280,7 +280,7 @@ mod tests {
             r#"import json, sys
 from pathlib import Path
 boot = json.loads(sys.stdin.readline())
-print(json.dumps({'event':'status','payload':{'state':'running','platforms':[]}}), flush=True)
+print(json.dumps({'event':'status','payload':{'state':'running','platforms':[],'python':sys.executable}}), flush=True)
 for line in sys.stdin:
     message = json.loads(line)
     if message['method'] == 'slow':
@@ -299,6 +299,9 @@ for line in sys.stdin:
             thread::sleep(Duration::from_millis(10));
         }
         assert_eq!(process.snapshot()["state"], "running", "host must start");
+        let snapshot = process.snapshot();
+        let reported = std::fs::canonicalize(snapshot["python"].as_str().unwrap()).unwrap();
+        let expected = std::fs::canonicalize(crate::hermes_bridge::test_support::python()).unwrap();
         let pending = process.clone();
         let (done_tx, done_rx) = mpsc::sync_channel(1);
         let worker =
@@ -328,6 +331,7 @@ for line in sys.stdin:
         worker.join().unwrap();
         drop(process);
         std::fs::remove_dir_all(root).unwrap();
+        assert_eq!(reported, expected, "the gateway must use the selected Python");
     }
     #[test]
     fn frames_are_bounded_and_require_delimiters() {

@@ -29345,6 +29345,9 @@ var ClaudePluginRefresh = class {
 };
 
 // src/permissionModes.ts
+function sdkPermissionMode(mode) {
+  return mode === "manual" ? "default" : mode;
+}
 function withClaudePermissionOptions(settings, options) {
   return {
     ...settings,
@@ -54475,11 +54478,11 @@ function summarizeClaudeToolInput(toolName, input2, options) {
 function parseClaudeInteractiveToolPrompt(name, input2) {
   if (name.includes("AskUser") || name.includes("Question")) {
     const questions = Array.isArray(input2.questions) ? input2.questions.map((value) => {
-      if (!value || typeof value !== "object" || typeof value.question !== "string") {
+      if (!value || typeof value !== "object" || !("question" in value) || typeof value.question !== "string") {
         return null;
       }
-      const options = Array.isArray(value.options) ? value.options.map((option) => {
-        if (!option || typeof option !== "object" || typeof option.label !== "string") {
+      const options = "options" in value && Array.isArray(value.options) ? value.options.map((option) => {
+        if (!option || typeof option !== "object" || !("label" in option) || typeof option.label !== "string") {
           return null;
         }
         const label = option.label.trim();
@@ -54488,17 +54491,17 @@ function parseClaudeInteractiveToolPrompt(name, input2) {
         }
         return {
           label,
-          description: typeof option.description === "string" && option.description.trim() ? option.description.trim() : void 0,
-          preview: typeof option.preview === "string" && option.preview.trim() ? option.preview.trim() : void 0
+          description: "description" in option && typeof option.description === "string" && option.description.trim() ? option.description.trim() : void 0,
+          preview: "preview" in option && typeof option.preview === "string" && option.preview.trim() ? option.preview.trim() : void 0
         };
-      }).filter((option) => Boolean(option)) : [];
+      }).filter((option) => option !== null) : [];
       return {
         question: value.question.trim(),
-        header: typeof value.header === "string" && value.header.trim() ? value.header.trim() : void 0,
-        multiSelect: value.multiSelect === true,
+        header: "header" in value && typeof value.header === "string" && value.header.trim() ? value.header.trim() : void 0,
+        multiSelect: "multiSelect" in value && value.multiSelect === true,
         options
       };
-    }).filter((question) => Boolean(question)) : [];
+    }).filter((question) => question !== null) : [];
     return {
       prompt_type: "ask_user_question",
       questions
@@ -55205,7 +55208,10 @@ async function applyClaudePermissionSettingsCommand(command) {
     return true;
   }
   browserEvaluateApprovedForSession = false;
-  await applyClaudePermissionModeToQuery(currentClaudeQuery, command.perm_mode);
+  const activeQuery = currentClaudeQuery;
+  await applyClaudePermissionModeToQuery(activeQuery && {
+    setPermissionMode: (mode) => activeQuery.setPermissionMode(sdkPermissionMode(mode))
+  }, command.perm_mode);
   applySettingsCommand(command);
   return true;
 }
@@ -55389,7 +55395,8 @@ function buildClaudeQueryOptions(handoffOwner) {
       }
       return rememberBrowserOwner(await waitForPermission(toolName, input2, options));
     },
-    ...permission
+    ...permission,
+    permissionMode: sdkPermissionMode(permission.permissionMode)
   };
 }
 function denyPendingPermissions() {
@@ -56394,6 +56401,18 @@ function summarizeCodexItem(item) {
   }
   return summarizeUnknown(item);
 }
+function codexEffort(value) {
+  switch (value) {
+    case "minimal":
+    case "low":
+    case "medium":
+    case "high":
+    case "xhigh":
+      return value;
+    default:
+      throw new Error("Unsupported Codex reasoning effort");
+  }
+}
 async function ensureCodexThread() {
   if (!initCommand) {
     throw new Error("Native runtime helper not initialized");
@@ -56416,7 +56435,7 @@ async function ensureCodexThread() {
       skipGitRepoCheck: true,
       sandboxMode: sandbox.sandboxMode,
       approvalPolicy: sandbox.approvalPolicy,
-      ...initCommand.effort ? { modelReasoningEffort: initCommand.effort } : {},
+      ...initCommand.effort ? { modelReasoningEffort: codexEffort(initCommand.effort) } : {},
       ...initCommand.model != null ? { model: initCommand.model } : {}
     };
     codexThread = currentProviderSessionId ? codexClient.resumeThread(currentProviderSessionId, threadOptions) : codexClient.startThread(threadOptions);

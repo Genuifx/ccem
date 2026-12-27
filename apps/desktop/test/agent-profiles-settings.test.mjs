@@ -99,13 +99,13 @@ test('Codex defaults to shared state, toggles persist, and failed preparation ke
     await act(async () => { mounted = mount(container); });
     assert.match(container.querySelector('[role="alert"]').textContent, /Migration temporarily unavailable/);
     await act(async () => container.querySelector('button').click());
-    assert.equal(container.querySelector('[role="alert"]'), null);
+    assert.ok(container.querySelector('[role="alert"]') === null);
     assert.match(container.textContent, /\/fixture\/ccem\/claude/);
     const codexCard = () => container.querySelector('[data-testid="agent-profile-codex"]');
     const toggle = () => container.querySelector('[role="switch"]');
     assert.match(codexCard().textContent, /\/fixture\/official\/codex/);
     assert.equal(toggle().getAttribute('aria-checked'), 'false');
-    assert.equal(codexCard().querySelector('button:not([role="switch"])'), null);
+    assert.ok(codexCard().querySelector('button:not([role="switch"])') === null);
     await act(async () => toggle().click());
     assert.match(container.querySelector('[role="alert"]').textContent, /Finish active shared sessions/);
     assert.equal(toggle().getAttribute('aria-checked'), 'false');
@@ -113,7 +113,7 @@ test('Codex defaults to shared state, toggles persist, and failed preparation ke
     assert.equal(globalThis.__profileTest.invalidations, 0);
     await act(async () => toggle().click());
     assert.deepEqual(calls.at(-1), { command: 'set_codex_isolation', args: { isolated: true } });
-    assert.equal(container.querySelector('[role="alert"]'), null);
+    assert.ok(container.querySelector('[role="alert"]') === null);
     assert.equal(toggle().getAttribute('aria-checked'), 'true');
     assert.equal(globalThis.__profileTest.invalidations, 1);
     assert.deepEqual(globalThis.__profileTest.skills, []);
@@ -130,7 +130,7 @@ test('Codex defaults to shared state, toggles persist, and failed preparation ke
     await act(async () => toggle().click());
     assert.deepEqual(calls.at(-1), { command: 'set_codex_isolation', args: { isolated: false } });
     assert.equal(toggle().getAttribute('aria-checked'), 'false');
-    assert.equal(codexCard().querySelector('button:not([role="switch"])'), null);
+    assert.ok(codexCard().querySelector('button:not([role="switch"])') === null);
     assert.match(codexCard().textContent, /\/fixture\/official\/codex/);
     await act(async () => mounted.unmount());
     mounted = null;

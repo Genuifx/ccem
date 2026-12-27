@@ -227,7 +227,8 @@ test('navigation commits while a native transcript streams, including a delayed 
     await waitFor(() => query('[data-testid="nav-workspace"]'), 'application menu opens');
     await click('[data-testid="nav-workspace"]');
     await waitFor(() => text().includes(`流式${before}`), 'returning session catches up with live source');
-    assert.equal(query('[contenteditable="true"]'), editor, 'navigation preserves the native composer');
+    assert.ok(query('[contenteditable="true"]') === editor, 'navigation preserves the native composer');
+    assert.ok(text().includes('答复 29'), 'the prior transcript survives a page switch');
     await click('[data-testid="workspace-navigation-trigger"]');
     const destination = round % 2 ? 'analytics' : 'settings';
     await click(`[data-testid="nav-${destination}"]`);

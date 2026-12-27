@@ -3100,24 +3100,6 @@ fn format_week_bucket(date: NaiveDate) -> String {
     format!("{}-W{:02}", date.year(), week_num)
 }
 
-fn extract_model_breakdown_bucket(
-    timestamp: &str,
-    granularity: ModelBreakdownGranularity,
-) -> Option<String> {
-    match granularity {
-        ModelBreakdownGranularity::Hour => extract_hour(timestamp),
-        ModelBreakdownGranularity::Day => extract_date(timestamp),
-        ModelBreakdownGranularity::Week => {
-            let date = NaiveDate::parse_from_str(&extract_date(timestamp)?, "%Y-%m-%d").ok()?;
-            Some(format_week_bucket(date))
-        }
-        ModelBreakdownGranularity::Month => {
-            let date = NaiveDate::parse_from_str(&extract_date(timestamp)?, "%Y-%m-%d").ok()?;
-            Some(date.format("%Y-%m").to_string())
-        }
-    }
-}
-
 fn retain_latest_keys(breakdown: &mut ModelBreakdownHistory, max_entries: usize) {
     if breakdown.len() <= max_entries {
         return;
@@ -3555,7 +3537,7 @@ mod tests {
         aggregate_cache, aggregate_model_breakdown, build_local_opencode_cache_entries,
         cache_files_have_same_meta, calculate_streak, default_prices, detect_source_from_path,
         discover_agy_jsonl_files, dsh_provider_to_environment, extract_date, extract_hour,
-        extract_model_breakdown_bucket, format_week_bucket, full_parse_jsonl, get_file_meta,
+        format_week_bucket, full_parse_jsonl, get_file_meta,
         lock_usage_snapshot, lock_usage_stats_memo, model_price_lookup_count,
         normalize_usage_source, parse_agy_jsonl_reader, parse_claude_jsonl_reader,
         parse_codex_jsonl_reader, parse_opencode_export_stats, parse_opencode_session_items,
@@ -3862,34 +3844,29 @@ mod tests {
 
     #[test]
     fn test_model_breakdown_hour_window_and_source_filtering() {
-        let visible_bucket = extract_model_breakdown_bucket(
-            "2026-03-06T10:00:00+08:00",
-            ModelBreakdownGranularity::Hour,
-        )
-        .expect("visible bucket");
-        let stale_bucket = extract_model_breakdown_bucket(
-            "2026-03-05T09:00:00+08:00",
-            ModelBreakdownGranularity::Hour,
-        )
-        .expect("stale bucket");
+        // The current local hour is included. Persist the input as RFC 3339
+        // with an explicit offset, just as an imported session would.
+        let now = fixed_now();
+        let offset = chrono::FixedOffset::east_opt(8 * 3600).unwrap();
+        let hours_ago = |n| (now - chrono::Duration::hours(n)).with_timezone(&offset).to_rfc3339();
 
         let cache = build_cache(
             vec![
                 CacheEntry {
-                    timestamp: "2026-03-06T10:00:00+08:00".to_string(),
+                    timestamp: hours_ago(23),
                     model: "claude-sonnet-4-5".to_string(),
                     environment: None,
                     usage: usage_bucket(120, 1.2),
                 },
                 CacheEntry {
-                    timestamp: "2026-03-05T09:00:00+08:00".to_string(),
+                    timestamp: hours_ago(24),
                     model: "claude-opus-4-5".to_string(),
                     environment: None,
                     usage: usage_bucket(90, 0.9),
                 },
             ],
             vec![CacheEntry {
-                timestamp: "2026-03-06T11:00:00+08:00".to_string(),
+                timestamp: hours_ago(0),
                 model: "gpt-5.3-codex".to_string(),
                 environment: None,
                 usage: usage_bucket(75, 0.75),
@@ -3900,14 +3877,13 @@ mod tests {
             &cache,
             Some(SOURCE_CLAUDE),
             ModelBreakdownGranularity::Hour,
-            fixed_now(),
+            now,
             &default_prices(),
         );
 
-        assert!(result.contains_key(&visible_bucket));
-        assert!(!result.contains_key(&stale_bucket));
+        assert_eq!(result.len(), 1);
         assert_eq!(
-            result[&visible_bucket]["claude-sonnet-4-5"].input_tokens,
+            result["2026-03-05T13"]["claude-sonnet-4-5"].input_tokens,
             120
         );
         assert!(!result
@@ -3916,53 +3892,76 @@ mod tests {
     }
 
     #[test]
+    fn weekly_buckets_change_on_monday_in_the_calendar_year() {
+        // Keep these independent of the formatter used for aggregation. The
+        // desktop chart also treats the partial week containing Jan 1 as W01.
+        for (year, month, day, expected) in [
+            (2026, 1, 1, "2026-W01"),
+            (2026, 1, 4, "2026-W01"),
+            (2026, 1, 5, "2026-W02"),
+            (2026, 5, 31, "2026-W22"),
+            (2026, 6, 1, "2026-W23"),
+        ] {
+            let date = chrono::NaiveDate::from_ymd_opt(year, month, day).unwrap();
+            assert_eq!(format_week_bucket(date), expected, "{date}");
+        }
+    }
+
+    #[test]
     fn test_model_breakdown_groups_and_trims_visible_buckets() {
+        let timestamp = |month, day| {
+            Local
+                .with_ymd_and_hms(2026, month, day, 10, 0, 0)
+                .single()
+                .unwrap()
+                .to_rfc3339()
+        };
         let cache = build_cache(
             vec![
                 CacheEntry {
-                    timestamp: "2026-02-27T10:00:00+08:00".to_string(),
+                    timestamp: timestamp(2, 27),
                     model: "claude-sonnet-4-5".to_string(),
                     environment: None,
                     usage: usage_bucket(10, 0.1),
                 },
                 CacheEntry {
-                    timestamp: "2026-02-28T10:00:00+08:00".to_string(),
+                    timestamp: timestamp(2, 28),
                     model: "claude-sonnet-4-5".to_string(),
                     environment: None,
                     usage: usage_bucket(20, 0.2),
                 },
                 CacheEntry {
-                    timestamp: "2026-03-01T10:00:00+08:00".to_string(),
+                    timestamp: timestamp(3, 1),
                     model: "claude-opus-4-5".to_string(),
                     environment: None,
                     usage: usage_bucket(30, 0.3),
                 },
                 CacheEntry {
-                    timestamp: "2026-03-02T10:00:00+08:00".to_string(),
+                    timestamp: timestamp(3, 2),
                     model: "claude-opus-4-5".to_string(),
                     environment: None,
                     usage: usage_bucket(40, 0.4),
                 },
                 CacheEntry {
-                    timestamp: "2026-03-03T10:00:00+08:00".to_string(),
+                    timestamp: timestamp(3, 3),
                     model: "claude-opus-4-5".to_string(),
                     environment: None,
                     usage: usage_bucket(50, 0.5),
                 },
                 CacheEntry {
-                    timestamp: "2026-03-04T10:00:00+08:00".to_string(),
+                    timestamp: timestamp(3, 4),
                     model: "claude-opus-4-5".to_string(),
                     environment: None,
                     usage: usage_bucket(60, 0.6),
                 },
                 CacheEntry {
-                    timestamp: "2026-03-05T10:00:00+08:00".to_string(),
+                    timestamp: timestamp(3, 5),
                     model: "claude-opus-4-5".to_string(),
                     environment: None,
                     usage: usage_bucket(70, 0.7),
                 },
                 CacheEntry {
-                    timestamp: "2026-03-06T10:00:00+08:00".to_string(),
+                    timestamp: timestamp(3, 6),
                     model: "claude-opus-4-5".to_string(),
                     environment: None,
                     usage: usage_bucket(80, 0.8),
@@ -3989,9 +3988,8 @@ mod tests {
             fixed_now(),
             &default_prices(),
         );
-        assert!(week_result.contains_key(&format_week_bucket(
-            chrono::NaiveDate::from_ymd_opt(2026, 3, 6).unwrap()
-        )));
+        assert_eq!(week_result["2026-W09"]["claude-opus-4-5"].input_tokens, 30);
+        assert_eq!(week_result["2026-W10"]["claude-opus-4-5"].input_tokens, 300);
 
         let month_result = aggregate_model_breakdown(
             &cache,

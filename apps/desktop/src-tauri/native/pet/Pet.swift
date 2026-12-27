@@ -27,9 +27,7 @@ private final class FloatingPanel: NSPanel {
         backgroundColor = .clear
         hasShadow = false
         level = .statusBar
-        var behavior: NSWindow.CollectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle, .fullScreenAuxiliary]
-        if #available(macOS 13.0, *) { behavior.insert(.canJoinAllApplications) }
-        collectionBehavior = behavior
+        collectionBehavior = petWindowBehavior()
         hidesOnDeactivate = false
         canHide = false
         isReleasedWhenClosed = false

@@ -8,8 +8,8 @@ const desktopDir = path.resolve(import.meta.dirname, '..');
 const repoDir = path.resolve(desktopDir, '..', '..');
 const manifestDir = path.join(desktopDir, 'src-tauri', 'runtime-manifests');
 
-async function assertWindowsCheckoutBytes(manifestDir) {
-  const assetNames = (await fs.readdir(manifestDir)).filter((name) =>
+async function assertWindowsCheckoutBytes(manifestDir, assetNames) {
+  assetNames ??= (await fs.readdir(manifestDir)).filter((name) =>
     /\.(?:json|pub|sig)$/u.test(name),
   );
 
@@ -18,9 +18,8 @@ async function assertWindowsCheckoutBytes(manifestDir) {
       .relative(repoDir, path.join(manifestDir, assetName))
       .split(path.sep)
       .join('/');
-    const repositoryBytes = execFileSync('git', ['show', `HEAD:${repoPath}`], {
-      cwd: repoDir,
-    });
+    const options = { cwd: repoDir, maxBuffer: 16 * 1024 * 1024 };
+    const repositoryBytes = execFileSync('git', ['show', `HEAD:${repoPath}`], options);
     const windowsCheckoutBytes = execFileSync(
       'git',
       [
@@ -31,7 +30,7 @@ async function assertWindowsCheckoutBytes(manifestDir) {
         `--path=${repoPath}`,
         `HEAD:${repoPath}`,
       ],
-      { cwd: repoDir },
+      options,
     );
 
     assert.equal(
@@ -48,3 +47,15 @@ test('signed browser runtime assets keep their exact repository bytes on Windows
 
 test('signed Hermes fixture assets keep their exact repository bytes on Windows checkout', () =>
   assertWindowsCheckoutBytes(path.join(desktopDir, 'src-tauri', 'src', 'hermes_installer', 'fixtures')));
+
+test('Windows checkout preserves the lockfile used for SDK validation', () =>
+  assertWindowsCheckoutBytes(repoDir, ['pnpm-lock.yaml']));
+
+test('Windows checkout preserves the desktop launch resources', () =>
+  assertWindowsCheckoutBytes(path.join(desktopDir, 'src-tauri', 'resources')));
+
+test('Windows checkout preserves the embedded lead rules', () =>
+  assertWindowsCheckoutBytes(repoDir, ['apps/desktop/src-tauri/src/lead/rules.md']));
+
+test('Windows checkout preserves the embedded agent skill', () =>
+  assertWindowsCheckoutBytes(repoDir, ['packages/agent-skills/ccem/SKILL.md']));

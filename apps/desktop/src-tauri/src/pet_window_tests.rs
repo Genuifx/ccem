@@ -156,6 +156,17 @@ mod size_tests {
     }
 
     #[test]
+    fn hit_test_monitor_keeps_ownership_if_reenabled_during_shutdown() {
+        let mut running = true;
+        // Shutdown must recheck the live flag under the lock. Otherwise a
+        // concurrent enable sees an existing monitor that promptly exits.
+        assert!(!try_exit_hit_test_monitor(&mut running, true));
+        assert!(running);
+        assert!(try_exit_hit_test_monitor(&mut running, false));
+        assert!(!running);
+    }
+
+    #[test]
     fn hit_test_rejects_transparent_margins_and_clipped_dismiss() {
         // Close button is hidden by default (`opacity-0 pointer-events-none`) and clipped
         // to its `overflow-hidden` bubble container (`left: 12, top: 132`), so dismiss_rects

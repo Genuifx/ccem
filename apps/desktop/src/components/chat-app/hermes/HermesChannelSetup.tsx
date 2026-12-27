@@ -140,7 +140,7 @@ export function HermesQrSetup({ platform, setup, state, disabled, onBegin, onCan
     <div className="hermes-scan-intro">
       <HermesPlatformIcon platform={platform.id} large />
       <h3>{t('hermes.scanTitle', { platform: platformLabel })}</h3>
-      <p className="hermes-scan-description">{t('hermes.scanDescription', { platform: platformLabel })}</p>
+      <p className="hermes-scan-description">{t('hermes.scanDescription')}</p>
       <ol className="hermes-scan-instructions">
         <li><span aria-hidden="true">1</span><p>{t('hermes.scanInstructionOpen', { platform: platformLabel })}</p></li>
         <li><span aria-hidden="true">2</span><p>{t('hermes.scanInstructionConfirm')}</p></li>

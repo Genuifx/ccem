@@ -220,7 +220,7 @@ test('primary pages remain usable when cold page imports never settle', async (t
   assert.equal(pendingPageImports, 0, 'navigation must not depend on a cold page import');
   navTo('workspace');
   assertPage('workspace');
-  assert.equal(query('input'), draft);
+  assert.ok(query('input') === draft);
   assert.equal(draft.value, 'preserve my workspace');
   click('[data-testid="incoming-event"]');
   assert.equal(query('[data-testid="incoming-event"]').textContent, '1');
@@ -243,7 +243,7 @@ test('first clicks render every primary page immediately without needing a hover
   }
   navTo('workspace');
   assertPage('workspace');
-  assert.equal(query('input'), draft);
+  assert.ok(query('input') === draft);
   assert.equal(draft.value, 'keep this draft');
 });
 

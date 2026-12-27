@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { ArrowLeft01Icon } from '@hugeicons/core-free-icons';
+import ArrowLeft01Icon from '@hugeicons/core-free-icons/ArrowLeft01Icon';
 import { Icon } from './Icon';
 import { t } from '../lib/i18n';
 

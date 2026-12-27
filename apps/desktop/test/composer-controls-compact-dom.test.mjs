@@ -372,9 +372,7 @@ function spanByText(container, text) {
 function assertNoNestedNativeScroller(dock) {
   const scrollers = [...dock.querySelectorAll('.overflow-y-auto')];
   for (const scroller of scrollers) {
-    assert.equal(
-      scroller.querySelector('.overflow-y-auto'),
-      null,
+    assert.ok(scroller.querySelector('.overflow-y-auto') === null,
       'attention sections must never nest one native scroller inside another',
     );
   }
@@ -440,15 +438,15 @@ test('attention dock keeps the suggestion list mounted while stacked panels chan
     assertNoNestedNativeScroller(dock);
 
     mounted.setAttentionPanels();
-    assert.equal(container.querySelector('[data-attention-state] > div'), dock, 'the same dock remains mounted');
-    assert.equal(dock.querySelector('[data-radix-scroll-area-viewport]'), viewport, 'the suggestion list remains mounted');
-    assert.equal(dock.querySelector('.overflow-y-auto'), null, 'a lone suggestion list owns the only scroller');
+    assert.ok(container.querySelector('[data-attention-state] > div') === dock, 'the same dock remains mounted');
+    assert.ok(dock.querySelector('[data-radix-scroll-area-viewport]') === viewport, 'the suggestion list remains mounted');
+    assert.ok(dock.querySelector('.overflow-y-auto') === null, 'a lone suggestion list owns the only scroller');
     assert.doesNotMatch(dock.textContent, /answer question|queued message/);
 
     mounted.setAttentionPanels({ queue: true });
     assert.ok(dock.querySelector('[data-composer-attention-scroll="queue"]'), 'adding a queue adds its own section scroller');
     assertNoNestedNativeScroller(dock);
-    assert.equal(dock.querySelector('[data-radix-scroll-area-viewport]'), viewport);
+    assert.ok(dock.querySelector('[data-radix-scroll-area-viewport]') === viewport);
   } finally {
     mounted?.unmount();
     restore();
@@ -466,14 +464,14 @@ test('queue dock steer interrupts once and replaces the idle flush action', asyn
     const queue = container.querySelector('[data-ccem-composer-queue]');
     const steer = queue.querySelector('[data-ccem-composer-queue-steer]');
     assert.ok(steer, 'a running turn with pending queue exposes steer');
-    assert.equal(steer.closest('[data-composer-attention-scroll]'), null, 'the steer header never scrolls away with the rows');
+    assert.ok(steer.closest('[data-composer-attention-scroll]') === null, 'the steer header never scrolls away with the rows');
     const buttons = [...queue.querySelectorAll('button')].filter((button) => !button.getAttribute('aria-label'));
     assert.deepEqual(buttons, [steer], 'steer is the only list-wide action while it is available');
     steer.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
     assert.equal(steerCalls, 1);
     mounted.unmount();
     mounted = harness.mountCompactControls(container, { queue: true });
-    assert.equal(container.querySelector('[data-ccem-composer-queue-steer]'), null, 'no steer without a running turn');
+    assert.ok(container.querySelector('[data-ccem-composer-queue-steer]') === null, 'no steer without a running turn');
   } finally {
     mounted?.unmount();
     restore();
@@ -508,8 +506,8 @@ test('queue dock unmounts once every row has left', async () => {
     mounted = harness.mountCompactControls(container, { queue: true });
     assert.ok(container.querySelector('[data-ccem-composer-queued-message="queued"]'));
     mounted.setAttentionPanels({ queue: false });
-    assert.equal(container.querySelector('[data-ccem-composer-queue]'), null, 'no stuck leaving rows after exit');
-    assert.equal(container.querySelector('[data-attention-state]'), null);
+    assert.ok(container.querySelector('[data-ccem-composer-queue]') === null, 'no stuck leaving rows after exit');
+    assert.ok(container.querySelector('[data-attention-state]') === null);
     mounted.setAttentionPanels({ queue: true });
     assert.ok(container.querySelector('[data-ccem-composer-queued-message="queued"]'), 'a re-queued row renders again');
   } finally {
@@ -537,9 +535,8 @@ test('composer controls narrow and compact thresholds preserve model identity ac
       false,
       'model label must not collapse from window-width media queries',
     );
-    assert.equal(
-      spanByText(container, 'YOLO'),
-      null,
+    assert.ok(
+      spanByText(container, 'YOLO') === null,
       'permission trigger must stay icon-only without visible YOLO text',
     );
     const permTrigger = container.querySelector('[data-testid="composer-permission-trigger"]');
@@ -577,29 +574,29 @@ test('composer controls narrow and compact thresholds preserve model identity ac
 
     // Sidebar-open small window (~556px footer): stays expanded with model + effort visible.
     mounted.driveResize(556);
-    assert.equal(container.querySelector('[data-compact]'), null, '556px footer must not be compact');
-    assert.equal(container.querySelector('[data-narrow]'), null, '556px footer must not be narrow');
+    assert.ok(container.querySelector('[data-compact]') === null, '556px footer must not be compact');
+    assert.ok(container.querySelector('[data-narrow]') === null, '556px footer must not be narrow');
 
     // Narrow band (340..439): marks data-narrow to hide effort text while preserving model label.
     mounted.driveResize(400);
     assert.ok(container.querySelector('[data-narrow]'), '400px footer should carry data-narrow');
-    assert.equal(container.querySelector('[data-compact]'), null, '400px footer stays non-compact');
+    assert.ok(container.querySelector('[data-compact]') === null, '400px footer stays non-compact');
 
     // Boundary: 340px stays in narrow band (non-compact); 339px and 300px enter compact capsule mode.
     mounted.driveResize(340);
     assert.ok(container.querySelector('[data-narrow]'), '340px footer stays in data-narrow');
-    assert.equal(container.querySelector('[data-compact]'), null, '340px footer must not go compact');
+    assert.ok(container.querySelector('[data-compact]') === null, '340px footer must not go compact');
 
     for (const width of [339, 300]) {
       mounted.driveResize(width);
       const footer = container.querySelector('[data-compact]');
       assert.ok(footer, `${width}px footer should carry data-compact`);
-      assert.equal(container.querySelector('[data-narrow]'), null, `${width}px compact footer clears data-narrow`);
+      assert.ok(container.querySelector('[data-narrow]') === null, `${width}px compact footer clears data-narrow`);
       assert.match(footer.className, /group\/composer-footer/);
       assert.equal(envLabel.textContent, 'DeepSeek-V4-Flash', 'label content is untouched — only presentation hides');
       assert.equal(modelTrigger.querySelectorAll('svg').length, 2, 'compact model capsule retains icon + effort glyph');
       const comboboxTrigger = footer.querySelector('[role="combobox"]');
-      assert.equal(comboboxTrigger, permTrigger);
+      assert.ok(comboboxTrigger === permTrigger);
       assert.match(
         permTrigger.className,
         /\[&>svg\]:hidden/,
@@ -609,8 +606,8 @@ test('composer controls narrow and compact thresholds preserve model identity ac
 
     // Widening again clears both compact and narrow markers.
     mounted.driveResize(800);
-    assert.equal(container.querySelector('[data-compact]'), null, 'widening restores full labels');
-    assert.equal(container.querySelector('[data-narrow]'), null, 'widening clears data-narrow');
+    assert.ok(container.querySelector('[data-compact]') === null, 'widening restores full labels');
+    assert.ok(container.querySelector('[data-narrow]') === null, 'widening clears data-narrow');
 
     mounted.unmount();
   } finally {

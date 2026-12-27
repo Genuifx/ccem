@@ -347,28 +347,19 @@ describe('dsh launcher spawn lifecycle (deterministic fake ChildProcess)', () =>
       cleanupImpl: cleanupSpy,
     });
 
-    await new Promise<void>((resolve) => {
-      setImmediate(() => {
-        const patchDir = extractPatchDir(capturedArgv);
-        const patchFile = path.join(patchDir, 'cordis.ccem.patch.yml');
-
-        expect(fs.existsSync(patchDir)).toBe(true);
-        expect(fs.existsSync(patchFile)).toBe(true);
-
-        const err = Object.assign(new Error('spawn EACCES'), { code: 'EACCES' });
-        child.emit('error', err);
-
-        resultPromise.then(() => { promiseSettled = true; });
-        setImmediate(() => {
-          expect(promiseSettled).toBe(false);
-          expect(fs.existsSync(patchDir)).toBe(true);
-          expect(cleanupSpy).not.toHaveBeenCalled();
-
-          child.emit('close', -1, null);
-          resolve();
-        });
-      });
-    });
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    const patchDir = extractPatchDir(capturedArgv);
+    try {
+      expect(fs.existsSync(path.join(patchDir, 'cordis.ccem.patch.yml'))).toBe(true);
+      child.emit('error', Object.assign(new Error('spawn EACCES'), { code: 'EACCES' }));
+      resultPromise.then(() => { promiseSettled = true; });
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      expect(promiseSettled).toBe(false);
+      expect(fs.existsSync(patchDir)).toBe(true);
+      expect(cleanupSpy).not.toHaveBeenCalled();
+    } finally {
+      child.emit('close', -1, null);
+    }
 
     const result = await resultPromise;
     expect(result.spawnError).toContain('EACCES');

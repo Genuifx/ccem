@@ -112,16 +112,16 @@ test('the open page closes from its own tab; the panel stays and the button leav
   const live = { ...h.props, onCloseBrowser: (controller) => { closed += 1; controller.open('browse'); } };
   await h.root.render(live);
   await h.act(async () => { h.root.panel().open('browse'); });
-  assert.equal(pageClose(), null, 'not offered beside an unselected tab');
+  assert.ok(pageClose() === null, 'not offered beside an unselected tab');
   await h.act(async () => { h.root.panel().open('browser'); });
   assert.equal(pageClose()?.getAttribute('aria-label'), '关闭网页');
-  assert.equal(pageClose().closest('[role="tab"]'), null, 'a button must not nest inside the tab');
+  assert.ok(pageClose().closest('[role="tab"]') === null, 'a button must not nest inside the tab');
   await h.click(pageClose());
   assert.equal(closed, 1);
   assert.equal(panel(), 'browse');
   await h.root.render({ ...live, onCloseBrowser: undefined });
   await h.act(async () => { h.root.panel().open('browser'); });
-  assert.equal(pageClose(), null, 'nothing to close without a page');
+  assert.ok(pageClose() === null, 'nothing to close without a page');
 });
 
 test('changes stays in the side panel; source opens in browse and preserves per-tab files', async (t) => {
@@ -150,7 +150,7 @@ test('changes stays in the side panel; source opens in browse and preserves per-
   assert.match(document.querySelector('[data-review-page="files"]').textContent, /changed text/);
   const browser = document.getElementById('retained-browser');
   await h.click(h.byText('浏览器'));
-  assert.equal(document.getElementById('retained-browser'), browser);
+  assert.ok(document.getElementById('retained-browser') === browser);
   assert.equal(browser.hidden, false);
   await h.click(h.byText('浏览'));
   assert.match(document.querySelector('[data-ccem-file-source]').textContent, /# Rendered report/, 'browse source survives a tab round trip');
@@ -161,7 +161,7 @@ test('changes stays in the side panel; source opens in browse and preserves per-
   assert.equal(document.querySelector('[data-ccem-markdown-preview] h1')?.textContent, 'Rendered report');
   await h.click([...document.querySelectorAll('[data-ccem-markdown-preview] a')].find(a => a.textContent === 'Next'));
   assert.equal(calls.filter((call) => call.command === 'get_workspace_file_preview').at(-1).filePath, 'docs/next.md');
-  assert.equal(document.querySelector('a[href^="javascript:"]'), null);
+  assert.ok(document.querySelector('a[href^="javascript:"]') === null);
 });
 
 test('a clean working tree automatically shows the latest commit diff for session files', async (t) => {
@@ -219,15 +219,15 @@ test('browser rollback preserves later manual choices and closing fences pending
   assert.equal(h.root.panel().tab, 'agents');
   await h.act(async () => { rollback = h.root.panel().open('browser'); });
   await h.act(async () => { h.root.panel().close(); rollback(); });
-  assert.equal(h.root.panel().tab, null);
+  assert.ok(h.root.panel().tab === null);
 });
 
 test('closing remembers the last tab so reopening does not default to the browser', async (t) => {
   const h = await setup(t, async () => file('# Report'));
-  assert.equal(h.root.panel().lastTab, undefined, 'fresh owner has no remembered tab');
+  assert.ok(h.root.panel().lastTab === undefined, 'fresh owner has no remembered tab');
   await h.act(async () => { h.root.panel().open('changes'); });
   await h.act(async () => { h.root.panel().close(); });
-  assert.equal(h.root.panel().tab, null);
+  assert.ok(h.root.panel().tab === null);
   assert.equal(h.root.panel().lastTab, 'changes');
   await h.act(async () => { h.root.panel().open('browser'); });
   await h.act(async () => { h.root.panel().close(); });
@@ -288,7 +288,7 @@ test('late diff responses and owner switches cannot replace the current preview'
   await h.root.render({ ...h.props, session: { ...session, runtime_id: 'two', project_dir: '/project/two' } });
   await h.act(async () => { resolveSlow(slowDiff); await tick(); });
   assert.equal(document.querySelector('[data-ccem-workspace-side-panel]').dataset.ccemWorkspaceSidePanel, 'closed');
-  assert.equal(document.querySelector('[data-review-page="files"]'), null);
+  assert.ok(document.querySelector('[data-review-page="files"]') === null);
 });
 
 test('subagent detail opens in the same side panel and renders execution history', async (t) => {

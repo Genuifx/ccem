@@ -17,7 +17,7 @@
 
 import { Context } from '@deepseek-ai/cordis';
 import { JsonlSessionPersistence } from '@deepseek-ai/dsh-session-persistence-jsonl';
-import { SessionStore, isAppendSurfaceEvent, deriveEventMessage } from '@deepseek-ai/dsh-session';
+import { SessionId, SessionStore, isAppendSurfaceEvent, deriveEventMessage } from '@deepseek-ai/dsh-session';
 import { foldSessionTitle, collectSessionTitleMessages, fallbackSessionTitle } from '@deepseek-ai/dsh-session-title';
 import { createHash } from 'node:crypto';
 import { realpath } from 'node:fs/promises';
@@ -261,10 +261,9 @@ async function handleList(request: DshListRequest): Promise<DshHistoryResponse<D
     } catch (err: any) {
       // Root-level failure: cannot authoritatively read the source.
       // Return a structured error — do not present partial results.
-      ctx?.scope?.dispose?.();
       const classified = classifyReadError(err);
       return { ok: false, schemaVersion: 1, code: classified.code, message: `Root "${root}": ${classified.message}` };
-    } finally { ctx?.scope?.dispose?.(); }
+    } finally { await ctx?.fiber.dispose(); }
     if (items.length >= limit) break;
   }
 
@@ -294,7 +293,7 @@ async function handleDetail(request: DshDetailRequest): Promise<DshHistoryRespon
     const result = await createReadOnlyPersistence(matchedRoot);
     ctx = result.ctx;
     const persistence = result.persistence;
-    const readResult = await persistence.readFrom(request.sessionId, 0);
+    const readResult = await persistence.readFrom(SessionId(request.sessionId), 0);
     if (!readResult) return { ok: false, schemaVersion: 1, code: 'SESSION_NOT_FOUND', message: `Session "${request.sessionId}" not found` };
 
     const warnings: string[] = [];
@@ -340,7 +339,7 @@ async function handleDetail(request: DshDetailRequest): Promise<DshHistoryRespon
   } catch (err: any) {
     const classified = classifyReadError(err);
     return { ok: false, schemaVersion: 1, code: classified.code, message: classified.message };
-  } finally { ctx?.scope?.dispose?.(); }
+  } finally { await ctx?.fiber.dispose(); }
 }
 
 async function handleUsage(request: DshUsageRequest): Promise<DshHistoryResponse<DshUsageEntry[]>> {
@@ -434,10 +433,9 @@ async function handleUsage(request: DshUsageRequest): Promise<DshHistoryResponse
       }
     } catch (err: any) {
       // Root-level failure: return structured error, not partial results
-      ctx?.scope?.dispose?.();
       const classified = classifyReadError(err);
       return { ok: false, schemaVersion: 1, code: classified.code, message: `Root "${root}": ${classified.message}` };
-    } finally { ctx?.scope?.dispose?.(); }
+    } finally { await ctx?.fiber.dispose(); }
   }
 
   return { ok: true, schemaVersion: 1, dshVersion: DSH_VERSION, data: entries, warnings };

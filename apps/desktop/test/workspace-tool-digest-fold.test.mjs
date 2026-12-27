@@ -123,7 +123,7 @@ test('programmatic digest expand/collapse skips the size transition; manual togg
   const container = document.getElementById('root');
   try {
     const mounted = harness.mount(container, { entries: ENTRIES, autoExpanded: false, isActive: false });
-    assert.equal(gridWrapper(container), null, 'body not rendered while closed and never expanded');
+    assert.ok(gridWrapper(container) === null, 'body not rendered while closed and never expanded');
 
     // Streaming activates the digest: programmatic auto-expand must NOT
     // animate the height change (an animated fold is a content-height change
@@ -206,7 +206,7 @@ test('collapsed active digest exposes 1-line live preview and bounds initial exp
       },
     }));
     mounted = harness.mount(container, { entries, autoExpanded: false, isActive: true });
-    assert.equal(gridWrapper(container), null, 'collapsed active digest should not mount heavy body eagerly');
+    assert.ok(gridWrapper(container) === null, 'collapsed active digest should not mount heavy body eagerly');
 
     const livePreview = container.querySelector('[data-workspace-digest-live-preview="true"]');
     assert.ok(livePreview, 'collapsed active digest should expose 1-line live step preview');
@@ -215,9 +215,8 @@ test('collapsed active digest exposes 1-line live preview and bounds initial exp
 
     mounted.click(livePreview);
     assert.match(gridWrapper(container).className, /grid-rows-\[1fr\]/, 'clicking live preview expands digest');
-    assert.equal(
-      container.querySelector('[data-workspace-digest-live-preview="true"]'),
-      null,
+    assert.ok(
+      container.querySelector('[data-workspace-digest-live-preview="true"]') === null,
       'expanded digest should hide the collapsed live preview strip',
     );
     assert.doesNotMatch(container.textContent, /file-0\.ts/, 'initial expanded view should defer older entries beyond 24');
@@ -226,9 +225,8 @@ test('collapsed active digest exposes 1-line live preview and bounds initial exp
     const showEarlierButton = container.querySelector('[data-workspace-digest-show-earlier="true"]');
     assert.ok(showEarlierButton, 'digest with >24 steps should render show-earlier toggle');
     mounted.click(showEarlierButton);
-    assert.equal(
-      container.querySelector('[data-workspace-digest-show-earlier="true"]'),
-      null,
+    assert.ok(
+      container.querySelector('[data-workspace-digest-show-earlier="true"]') === null,
       'clicking show-earlier reveals all remaining steps and removes the button',
     );
     assert.match(container.textContent, /file-0\.ts/, 'all earlier entries are rendered after expanding history');
@@ -279,9 +277,8 @@ test('expanded digest keeps earlier visible steps mounted when new tool calls ar
     ];
     mounted.setProps({ entries: appendedEntries, autoExpanded: false, isActive: true });
 
-    assert.equal(
-      container.querySelector('[data-workspace-digest-show-earlier="true"]'),
-      null,
+    assert.ok(
+      container.querySelector('[data-workspace-digest-show-earlier="true"]') === null,
       'appending new steps while open must not slide the visible window past already-visible rows',
     );
     assert.match(container.textContent, /file-0\.ts/, 'row 0 remains mounted');
@@ -321,9 +318,8 @@ test('expanded digest repositions start index when entries shrink below previous
     // Replay replaces/shortens the tool digest to 20 entries: must show all 20 rows, never 0 rows.
     const twenty = fifty.slice(0, 20);
     mounted.setProps({ entries: twenty, autoExpanded: false, isActive: false });
-    assert.equal(
-      container.querySelector('[data-workspace-digest-show-earlier="true"]'),
-      null,
+    assert.ok(
+      container.querySelector('[data-workspace-digest-show-earlier="true"]') === null,
       'show-earlier banner disappears when shortened <= 24',
     );
     assert.match(container.textContent, /file-0\.ts/, 'shortened digest renders from index 0');

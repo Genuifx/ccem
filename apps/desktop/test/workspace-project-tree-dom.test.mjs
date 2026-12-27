@@ -368,7 +368,7 @@ test('restored rows appear immediately but a later new session still animates', 
   const first = historySession({ id: 'restored', timestamp: BASE_TIMESTAMP });
   mounted.render({ ...props, historySessions: [first] });
   assert.ok(rowsWithKey(container, 'claude:restored').length);
-  assert.equal(container.querySelector('[data-test-entrance]'), null);
+  assert.ok(container.querySelector('[data-test-entrance]') === null);
   const second = historySession({ id: 'new', timestamp: BASE_TIMESTAMP + 10 });
   mounted.render({ ...props, historySessions: [second, first] });
   assert.equal(rowsWithKey(container, 'claude:new')[0].dataset.testEntrance, 'true');
@@ -395,7 +395,7 @@ test('row actions open on demand without selecting a session and use the current
     await stopEsbuild();
   });
   const row = (id) => rowsWithKey(container, 'claude:' + id)[0];
-  assert.equal(document.querySelector('[role=menuitem], [role=dialog]'), null);
+  assert.ok(document.querySelector('[role=menuitem], [role=dialog]') === null);
   mounted.dispatch(row('two'), new window.MouseEvent('contextmenu', { bubbles: true, clientX: 55, clientY: 80 }));
   assert.match(document.querySelector('[role=menu]').textContent, /复制会话 ID/);
   mounted.click(document.querySelector('[role=menuitem]'));
@@ -404,7 +404,7 @@ test('row actions open on demand without selecting a session and use the current
   mounted.click(trigger);
   assert.match(document.querySelector('[role=dialog]').textContent, /保存贴纸/);
   mounted.click(trigger);
-  assert.equal(document.querySelector('[role=dialog]'), null);
+  assert.ok(document.querySelector('[role=dialog]') === null);
   assert.deepEqual(selected, []);
   mounted.click(row('one'));
   assert.deepEqual(selected, ['one']);
@@ -603,7 +603,7 @@ test('ProjectTree applies a generated live title while its precomputed history n
   assert.equal(before.querySelector('[data-title-current]').textContent, '原始用户请求');
   mounted.render({ ...props, liveEntries: [{ ...entry, session: { ...entry.session, display_title: '生成的短标题', display_title_revision: 2 } }] });
   const after = rowsWithKey(container, 'claude:title-provider')[0];
-  assert.equal(after, before, 'title changes must preserve the existing row DOM');
+  assert.ok(after === before, 'title changes must preserve the existing row DOM');
   assert.equal(after.querySelector('[data-title-current]').textContent, '生成的短标题');
   mounted.click(after);
   assert.equal(selected.at(-1).display, '生成的短标题');
@@ -998,13 +998,13 @@ test('ProjectTree archives a row from its hover button and a project batch from 
 
   // Running sessions offer no archive action; idle ones do.
   assert.ok(row(RUNNING_PROVIDER_ID), 'running row is rendered');
-  assert.equal(archiveButton(RUNNING_PROVIDER_ID), null);
+  assert.ok(archiveButton(RUNNING_PROVIDER_ID) === null);
   assert.ok(archiveButton('stale-a'));
 
   // The hover button archives that row only, without selecting it.
   await mounted.click(archiveButton('stale-a'));
   assert.deepEqual(archiveCalls, [['stale-a']]);
-  assert.equal(row('stale-a').getAttribute('aria-selected'), null);
+  assert.ok(row('stale-a').getAttribute('aria-selected') === null);
 
   // Right-click the project header and use the stale batch action.
   const header = container.querySelector(`[data-project-motion-key="project:main:${PROJECT}"] button[aria-expanded]`);

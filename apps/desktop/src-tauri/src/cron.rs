@@ -2345,6 +2345,7 @@ mod tests {
             envs.get("PATH"),
             Some(&Some("/usr/local/bin:/opt/homebrew/bin".to_string()))
         );
+        assert_eq!(envs.get("CLAUDECODE"), Some(&None), "clear nested session marker");
         assert_eq!(
             envs.get("ANTHROPIC_AUTH_TOKEN"),
             Some(&Some("token".to_string()))

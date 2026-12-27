@@ -2,6 +2,7 @@
 import React, { useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { mockIPC, mockWindows } from '@tauri-apps/api/mocks';
+import { emit } from '@tauri-apps/api/event';
 import { WorkspaceSessionComposer } from '../../src/components/workspace/WorkspaceSessionComposer';
 import { LocaleProvider } from '../../src/locales';
 import { TooltipProvider } from '../../src/components/ui/tooltip';
@@ -34,6 +35,16 @@ const fixtureInvoke = async (command: string, args: any = {}) => {
 if (!(window as any).__TAURI_INTERNALS__) {
   mockWindows('main');
   mockIPC(fixtureInvoke, { shouldMockEvents: true });
+  Object.assign(window, { ccemFixtureEmit: emit });
+  // mockIPC broadcasts by event name. Wry sends these only to the child
+  // webview, so a Window subscription must not accidentally pass this test.
+  const bridge = (window as any).__TAURI_INTERNALS__;
+  const invoke = bridge.invoke;
+  bridge.invoke = (command: string, args: any, options: unknown) => {
+    if (command === 'plugin:event|listen' && args.event.startsWith('tauri://drag-')
+      && args.target.kind !== 'Webview') return Promise.resolve(-1);
+    return invoke(command, args, options);
+  };
 }
 const fixtureClient = {
   list: (workingDir: string, currentRuntimeId?: string | null) => fixtureInvoke('list_workspace_session_references', { workingDir, currentRuntimeId }),

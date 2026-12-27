@@ -141,7 +141,9 @@ test('lockfile-only registry nodes ignore absent or relative installed package p
   );
 
   chalk.path = 'node_modules/chalk';
-  assert.ok(dependencyIndex({ chalk }).has('chalk'));
+  assert.doesNotThrow(() => {
+    assert.ok(dependencyIndex({ chalk }).has('chalk'));
+  }, 'pnpm lockfile paths can be relative');
 
   const linked = dependency('@ccem/core', 'link:../../packages/core', 'linked-core');
   delete linked.path;
@@ -235,7 +237,7 @@ test('bulk audit retries transient round failures but remains bounded and fail-c
     target: dependency('target', '1.0.0', 'target-1'),
   });
   let recoveredAttempts = 0;
-  const report = await auditProductionDependencies(index, {
+  const recovery = auditProductionDependencies(index, {
     maxRoundAttempts: 3,
     retryDelayMs: 0,
     requestRound: async () => {
@@ -246,6 +248,8 @@ test('bulk audit retries transient round failures but remains bounded and fail-c
       return {};
     },
   });
+  await assert.doesNotReject(recovery, 'a transient registry failure should recover within the retry budget');
+  const report = await recovery;
   assert.equal(recoveredAttempts, 3);
   assert.deepEqual(report.metadata.vulnerabilities, {
     info: 0,
