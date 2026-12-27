@@ -35,7 +35,7 @@ function loadRoot(root: DesktopWindowRoot): Promise<ComponentType> {
     case 'desktop-pet':
       return import('./pages/PetOverlay').then((module) => module.PetOverlay);
     case 'tray-cockpit':
-      return import('./pages/TrayCockpit').then((module) => module.TrayCockpit);
+      return import('./pages/TrayPanel').then((module) => module.TrayPanel);
     case 'main':
     default: {
       // The recovery fence must start synchronously at boot; App downloads in

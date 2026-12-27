@@ -221,9 +221,14 @@ fn projects_are_tidied_then_checked() {
     ];
     let tidy = settings.normalized();
     assert_eq!(tidy.projects, vec!["/work/shop", "/work/blog", "/"]);
-    assert!(tidy.validate().is_ok());
 
-    for bad in ["work/shop", "~/shop", "/work/a\u{7}b"] {
+    // An absolute path needs a drive on Windows.
+    let absolute = if cfg!(windows) { "C:/work/shop" } else { "/work/shop" };
+    let mut settings = LeadSettings::default();
+    settings.projects = vec![absolute.into()];
+    assert!(settings.normalized().validate().is_ok());
+
+    for bad in ["work/shop", "~/shop", &format!("{absolute}/a\u{7}b")] {
         let mut settings = LeadSettings::default();
         settings.projects = vec![bad.into()];
         let error = settings.normalized().validate().unwrap_err();

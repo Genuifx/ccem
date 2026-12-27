@@ -24,8 +24,10 @@ Source: `apps/desktop/src-tauri/src/`
 | `skills.rs` | ~820 | Streaming skill search, GitHub install/uninstall |
 | `jsonl_watcher.rs` | ~760 | File watcher for live JSONL log updates |
 | `session.rs` | ~520 | `SessionManager` — terminal-backed session persistence |
-| `tray.rs` | ~1130 | Tray icon, its right-click environment/permission menus, and the web panel used on Windows and macOS 13 or older |
-| `tray_native.rs`, `../native/tray/` | ~720 | Native menu bar panel (macOS 14+): Rust builds JSON snapshots and handles actions, SwiftUI draws them. `build.rs` compiles the Swift files with `swiftc`. Lead avatars come from `scripts/generate-tray-avatars.mjs`; rerun it after changing `LeadAvatar.tsx` |
+| `tray.rs` | ~610 | Tray icon with its attention dot, and the right-click environment/permission menus |
+| `tray_panel.rs` | ~700 | What the tray panel shows and what its buttons do, on every platform: JSON messages out, `Action`s in |
+| `tray_native.rs`, `../native/tray/` | ~90 | The macOS 14+ panel: bridge to SwiftUI, compiled by `build.rs` with `swiftc`. Lead avatars come from `scripts/generate-tray-avatars.mjs`; rerun it after changing `LeadAvatar.tsx` |
+| `tray_window.rs` | ~390 | The web panel's window on Windows (acrylic) and macOS 13 or older; content is `src/pages/TrayPanel.tsx`. On a newer Mac, `CCEM_DESKTOP_DEV_WEB_TRAY=1 pnpm tauri:dev` shows it |
 | `pet_native.rs`, `../native/pet/` | ~620 | Native desktop cat (macOS): Rust turns session states into a mood and bubbles, AppKit + Core Animation draw and animate them. `Rig.swift` draws the ginger cat from outlines; `Puppet.swift` shows the others, one picture per stance in `resources/pets/*.heic` whose pixels bend with the same springs around the joints listed in `Looks.swift`. A layer with a picture counts as solid all over, so a `Puppet` masks itself with a shape; the choice and the place live in the app's UserDefaults. Never set `ignoresMouseEvents` on its windows: that ends the automatic click-through of transparent pixels |
 | `unified_runtime.rs` | — | `UnifiedSessionManager` — facade over headless + interactive |
 | `unified_session.rs` | — | `UnifiedSessionInfo`, `RuntimeInput`, debug types |

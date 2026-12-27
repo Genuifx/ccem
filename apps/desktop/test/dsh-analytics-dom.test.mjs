@@ -525,15 +525,6 @@ test('UsageStats interface has optional dshStatus field', async () => {
 });
 
 // ── Test: Cost consumers handle costIncomplete ─────────────────────────────
-test('TrayCockpit adapts cost display for costIncomplete', async () => {
-  const source = await fs.readFile(
-    path.join(desktopDir, 'src/pages/TrayCockpit.tsx'), 'utf-8'
-  );
-  assert.match(source, /costIncomplete/);
-  // Should prepend ≥ for incomplete costs
-  assert.match(source, /≥/);
-});
-
 test('StreakUsagePopover adapts cost display for costIncomplete', async () => {
   const source = await fs.readFile(
     path.join(desktopDir, 'src/components/workspace/StreakUsagePopover.tsx'), 'utf-8'

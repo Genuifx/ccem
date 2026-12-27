@@ -2541,6 +2541,8 @@ mod tests {
         for binary in [&fixed_bin, &current_bin, &login_bin] {
             write_fake_binary(binary, "1.0.0");
         }
+        // Compare the files themselves: Windows may answer `tool.CMD` for `tool.cmd`.
+        let real = |path: PathBuf| fs::canonicalize(path).expect("fake binary exists");
         let candidates = vec![
             root.join("missing").to_string_lossy().to_string(),
             fixed_bin.to_string_lossy().to_string(),
@@ -2552,8 +2554,10 @@ mod tests {
                 asked.set(asked.get() + 1);
                 login_paths.as_slice()
             })
-            .map(PathBuf::from)
+            .map(|path| real(PathBuf::from(path)))
         };
+
+        let [fixed_bin, current_bin, login_bin] = [fixed_bin, current_bin, login_bin].map(real);
 
         // Known location wins, then PATH: neither may start a shell.
         assert_eq!(resolve(&candidates, Some(current.as_os_str())), Some(fixed_bin.clone()));

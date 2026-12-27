@@ -1,6 +1,6 @@
 import SwiftUI
 
-// Everything shown comes from Rust as JSON (see tray_native.rs); the panel only
+// Everything shown comes from Rust as JSON (see tray_panel.rs); the panel only
 // draws it and reports what the user did.
 
 struct TrayAsk: Codable, Equatable, Identifiable {

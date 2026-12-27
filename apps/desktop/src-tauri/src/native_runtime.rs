@@ -19547,11 +19547,39 @@ wait"#,
         assert_eq!(record.last_error, None);
     }
 
+    /// A stand-in Claude Code that passes the launch checks, so reconnect tests
+    /// do not depend on one being installed. Keep the directory alive while it is used.
+    fn fake_claude_code() -> (tempfile::TempDir, String) {
+        let dir = tempfile::tempdir().expect("fake Claude Code directory");
+        #[cfg(unix)]
+        let (name, script) = (
+            "claude",
+            "#!/bin/sh\necho '2.1.220 (Claude Code) --input-format --output-format --permission-mode --resume'\n",
+        );
+        #[cfg(windows)]
+        let (name, script) = (
+            "claude.cmd",
+            "@echo 2.1.220 (Claude Code) --input-format --output-format --permission-mode --resume\r\n",
+        );
+        let path = dir.path().join(name);
+        std::fs::write(&path, script).expect("write fake Claude Code");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700))
+                .expect("make fake Claude Code executable");
+        }
+        let path = path.to_string_lossy().into_owned();
+        (dir, path)
+    }
+
     #[test]
     fn reconnect_prepare_failure_restores_the_complete_terminal_record() {
+        let (_claude_dir, claude_path) = fake_claude_code();
         let runtime_id = "native-reconnect-prepare-rollback";
         let mut record = native_record(runtime_id, "interrupted", false);
         record.env_name = "official".into();
+        record.claude_path = Some(claude_path);
         record.last_error = Some("failure before reconnect".into());
         record.router = Some(reconnect_router_record(LaunchTransport::Routed));
         let original = record.clone();
@@ -19583,9 +19611,11 @@ wait"#,
 
     #[test]
     fn reconnect_insert_failure_restores_record_and_router_generation_facts() {
+        let (_claude_dir, claude_path) = fake_claude_code();
         let runtime_id = "native-reconnect-insert-rollback";
         let mut original = native_record(runtime_id, "processing", true);
         original.env_name = "official".into();
+        original.claude_path = Some(claude_path);
         original.last_error = Some("diagnostic retained across rollback".into());
         original.router = Some(reconnect_router_record(LaunchTransport::Routed));
         let mut staged_direct = original.clone();
@@ -21332,6 +21362,7 @@ wait"#,
 
     #[test]
     fn ensure_handle_after_stop_retires_dead_handle_and_reconnects_without_self_deadlock() {
+        let (_claude_dir, claude_path) = fake_claude_code();
         let runtime_id = format!(
             "native-stop-reconnect-no-deadlock-{}",
             Utc::now().timestamp_nanos_opt().unwrap_or_default()
@@ -21341,6 +21372,7 @@ wait"#,
             .update_record(&runtime_id, |record| {
                 record.env_name = crate::config::OFFICIAL_ENV_NAME.to_string();
                 record.status = "stopping".to_string();
+                record.claude_path = Some(claude_path);
             })
             .expect("set official env record for reconnect");
         let old_handle = manager

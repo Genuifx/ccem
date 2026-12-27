@@ -58,7 +58,8 @@ test('CCEM_RELAY=1 generates a private owner token and serves the relay', async 
   const tokenFile = path.join(proc.dataDir, 'owner-token');
   const token = fs.readFileSync(tokenFile, 'utf8').trim();
   assert.match(token, /^rt_/);
-  assert.equal(fs.statSync(tokenFile).mode & 0o777, 0o600);
+  // Windows has no POSIX mode bits; the user profile's ACL covers it there.
+  if (process.platform !== 'win32') assert.equal(fs.statSync(tokenFile).mode & 0o777, 0o600);
   assert.ok(proc.output().includes(token), 'token printed once at generation');
 
   const app = await fetch(`http://127.0.0.1:${port}/app/`);
