@@ -211,26 +211,33 @@ fn settings_are_normalized_then_validated() {
 
 #[test]
 fn projects_are_tidied_then_checked() {
+    let root = if cfg!(windows) { "C:\\" } else { "/" };
+    let work = Path::new(root).join("work");
+    let shop = work.join("shop").display().to_string();
+    let blog = work.join("blog").display().to_string();
     let mut settings = LeadSettings::default();
     settings.projects = vec![
-        " /work/shop/ ".into(),
-        "/work/blog".into(),
-        "/work/shop".into(),
+        format!(" {shop}{} ", std::path::MAIN_SEPARATOR),
+        blog.clone(),
+        shop.clone(),
         "".into(),
-        "/".into(),
+        root.into(),
     ];
     let tidy = settings.normalized();
-    assert_eq!(tidy.projects, vec!["/work/shop", "/work/blog", "/"]);
+    assert_eq!(tidy.projects, [shop.as_str(), blog.as_str(), root]);
     assert!(tidy.validate().is_ok());
+    assert!(project_holds(root, &blog));
+    assert!(project_holds(&shop, &work.join("shop/src").display().to_string()));
+    assert!(!project_holds(&shop, &format!("{shop}ping")));
 
-    for bad in ["work/shop", "~/shop", "/work/a\u{7}b"] {
+    for bad in ["work/shop", "~/shop", &format!("{shop}a\u{7}b")] {
         let mut settings = LeadSettings::default();
         settings.projects = vec![bad.into()];
         let error = settings.normalized().validate().unwrap_err();
         assert!(error.starts_with("LEAD_SETTINGS_INVALID"), "{bad}: {error}");
     }
     let mut settings = LeadSettings::default();
-    settings.projects = (0..=MAX_PROJECTS).map(|n| format!("/work/p{n}")).collect();
+    settings.projects = (0..=MAX_PROJECTS).map(|n| format!("{root}work/p{n}")).collect();
     assert!(settings.validate().unwrap_err().contains("projects"));
 }
 
@@ -484,6 +491,16 @@ fn asks_from_a_focus_project_go_to_the_lead_looking_after_it() {
     assert_eq!(owner(None, "/work/shop/admin/ui").as_deref(), Some("panda"), "the most specific project wins");
     assert_eq!(owner(None, "/work/shopping").as_deref(), Some("default"), "a sibling folder is not inside");
     assert_eq!(owner(Some("lead-a"), "/work/blog").as_deref(), Some("default"), "the dispatching lead comes first");
+
+    #[cfg(windows)]
+    {
+        state.leads[1].settings.projects = vec![r"C:\work\shop".into()];
+        let owner = asks::ask_owner(&state, "worker", None, r"C:\work\shop\src");
+        assert_eq!(owner.unwrap().id, "fox");
+        let sibling = asks::ask_owner(&state, "worker", None, "C:/work/shopping");
+        assert_eq!(sibling.unwrap().id, "default");
+        state.leads[1].settings.projects = vec!["/work/blog".into()];
+    }
 
     state.leads[0].settings.projects = vec!["/work/blog".into()];
     let owner = asks::ask_owner(&state, "worker", None, "/work/blog").map(|lead| lead.id.clone());

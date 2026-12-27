@@ -380,6 +380,50 @@ test('a long question and queued messages keep separate, usable actions', async 
   }), [1, ['queue-2']]);
 });
 
+test('streaming thinking follows the tail until the reader scrolls up and resumes at the bottom', async t => {
+  const page = await browser.open(t, 'layout-regressions?thinking');
+  const panel = page.locator(viewport).filter({ hasText: 'Step 40' });
+  const expectTail = () => panel.evaluate(el =>
+    el.scrollTop > 0 && el.scrollHeight - el.scrollTop - el.clientHeight < 2);
+  const append = async n => {
+    await button(page, 'Append steps').click();
+    await page.locator('pre').filter({ hasText: 'Step ' + n }).waitFor();
+    await paint(page);
+  };
+  await panel.waitFor();
+  await paint(page);
+  assert.ok(await expectTail());
+  await append(60);
+  assert.ok(await expectTail());
+  await wheelToEdge(page, panel, false);
+  await paint(page);
+  await append(80);
+  assert.equal(await panel.evaluate(el => el.scrollTop), 0);
+  await wheelToEdge(page, panel, true);
+  await paint(page);
+  await append(100);
+  assert.ok(await expectTail());
+});
+
+test('only completed background work can be dismissed and its close button stays inside the row', async t => {
+  const page = await browser.open(t, 'attention-layout', 900, 700);
+  const row = page.locator('[data-ccem-background-tasks-trigger]');
+  const dismiss = button(page, zh.workspace.backgroundTasksDismiss);
+  await row.waitFor();
+  assert.equal(await dismiss.count(), 0);
+  await button(page, 'completed').click();
+  await dismiss.hover();
+  await paint(page);
+  const bounds = await reachable(row);
+  const close = await reachable(dismiss);
+  assert.ok(close.y >= bounds.y && close.y + close.height <= bounds.y + bounds.height);
+  await dismiss.click();
+  await row.waitFor({ state: 'hidden' });
+  assert.equal(await page.locator('[data-ccem-background-tasks-popover]').count(), 0);
+  assert.equal(await page.evaluate(() => window.attentionFixture.calls.some(
+    ({ command }) => command.includes('stop_background_task'))), false);
+});
+
 test('review stays open while editing a draft and closing it leaves the draft intact', async t => {
   const page = await browser.open(t, 'attention-layout?review', 1120, 840);
   await page.getByText('Transcript 第 40 行', { exact: false }).waitFor();

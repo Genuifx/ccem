@@ -111,6 +111,9 @@ test('DOM lint follows a saved selector and a finder across rerenders', async t 
     'assert.equal(after, node);',
     'assert.ok(lookup("input") === before);',
     'assert.equal(node.title, "new");',
+    'const values = harness.counts();',
+    'assert.deepEqual(harness.counts(), values);',
+    'assert.equal(lookup("button"), before);',
   ].join('\n'));
   assert.deepEqual(scriptErrors([file]).map(error => error.match(/:(\d+) Use/)[1]), ['3', '4']);
 });

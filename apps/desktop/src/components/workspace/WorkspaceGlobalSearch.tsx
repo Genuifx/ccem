@@ -77,11 +77,10 @@ export const WorkspaceGlobalSearch = memo(function WorkspaceGlobalSearch({
   const normalizedQuery = normalizeQuery(query);
 
   useEffect(() => {
-    if (isOpen) {
-      setQuery('');
-      const timer = window.setTimeout(() => inputRef.current?.focus(), 50);
-      return () => window.clearTimeout(timer);
-    }
+    if (!isOpen) return;
+    setQuery('');
+    const timer = window.setTimeout(() => inputRef.current?.focus(), 50);
+    return () => window.clearTimeout(timer);
   }, [isOpen]);
 
   const results = useMemo<SearchResult[]>(() => {

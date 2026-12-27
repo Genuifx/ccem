@@ -596,7 +596,7 @@ test('composer controls narrow and compact thresholds preserve model identity ac
       assert.equal(envLabel.textContent, 'DeepSeek-V4-Flash', 'label content is untouched — only presentation hides');
       assert.equal(modelTrigger.querySelectorAll('svg').length, 2, 'compact model capsule retains icon + effort glyph');
       const comboboxTrigger = footer.querySelector('[role="combobox"]');
-      assert.equal(comboboxTrigger, permTrigger);
+      assert.ok(comboboxTrigger === permTrigger);
       assert.match(
         permTrigger.className,
         /\[&>svg\]:hidden/,

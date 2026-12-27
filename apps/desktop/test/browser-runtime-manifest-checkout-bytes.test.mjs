@@ -53,3 +53,9 @@ test('Windows checkout preserves the lockfile used for SDK validation', () =>
 
 test('Windows checkout preserves the desktop launch resources', () =>
   assertWindowsCheckoutBytes(path.join(desktopDir, 'src-tauri', 'resources')));
+
+test('Windows checkout preserves the templates embedded in native agent instructions', () =>
+  assertWindowsCheckoutBytes(repoDir, [
+    'apps/desktop/src-tauri/src/lead/rules.md',
+    'packages/agent-skills/ccem/SKILL.md',
+  ]));

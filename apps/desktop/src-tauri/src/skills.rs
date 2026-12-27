@@ -1450,6 +1450,30 @@ pub async fn install_ccem_agent_skill() -> Result<CcemAgentSkillStatus, String> 
     .map_err(|error| format!("Failed to install CCEM agent skill: {}", error))?
 }
 
+fn skill_search_command(
+    binary: &str,
+    runtime_env: &HashMap<String, String>,
+    user_path: &str,
+    prompt: &str,
+) -> Command {
+    let mut cmd = Command::new(binary);
+    cmd.envs(runtime_env)
+        .args([
+            "-p",
+            prompt,
+            "--output-format",
+            "stream-json",
+            "--verbose",
+            "--allowedTools",
+            "Bash(npx skills find *)",
+        ])
+        .env("PATH", user_path)
+        .env_remove("CLAUDECODE")
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped());
+    cmd
+}
+
 /// Stream skill search results via Claude CLI subprocess.
 /// Emits "skill-search-stream" events for each line, then "skill-search-done".
 #[tauri::command]
@@ -1481,21 +1505,7 @@ pub fn search_skills_stream(app: AppHandle, query: String) {
                 return;
             }
         };
-        let mut cmd = Command::new(claude_binary);
-        cmd.envs(&runtime_env);
-        cmd.args([
-            "-p",
-            &prompt,
-            "--output-format",
-            "stream-json",
-            "--verbose",
-            "--allowedTools",
-            "Bash(npx skills find *)",
-        ])
-        .env("PATH", user_path)
-        .env_remove("CLAUDECODE")
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped());
+        let mut cmd = skill_search_command(&claude_binary, &runtime_env, user_path, &prompt);
 
         // Set working directory to avoid running in `/`
         if let Some(dir) = config::get_default_working_dir() {
@@ -2290,6 +2300,22 @@ pub fn uninstall_skill(app: AppHandle, name: String, global: bool, path: Option<
 mod tests {
     use super::*;
     use std::fs;
+
+    #[test]
+    fn skill_search_uses_login_path_and_removes_nested_session_marker() {
+        use std::ffi::OsStr;
+
+        let env = HashMap::from([
+            ("PATH".to_string(), "/gui/bin".to_string()),
+            ("CLAUDECODE".to_string(), "1".to_string()),
+        ]);
+        let path = "/login/user tools/bin:/gui/bin";
+        let cmd = skill_search_command("/tools/claude", &env, path, "find a skill");
+        let overrides: HashMap<_, _> = cmd.get_envs().collect();
+        assert_eq!(overrides[OsStr::new("PATH")], Some(OsStr::new(path)));
+        assert_eq!(overrides[OsStr::new("CLAUDECODE")], None);
+        assert_eq!(cmd.get_program(), OsStr::new("/tools/claude"));
+    }
 
     fn write_test_skill(path: &Path, name: &str) {
         fs::create_dir_all(path).unwrap();

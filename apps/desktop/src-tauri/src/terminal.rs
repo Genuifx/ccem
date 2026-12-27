@@ -2552,8 +2552,12 @@ mod tests {
                 asked.set(asked.get() + 1);
                 login_paths.as_slice()
             })
-            .map(PathBuf::from)
+            // PATHEXT may spell .cmd as .CMD. Compare resolved files so the
+            // test still checks which directory won, even with a short TMP path.
+            .map(|path| fs::canonicalize(path).expect("selected binary exists"))
         };
+        let [fixed_bin, current_bin, login_bin] = [fixed_bin, current_bin, login_bin]
+            .map(|path| fs::canonicalize(path).expect("fixture binary exists"));
 
         // Known location wins, then PATH: neither may start a shell.
         assert_eq!(resolve(&candidates, Some(current.as_os_str())), Some(fixed_bin.clone()));

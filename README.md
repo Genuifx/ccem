@@ -548,8 +548,11 @@ Issues and PRs are welcome!
 pnpm install
 pnpm --filter @ccem/core build   # Build core first
 pnpm run dev                     # Dev mode for all packages
-pnpm verify                      # Full local CI gate
+pnpm check:lint                  # Fast lint pass
+pnpm verify                      # Local checks, builds and native tests
 ```
+
+Root `pnpm test` runs workspaces in sequence and exits. [Regression checks](docs/ci-regressions.md) explains the hosted browser and installer tests, resource limits and historical coverage.
 
 For Desktop, run `cd apps/desktop && pnpm tauri:dev`. See [CLAUDE.md](./CLAUDE.md) for the dev-instance rules.
 

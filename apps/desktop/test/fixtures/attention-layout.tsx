@@ -18,6 +18,11 @@ function events(): SessionEventRecord[] {
     { type: 'user_prompt', text: '检查 attention 布局', image_count: 0 },
     { type: 'assistant_chunk', text: Array.from({ length: 40 }, (_, i) => `Transcript 第 ${i + 1} 行：常规 attention 应占据布局空间。`).join('\n\n') },
   ];
+  if (state.scenario === 'completed') payloads.push({
+    type: 'background_task_updated',
+    task: { task_id: 'fixture-task', status: 'completed', description: 'Completed fixture',
+      started_at: timestamp, updated_at: timestamp, completed_at: timestamp },
+  });
   if (state.scenario === 'plan' || state.scenario === 'mixed') payloads.push({
     type: 'tool_use_started', tool_use_id: 'fixture-plan', raw_name: 'ExitPlanMode', needs_response: true,
     input_summary: '布局验证计划', category: { category: 'user_input', kind: 'plan_exit', raw_name: 'ExitPlanMode' },
@@ -61,7 +66,7 @@ function Fixture() {
     {new URLSearchParams(location.search).has('review') ?
       <WorkspaceStatusStrip onNavigate={() => {}} onOpenSearch={() => {}} /> :
     <nav className="relative z-50 flex shrink-0 gap-4 border-b bg-background p-2">
-      {['none', 'regular', 'plan', 'mixed', 'crowded'].map((name) => <button key={name} data-scenario={name} onClick={() => setScenario(name)}>{name}</button>)}
+      {['none', 'regular', 'plan', 'mixed', 'crowded', 'completed'].map((name) => <button key={name} data-scenario={name} onClick={() => setScenario(name)}>{name}</button>)}
       <span>合成数据 · 实际 WorkspaceNativeSessionView</span>
     </nav>}
     <div className="min-h-0 flex-1"><WorkspaceNativeSessionView key={scenario} session={session} onSessionUpdate={() => {}} onStartNew={() => {}} /></div>

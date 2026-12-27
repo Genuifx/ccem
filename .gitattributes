@@ -2,6 +2,9 @@ apps/desktop/third-party/cef/LICENSE.txt text eol=lf
 apps/desktop/src-tauri/runtime-manifests/* text eol=lf
 apps/desktop/src-tauri/src/hermes_installer/fixtures/* text eol=lf
 *.rs text eol=lf
+# These templates are compiled into the native binary with include_str!.
+apps/desktop/src-tauri/src/lead/*.md text eol=lf
+packages/agent-skills/ccem/SKILL.md text eol=lf
 pnpm-lock.yaml text eol=lf
 apps/desktop/src-tauri/resources/** text eol=lf
 # Unified diff context lines intentionally contain a single space.

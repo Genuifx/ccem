@@ -36,8 +36,9 @@ export function comparesDomNodes(node, file, initializer = value => value) {
     ts.isImportDeclaration(s) && s.moduleSpecifier.text === 'jsdom');
   if (!domTest) return false;
   if (missing(left) || missing(right)) return true;
-  // Restrict this to identical lookups, so reusing a pure data helper with
-  // different arguments remains a normal value comparison.
-  return (ts.isCallExpression(a) || ts.isElementAccessExpression(a))
+  // Bare finder calls such as query('input') and panel() are common in
+  // these fixtures. Keep method calls like harness.counts() comparable
+  // by value, including their useful assertion diffs.
+  return ((ts.isCallExpression(a) && ts.isIdentifier(a.expression)) || ts.isElementAccessExpression(a))
     && a.kind === b.kind && a.getText(file) === b.getText(file);
 }

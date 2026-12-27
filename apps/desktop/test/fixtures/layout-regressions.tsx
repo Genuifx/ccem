@@ -10,6 +10,7 @@ import { ComposerControls, type EffortLevel } from '@/components/workspace/Compo
 import { ContextWindowIndicator } from '@/components/workspace/ContextWindowIndicator';
 import { WorkspaceConversationDetail } from '@/components/workspace/WorkspaceConversationDetail';
 import { WorkspaceGlobalSearch } from '@/components/workspace/WorkspaceGlobalSearch';
+import { WorkspaceToolDigest } from '@/components/workspace/WorkspaceMessageBubble';
 import { WorkspaceSessionComposer } from '@/components/workspace/WorkspaceSessionComposer';
 import { WorkspaceStatusStrip } from '@/components/workspace/WorkspaceStatusStrip';
 import type { WorkspaceAnnotation } from '@/components/workspace/workspaceAnnotationModel';
@@ -142,6 +143,16 @@ const messages = query.has('history')
   ? Array.from({ length: 90 }, (_, i) => message('Round ' + i + ' **bold words** and *more text*.', i))
   : [message(markdown, 0)];
 
+function ThinkingStream() {
+  const [lines, setLines] = useState(40);
+  const content = Array.from({ length: lines }, (_, i) => 'Step ' + (i + 1)).join('\n');
+  return <>
+    <button onClick={() => setLines(n => n + 20)}>Append steps</button>
+    <WorkspaceToolDigest entries={[{ type: 'thinking', thinking: { key: 'stream', content } }]}
+      autoExpanded isActive />
+  </>;
+}
+
 function Transcript() {
   const [annotations, setAnnotations] = useState<WorkspaceAnnotation[]>([]);
   return <WorkspaceConversationDetail selectedSession={session} messages={messages} segments={[]}
@@ -158,7 +169,11 @@ function Fixture() {
   useZoom();
   return <LocaleProvider><TooltipProvider>
     <main style={{ display: 'flex', flexDirection: 'column', height: '100vh' }}>
-      {query.has('toolbar') ? <Toolbar /> : query.has('steps') ? <NextSteps /> : query.has('composer') ? <Composer /> : <Transcript />}
+      {query.has('toolbar') ? <Toolbar />
+        : query.has('steps') ? <NextSteps />
+        : query.has('composer') ? <Composer />
+        : query.has('thinking') ? <ThinkingStream />
+        : <Transcript />}
     </main>
   </TooltipProvider></LocaleProvider>;
 }

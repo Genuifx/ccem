@@ -139,19 +139,20 @@ impl Default for LeadSettings {
     }
 }
 
-/// A folder as projects are compared: trimmed, without a trailing slash.
+/// Trim trailing separators while keeping a root absolute, including C:\.
 fn project_path(path: &str) -> &str {
-    let mut path = path.trim();
-    while path.len() > 1 && path.ends_with('/') {
-        path = &path[..path.len() - 1];
+    let path = path.trim();
+    let trimmed = path.trim_end_matches(std::path::is_separator);
+    if Path::new(path).has_root() && !Path::new(trimmed).has_root() {
+        &path[..trimmed.len() + 1]
+    } else {
+        trimmed
     }
-    path
 }
 
 /// `dir` is the project folder or somewhere inside it.
 pub(super) fn project_holds(project: &str, dir: &str) -> bool {
-    let dir = project_path(dir);
-    dir == project || dir.strip_prefix(project).is_some_and(|rest| rest.starts_with('/'))
+    !project.is_empty() && Path::new(dir.trim()).starts_with(project)
 }
 
 /// Each choice once, in the user's order.

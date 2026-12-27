@@ -245,8 +245,12 @@ jobs:
         if: ${{ !cancelled() && steps.dependencies.outcome == 'success' }}
         run: |
           node apps/desktop/scripts/prepare-native-runtime-sidecar.mjs
-          git diff --exit-code -- apps/desktop/src-tauri/resources/native-runtime-helper.mjs \
-            apps/desktop/src-tauri/resources/dsh-history/
+          cd apps/desktop/src-tauri/resources
+          # A missing tracked bundle would otherwise be regenerated as an
+          # untracked file and silently pass git diff.
+          git ls-files --error-unmatch -- native-runtime-helper.mjs \
+            dsh-history/package.json dsh-history/lib/dsh-history-helper.mjs
+          git diff --exit-code --stat HEAD -- native-runtime-helper.mjs dsh-history/
 
   file-size-check:
     name: File Size Check
