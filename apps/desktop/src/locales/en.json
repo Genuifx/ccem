@@ -1132,6 +1132,7 @@
     "disconnectChannel": "Disconnect"
   },
   "environments": {
+    "noResults": "No matching environments",
     "title": "Environments",
     "description": "Configure and manage your API environments",
     "addEnv": "Add Environment",
@@ -1413,6 +1414,7 @@
     "usageHint": "Use this skill in Claude Code:"
   },
   "settings": {
+    "language": "Language",
     "subtitle": "App configuration and preferences",
     "appearance": "Appearance",
     "theme": "Theme",

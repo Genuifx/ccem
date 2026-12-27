@@ -323,7 +323,7 @@ test('explicit download reports progress, cancels, retries, and becomes ready wi
   current.install.state = 'installed'; current.managed = candidate('available', selection('managed')); current.selected = selection('managed');
   await poll();
   assert.match(document.body.textContent, /\/ccem\/runtime\/claude/);
-  assert.equal(document.querySelector('[data-claude-runtime-progress]'), null);
+  assert.ok(document.querySelector('[data-claude-runtime-progress]') === null);
   assert.equal(commands('create_native_session').length, 0);
   assert.equal(commands('send_native_session_input').length, 0);
   assert.ok(document.querySelector('[data-claude-runtime-required]'), 'successful install leaves the saved draft under user control');
@@ -350,7 +350,7 @@ test('download errors retain selection and offer explicit retry; unsupported pla
   assert.equal(commands('install_claude_runtime').length, 0);
   current.supported = false; current.unsupportedReason = 'Unsupported platform';
   await click('[data-claude-runtime-refresh]');
-  assert.equal(host.querySelector('[data-claude-runtime-download]'), null);
+  assert.ok(host.querySelector('[data-claude-runtime-download]') === null);
   assert.match(host.textContent, /Unsupported platform/);
 });
 
@@ -406,7 +406,7 @@ test('profile login auth failures do not trigger installation setup', async () =
     return structuredClone(current);
   };
   await mount('profile'); await click('[data-testid="agent-profile-claude"] button');
-  assert.equal(document.querySelector('[data-claude-runtime-required]'), null);
+  assert.ok(document.querySelector('[data-claude-runtime-required]') === null);
   assert.deepEqual(globalThis.__runtimeToasts, ['Authentication failed']);
   assert.equal(commands('install_claude_runtime').length, 0);
   assert.equal(commands('set_claude_runtime_registry').length, 0);

@@ -225,7 +225,7 @@ test('ComposerControls lets Codex pick a model and per-model effort instead of a
     await settle();
     const trigger = container.querySelector('[data-testid="composer-model-effort-trigger"]');
     assert.match(trigger.textContent, /Codex default model/);
-    assert.equal(container.querySelector('[data-env-group-row]'), null, 'Codex must not show the environment list');
+    assert.ok(container.querySelector('[data-env-group-row]') === null, 'Codex must not show the environment list');
     assert.doesNotMatch(container.textContent, /Environment/);
     let slider = container.querySelector('[role="slider"]');
     assert.equal(slider.getAttribute('aria-valuemax'), '4');
@@ -250,7 +250,7 @@ test('ComposerControls lets Codex pick a model and per-model effort instead of a
 
     // 5. Live sessions cannot unset a picked model: no default row there.
     await act(async () => { mounted.render({ ...baseProps, model: 'gpt-6-sol', allowDefaultModel: false }); });
-    assert.equal(container.querySelector('[data-agy-model-option=""]'), null);
+    assert.ok(container.querySelector('[data-agy-model-option=""]') === null);
     assert.match(trigger.textContent, /GPT-6 Sol/);
 
     await act(async () => mounted.unmount());

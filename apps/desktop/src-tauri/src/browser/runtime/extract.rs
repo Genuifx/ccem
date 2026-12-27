@@ -818,6 +818,7 @@ fn io_error() -> ExtractionError {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(unix)]
     use crate::browser::runtime::manifest::RuntimeDeclaredSymlink;
     use crate::browser::runtime::manifest::{
         RuntimeArchitecture, RuntimeArchiveFormat, RuntimeArchiveIdentity,

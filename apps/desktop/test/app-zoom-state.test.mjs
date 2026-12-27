@@ -146,7 +146,7 @@ test('mount resets native WebView zoom to 1x while applying stored root rem scal
   assert.equal(documentElement.style.fontSize, '12.8px');
   assert.equal(documentElement.style.getPropertyValue('--ccem-app-zoom'), '0.8');
   assert.equal(documentElement.dataset.appZoom, '0.8');
-  assert.equal(documentElement.dataset.zoomTransitioning, undefined, 'mount should not mark interactive transition');
+  assert.ok(documentElement.dataset.zoomTransitioning === undefined, 'mount should not mark interactive transition');
   assert.deepEqual(zoomEvents, [0.8]);
   assert.deepEqual(feedbackEvents, [], 'mount must not pop the interactive zoom HUD');
   await settleNativeZoom();
@@ -157,7 +157,7 @@ test('mount resets native WebView zoom to 1x while applying stored root rem scal
 test('perceptual zoom ladder steps smoothly from 50% to 200% and handles legacy stored floats', () => {
   const { api, documentElement, nativeSetZoomCalls, readStored, feedbackEvents, dispose } = mountZoom();
   assert.equal(documentElement.style.fontSize, '');
-  assert.equal(documentElement.dataset.appZoom, undefined);
+  assert.ok(documentElement.dataset.appZoom === undefined);
 
   const upExpected = [1.1, 1.2, 1.35, 1.5, 1.75, 2, 2];
   for (const expected of upExpected) {
@@ -172,8 +172,8 @@ test('perceptual zoom ladder steps smoothly from 50% to 200% and handles legacy 
   api.dispatchAppZoomCommand('zoom_reset');
   assert.equal(api.readAppZoom(), 1);
   assert.equal(documentElement.style.fontSize, '');
-  assert.equal(documentElement.dataset.appZoom, undefined);
-  assert.equal(readStored(), null);
+  assert.ok(documentElement.dataset.appZoom === undefined);
+  assert.ok(readStored() === null);
 
   const downExpected = [0.9, 0.8, 0.75, 0.67, 0.6, 0.5, 0.5];
   for (const expected of downExpected) {
@@ -199,7 +199,7 @@ test('interactive zoom freezes CSS transitions for two animation frames to preve
   flushAnimationFrame();
   assert.equal(documentElement.dataset.zoomTransitioning, 'true');
   flushAnimationFrame();
-  assert.equal(documentElement.dataset.zoomTransitioning, undefined);
+  assert.ok(documentElement.dataset.zoomTransitioning === undefined);
   dispose();
 });
 
@@ -338,7 +338,7 @@ test('AppZoomHud stays hidden on mount, shows percentage on feedback, and dispat
   await React.act(async () => {
     root.render(React.createElement(hudExports.AppZoomHud));
   });
-  assert.equal(dom.window.document.querySelector('[data-testid="app-zoom-hud"]'), null);
+  assert.ok(dom.window.document.querySelector('[data-testid="app-zoom-hud"]') === null);
 
   await React.act(async () => {
     dom.window.dispatchEvent(new dom.window.CustomEvent('ccem-zoom-feedback', { detail: { zoom: 1.35 } }));

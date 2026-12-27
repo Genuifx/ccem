@@ -163,6 +163,17 @@ describe('permissions', () => {
   });
 
   describe('showCurrentMode', () => {
+    it('wraps a wider-than-terminal rule without losing the end of the command', () => {
+      const claudeDir = path.join(tempDir, '.claude');
+      fs.mkdirSync(claudeDir);
+      const rule = 'Bash(' + 'x'.repeat(152) + ':last-argument)';
+      fs.writeFileSync(path.join(claudeDir, 'settings.local.json'),
+        JSON.stringify({ permissions: { allow: [rule], deny: [] } }));
+      const output = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+      showCurrentMode();
+      expect(output.mock.calls.flat().join('').replace(/\s/g, '')).toContain(rule);
+    });
+
     it('renders very long permission rules completely without stalling', () => {
       const claudeDir = path.join(tempDir, '.claude');
       fs.mkdirSync(claudeDir);

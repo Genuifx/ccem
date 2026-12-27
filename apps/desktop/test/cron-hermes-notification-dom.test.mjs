@@ -98,7 +98,7 @@ test('chooses a paired bot without any workspace field and can turn delivery off
  assert.deepEqual(changes,[{routeId:'route-1',generation:1}]);
  assert.match(document.querySelector('[role=combobox]').textContent,/My report bot/);
  await openPicker();await choose('cron.hermesOff');
- assert.equal(changes.at(-1),null);
+ assert.ok(changes.at(-1) === null);
 });
 test('preserves a stale saved target instead of silently selecting another bot',async()=>{
  root=harness.mount(mountPoint,{routeId:'route-1',generation:0,subscriptionId:'old-grant'});await flush();

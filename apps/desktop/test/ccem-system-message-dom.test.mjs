@@ -463,7 +463,7 @@ test('WorkspaceTranscriptList mounts all v3 tiered cards, centered strips, expan
   assert.ok(chips.some((text) => text.includes('Antigravity · Gemini 4 Neon') && text.includes('high')));
   assert.ok(chips.some((text) => text.includes('Codex · GPT-6.3 Astra') && text.includes('high')));
   assert.ok(chips.some((text) => text.includes('Claude · GLM-5.4') && text.includes('high')));
-  assert.equal(settingsCard.querySelector('[data-ccem-raw-box]'), null);
+  assert.ok(settingsCard.querySelector('[data-ccem-raw-box]') === null);
   await harness.act(async () => {
     settingsCard.querySelector('[data-ccem-raw-toggle]').click();
   });

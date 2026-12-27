@@ -119,11 +119,10 @@ pub fn harden_ccem_storage(root: &Path) -> io::Result<()> {
     Ok(())
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
 
-    #[cfg(unix)]
     #[test]
     fn private_directory_and_atomic_file_start_restricted() {
         use std::os::unix::fs::PermissionsExt;
@@ -145,7 +144,6 @@ mod tests {
         assert_eq!(fs::read(&state).unwrap(), b"{}");
     }
 
-    #[cfg(unix)]
     #[test]
     fn migration_hardens_only_known_regular_files() {
         use std::os::unix::fs::PermissionsExt;

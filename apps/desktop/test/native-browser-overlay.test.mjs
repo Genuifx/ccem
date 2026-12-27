@@ -374,7 +374,7 @@ test('StrictMode ref registration survives effect replay and unmount retires it'
   React.act(() => root.unmount());
   activeManagers[0].flush();
   assert.deepEqual(sent.at(-1).regions, []);
-  assert.equal(forwarded.current, null);
+  assert.ok(forwarded.current === null);
   h.view.dispatchEvent(new h.view.Event('pagehide'));
 });
 
@@ -430,7 +430,7 @@ test('a CEF click dismisses a real non-modal Radix popover and leaves its viewpo
   assert.ok(h.view.document.querySelector('[data-popover]'));
   React.act(() => h.manager.pointerDown({ x: 700, y: 400, button: 0 }));
   assert.deepEqual(changes, [false]);
-  assert.equal(h.view.document.querySelector('[data-popover]'), null);
+  assert.ok(h.view.document.querySelector('[data-popover]') === null);
   assert.equal(viewport.isConnected, true);
   React.act(() => root.unmount());
   // Radix restores focus in a deferred unmount event; keep this DOM's event
@@ -515,21 +515,21 @@ test('one search-open request mounts its real dialog after a transient modal ACK
   const { store } = h;
   await h.click('#request-search');
   assert.equal(store.isOccluded(), true);
-  assert.equal(h.view.document.querySelector('[data-search-overlay]'), null, 'failed ACK must keep the dialog unmounted');
+  assert.ok(h.view.document.querySelector('[data-search-overlay]') === null, 'failed ACK must keep the dialog unmounted');
   assert.equal(h.retries.size, 1);
   h.unregister();
   h.releaseViewport();
   await h.retry();
   assert.ok(h.view.document.querySelector('[data-search-overlay]'), 'the same open request completes without another click');
   await h.click('#close-search');
-  assert.equal(h.view.document.querySelector('[data-search-overlay]'), null);
+  assert.ok(h.view.document.querySelector('[data-search-overlay]') === null);
   assert.equal(store.isOccluded(), false, 'unmounted panel must not strand the transition queue');
 });
 
 test('canceling a search before its failed modal ACK recovers drains the real store and allows another request', async (t) => {
   const h = await searchHarness(t);
   await h.click('#request-search');
-  assert.equal(h.view.document.querySelector('[data-search-overlay]'), null);
+  assert.ok(h.view.document.querySelector('[data-search-overlay]') === null);
   assert.equal(h.retries.size, 1);
   await h.click('#cancel-search');
   assert.equal(h.store.isOccluded(), false, 'cancel must release the effective guard without waiting for IPC recovery');

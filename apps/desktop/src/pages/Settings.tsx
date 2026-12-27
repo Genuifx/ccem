@@ -500,7 +500,7 @@ export function Settings() {
       {/* Language */}
       <div>
         <label className="block text-sm font-medium text-foreground mb-2">
-          {t('settings.language') || '语言 / Language'}
+          {t('settings.language')}
         </label>
         <div className="inline-flex items-center gap-0.5 p-0.5 rounded-lg border border-border-subtle bg-muted/30">
           <button

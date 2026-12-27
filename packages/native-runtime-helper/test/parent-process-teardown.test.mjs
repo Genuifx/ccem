@@ -33,8 +33,9 @@ test('parent stdin EOF kills the owned helper group and stubborn descendant only
   const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'ccem-parent-eof-test-'));
   let sibling;
   let helper;
+  let descendantPid;
   t.after(async () => {
-    if (helper && processExists(helper.pid)) {
+    if (helper?.pid && (processExists(helper.pid) || (descendantPid && processExists(descendantPid)))) {
       try {
         process.kill(-helper.pid, 'SIGKILL');
       } catch {
@@ -47,24 +48,21 @@ test('parent stdin EOF kills the owned helper group and stubborn descendant only
     }
     await fs.rm(tempDir, { recursive: true, force: true });
   });
-  const entry = path.join(tempDir, 'parent-eof-harness.ts');
   const outfile = path.join(tempDir, 'parent-eof-harness.mjs');
-  const teardownModule = path.join(packageDir, 'src', 'parentProcessTeardown.ts');
-  await fs.writeFile(entry, `
-    import { spawn } from 'node:child_process';
-    import { terminateOwnedProcessGroupOnParentClose } from ${JSON.stringify(teardownModule)};
-
-    const descendant = spawn('/bin/sh', ['-c', 'trap "" TERM; while :; do /bin/sleep 1; done'], {
-      stdio: 'ignore',
-    });
-    process.stdout.write(String(descendant.pid) + '\\n');
-    process.stdin.resume();
-    process.stdin.on('end', () => {
-      if (!terminateOwnedProcessGroupOnParentClose()) process.exit(2);
-    });
-  `);
+  // Let the production readline handler own EOF. Calling the teardown utility
+  // in a test listener would miss a disconnected or failing handler in index.ts.
   await build({
-    entryPoints: [entry],
+    stdin: {
+      resolveDir: packageDir,
+      contents: `
+        import './src/index.ts';
+        import { spawn } from 'node:child_process';
+        const descendant = spawn('/bin/sh', ['-c', 'trap "" TERM; exec /bin/sleep 30'], {
+          stdio: 'ignore',
+        });
+        process.stdout.write('descendant=' + descendant.pid + '\\n');
+      `,
+    },
     outfile,
     bundle: true,
     platform: 'node',
@@ -78,13 +76,13 @@ test('parent stdin EOF kills the owned helper group and stubborn descendant only
     detached: true,
     stdio: ['pipe', 'pipe', 'inherit'],
   });
-  const descendantPid = await new Promise((resolve, reject) => {
+  descendantPid = await new Promise((resolve, reject) => {
     let stdout = '';
     helper.stdout.setEncoding('utf8');
     helper.stdout.on('data', (chunk) => {
       stdout += chunk;
-      const line = stdout.split('\n')[0];
-      if (/^\d+$/.test(line)) resolve(Number(line));
+      const match = /^descendant=(\d+)\n/m.exec(stdout);
+      if (match) resolve(Number(match[1]));
     });
     helper.once('error', reject);
     helper.once('exit', (code, signal) => {
@@ -93,6 +91,7 @@ test('parent stdin EOF kills the owned helper group and stubborn descendant only
   });
 
   assert.notEqual(helper.pid, process.pid);
+  assert.ok(processExists(descendantPid), 'owned process must be alive before closing stdin');
   helper.stdin.end();
   await waitUntilGone(helper.pid, 'helper survived parent stdin EOF');
   await waitUntilGone(descendantPid, 'stubborn descendant survived parent stdin EOF');

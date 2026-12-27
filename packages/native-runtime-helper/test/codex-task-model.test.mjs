@@ -107,6 +107,14 @@ for (const resumed of [false, true]) {
   }
 }
 
+test('an unknown reasoning effort fails before invoking the Codex binary', async (t) => {
+  const h = await launch(t);
+  h.send({ ...h.init, effort: 'unsupported', initial_prompt: 'must not execute' });
+  const error = await h.wait((o) => o.type === 'status' && o.status === 'error');
+  assert.match(error.detail, /Unsupported Codex reasoning effort/);
+  assert.deepEqual(await h.args(), []);
+});
+
 test('provider rejection of explicit model is an error with no default-model retry', async (t) => {
   const h = await launch(t);
   h.send({ ...h.init, model: 'unavailable-model', initial_prompt: 'first' });

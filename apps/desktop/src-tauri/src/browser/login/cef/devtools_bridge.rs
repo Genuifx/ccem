@@ -261,18 +261,36 @@ mod tests {
     fn closing_an_observer_unblocks_its_exact_reader_while_the_sender_is_retained() {
         let bridge = CefDevToolsBridge::new(|_| Ok(()));
         let (mut reader, _writer, observer) = bridge.into_parts();
+        let (idle_sender, idle_receiver) = mpsc::sync_channel(0);
         let (result_sender, result_receiver) = mpsc::sync_channel(1);
         let worker = thread::spawn(move || {
             let mut output = [0_u8; 8];
-            result_sender.send(reader.read(&mut output)).unwrap();
+            // An open, empty bridge polls. Wait for an actual idle poll before
+            // closing and allow further polls while the closer is descheduled.
+            let mut idle = Some(idle_sender);
+            loop {
+                match reader.read(&mut output) {
+                    Err(err) if err.kind() == io::ErrorKind::TimedOut => {
+                        if let Some(sender) = idle.take() {
+                            sender.send(()).unwrap();
+                        }
+                    }
+                    result => {
+                        result_sender.send(result).unwrap();
+                        break;
+                    }
+                }
+            }
         });
 
-        thread::sleep(Duration::from_millis(10));
+        idle_receiver
+            .recv_timeout(Duration::from_secs(2))
+            .expect("the open reader must poll before close");
         observer.close();
 
         assert_eq!(
             result_receiver
-                .recv_timeout(Duration::from_millis(250))
+                .recv_timeout(Duration::from_secs(2))
                 .expect("the exact surface close must wake its retained reader")
                 .unwrap(),
             0

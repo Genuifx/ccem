@@ -1,11 +1,11 @@
-export type ClaudePermissionMode =
-  | 'default'
-  | 'manual'
-  | 'acceptEdits'
-  | 'bypassPermissions'
-  | 'plan'
-  | 'dontAsk'
-  | 'auto';
+import type { PermissionMode } from '@anthropic-ai/claude-agent-sdk';
+
+export type ClaudePermissionMode = PermissionMode | 'manual';
+
+// Preserve the legacy CCEM spelling on the wire. The SDK calls this mode "default".
+export function sdkPermissionMode(mode: ClaudePermissionMode): PermissionMode {
+  return mode === 'manual' ? 'default' : mode;
+}
 
 export type ClaudePermissionSettings = {
   permissionMode: ClaudePermissionMode;

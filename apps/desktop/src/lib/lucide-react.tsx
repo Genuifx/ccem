@@ -9,159 +9,158 @@ import {
   type SVGProps,
 } from 'react';
 import { HugeiconsIcon, type IconSvgElement } from '@hugeicons/react';
-import {
-  DiscordIcon,
-  SlackIcon,
-  TelegramIcon,
-  WechatIcon,
-  Activity01Icon,
-  Alert02Icon,
-  AlertCircleIcon,
-  AppWindowIcon,
-  Archive01Icon,
-  ArchiveRestoreIcon,
-  ArrowDown01Icon,
-  ArrowLeft01Icon,
-  ArrowRight01Icon,
-  ArrowUp01Icon,
-  ArrowUpDoubleIcon,
-  ArrowUpDownIcon,
-  AttachmentIcon,
-  BadgeAlertIcon,
-  BarChartIcon,
-  Book01Icon,
-  BookOpen01Icon,
-  BrainIcon,
-  Bug01Icon,
-  Building02Icon,
-  Cancel01Icon,
-  CancelCircleIcon,
-  CheckListIcon,
-  CheckmarkCircle02Icon,
-  CircleIcon,
-  ClipboardCheckIcon,
-  ClipboardIcon,
-  Clock01Icon,
-  Clock04Icon,
-  CommandIcon,
-  ComputerIcon,
-  ComputerPhoneSyncIcon,
-  Copy01Icon,
-  DashboardSpeed01Icon,
-  Delete02Icon,
-  DiamondIcon,
-  Dollar01Icon,
-  Download01Icon,
-  Edit02Icon,
-  File01Icon,
-  File02Icon,
-  FileCheckIcon,
-  FileCodeIcon,
-  FileEditIcon,
-  FileImageIcon,
-  FileScriptIcon,
-  FileSpreadsheetIcon,
-  Files01Icon,
-  FireIcon,
-  FloppyDiskIcon,
-  Folder01Icon,
-  FolderOpenIcon,
-  FolderSearchIcon,
-  FolderTreeIcon,
-  GitBranchIcon,
-  GitCompareIcon,
-  GitForkIcon,
-  GitPullRequestIcon,
-  Globe02Icon,
-  GridViewIcon,
-  HashtagIcon,
-  HeartCheckIcon,
-  HelpCircleIcon,
-  Home01Icon,
-  Idea01Icon,
-  Image01Icon,
-  InformationCircleIcon,
-  Key01Icon,
-  Layers01Icon,
-  LayoutTwoColumnIcon,
-  LeftToRightListBulletIcon,
-  Link01Icon,
-  Link02Icon,
-  LinkSquare01Icon,
-  LinkSquare02Icon,
-  Loading03Icon,
-  Mail01Icon,
-  Maximize01Icon,
-  Message01Icon,
-  Message02Icon,
-  MessageBlockedIcon,
-  MessageMultiple01Icon,
-  Minimize01Icon,
-  MinusSignIcon,
-  Moon02Icon,
-  MoreHorizontalIcon,
-  NewsIcon,
-  Notification01Icon,
-  Notification03Icon,
-  PackageDeliveredIcon,
-  PackageIcon,
-  PaintBoardIcon,
-  PanelBottomCloseIcon,
-  PauseIcon,
-  PencilEdit01Icon,
-  PencilEdit02Icon,
-  PinIcon,
-  PlayIcon,
-  Plug01Icon,
-  PlusSignIcon,
-  PlusSignSquareIcon,
-  QrCodeIcon,
-  QuoteDownIcon,
-  RadioIcon,
-  RefreshIcon,
-  Robot01Icon,
-  Rocket01Icon,
-  RotateLeft01Icon,
-  Undo02Icon,
-  RotateRight01Icon,
-  Route01Icon,
-  Router01Icon,
-  ScissorIcon,
-  ScrollIcon,
-  Search01Icon,
-  SecurityBlockIcon,
-  SecurityCheckIcon,
-  SecurityWarningIcon,
-  SentIcon,
-  ServerStack01Icon,
-  Settings01Icon,
-  Settings02Icon,
-  Share01Icon,
-  Shield01Icon,
-  ShieldBanIcon,
-  SidebarLeft01Icon,
-  SidebarRight01Icon,
-  SourceCodeCircleIcon,
-  SourceCodeIcon,
-  SparklesIcon,
-  SquareIcon,
-  SquareLock01Icon,
-  StarIcon,
-  Sun01Icon,
-  Target01Icon,
-  TerminalIcon,
-  TestTube01Icon,
-  Tick02Icon,
-  Timer01Icon,
-  TradeDownIcon,
-  TradeUpIcon,
-  UserCircleIcon,
-  UserGroupIcon,
-  ViewIcon,
-  WorkflowSquare01Icon,
-  Wrench01Icon,
-  ZapIcon,
-} from '@hugeicons/core-free-icons';
+// Import individual icons so the compiler need not parse the full catalog.
+import DiscordIcon from '@hugeicons/core-free-icons/DiscordIcon';
+import SlackIcon from '@hugeicons/core-free-icons/SlackIcon';
+import TelegramIcon from '@hugeicons/core-free-icons/TelegramIcon';
+import WechatIcon from '@hugeicons/core-free-icons/WechatIcon';
+import Activity01Icon from '@hugeicons/core-free-icons/Activity01Icon';
+import Alert02Icon from '@hugeicons/core-free-icons/Alert02Icon';
+import AlertCircleIcon from '@hugeicons/core-free-icons/AlertCircleIcon';
+import AppWindowIcon from '@hugeicons/core-free-icons/AppWindowIcon';
+import Archive01Icon from '@hugeicons/core-free-icons/Archive01Icon';
+import ArchiveRestoreIcon from '@hugeicons/core-free-icons/ArchiveRestoreIcon';
+import ArrowDown01Icon from '@hugeicons/core-free-icons/ArrowDown01Icon';
+import ArrowLeft01Icon from '@hugeicons/core-free-icons/ArrowLeft01Icon';
+import ArrowRight01Icon from '@hugeicons/core-free-icons/ArrowRight01Icon';
+import ArrowUp01Icon from '@hugeicons/core-free-icons/ArrowUp01Icon';
+import ArrowUpDoubleIcon from '@hugeicons/core-free-icons/ArrowUpDoubleIcon';
+import ArrowUpDownIcon from '@hugeicons/core-free-icons/ArrowUpDownIcon';
+import AttachmentIcon from '@hugeicons/core-free-icons/AttachmentIcon';
+import BadgeAlertIcon from '@hugeicons/core-free-icons/BadgeAlertIcon';
+import BarChartIcon from '@hugeicons/core-free-icons/BarChartIcon';
+import Book01Icon from '@hugeicons/core-free-icons/Book01Icon';
+import BookOpen01Icon from '@hugeicons/core-free-icons/BookOpen01Icon';
+import BrainIcon from '@hugeicons/core-free-icons/BrainIcon';
+import Bug01Icon from '@hugeicons/core-free-icons/Bug01Icon';
+import Building02Icon from '@hugeicons/core-free-icons/Building02Icon';
+import Cancel01Icon from '@hugeicons/core-free-icons/Cancel01Icon';
+import CancelCircleIcon from '@hugeicons/core-free-icons/CancelCircleIcon';
+import CheckListIcon from '@hugeicons/core-free-icons/CheckListIcon';
+import CheckmarkCircle02Icon from '@hugeicons/core-free-icons/CheckmarkCircle02Icon';
+import CircleIcon from '@hugeicons/core-free-icons/CircleIcon';
+import ClipboardCheckIcon from '@hugeicons/core-free-icons/ClipboardCheckIcon';
+import ClipboardIcon from '@hugeicons/core-free-icons/ClipboardIcon';
+import Clock01Icon from '@hugeicons/core-free-icons/Clock01Icon';
+import Clock04Icon from '@hugeicons/core-free-icons/Clock04Icon';
+import CommandIcon from '@hugeicons/core-free-icons/CommandIcon';
+import ComputerIcon from '@hugeicons/core-free-icons/ComputerIcon';
+import ComputerPhoneSyncIcon from '@hugeicons/core-free-icons/ComputerPhoneSyncIcon';
+import Copy01Icon from '@hugeicons/core-free-icons/Copy01Icon';
+import DashboardSpeed01Icon from '@hugeicons/core-free-icons/DashboardSpeed01Icon';
+import Delete02Icon from '@hugeicons/core-free-icons/Delete02Icon';
+import DiamondIcon from '@hugeicons/core-free-icons/DiamondIcon';
+import Dollar01Icon from '@hugeicons/core-free-icons/Dollar01Icon';
+import Download01Icon from '@hugeicons/core-free-icons/Download01Icon';
+import Edit02Icon from '@hugeicons/core-free-icons/Edit02Icon';
+import File01Icon from '@hugeicons/core-free-icons/File01Icon';
+import File02Icon from '@hugeicons/core-free-icons/File02Icon';
+import FileCheckIcon from '@hugeicons/core-free-icons/FileCheckIcon';
+import FileCodeIcon from '@hugeicons/core-free-icons/FileCodeIcon';
+import FileEditIcon from '@hugeicons/core-free-icons/FileEditIcon';
+import FileImageIcon from '@hugeicons/core-free-icons/FileImageIcon';
+import FileScriptIcon from '@hugeicons/core-free-icons/FileScriptIcon';
+import FileSpreadsheetIcon from '@hugeicons/core-free-icons/FileSpreadsheetIcon';
+import Files01Icon from '@hugeicons/core-free-icons/Files01Icon';
+import FireIcon from '@hugeicons/core-free-icons/FireIcon';
+import FloppyDiskIcon from '@hugeicons/core-free-icons/FloppyDiskIcon';
+import Folder01Icon from '@hugeicons/core-free-icons/Folder01Icon';
+import FolderOpenIcon from '@hugeicons/core-free-icons/FolderOpenIcon';
+import FolderSearchIcon from '@hugeicons/core-free-icons/FolderSearchIcon';
+import FolderTreeIcon from '@hugeicons/core-free-icons/FolderTreeIcon';
+import GitBranchIcon from '@hugeicons/core-free-icons/GitBranchIcon';
+import GitCompareIcon from '@hugeicons/core-free-icons/GitCompareIcon';
+import GitForkIcon from '@hugeicons/core-free-icons/GitForkIcon';
+import GitPullRequestIcon from '@hugeicons/core-free-icons/GitPullRequestIcon';
+import Globe02Icon from '@hugeicons/core-free-icons/Globe02Icon';
+import GridViewIcon from '@hugeicons/core-free-icons/GridViewIcon';
+import HashtagIcon from '@hugeicons/core-free-icons/HashtagIcon';
+import HeartCheckIcon from '@hugeicons/core-free-icons/HeartCheckIcon';
+import HelpCircleIcon from '@hugeicons/core-free-icons/HelpCircleIcon';
+import Home01Icon from '@hugeicons/core-free-icons/Home01Icon';
+import Idea01Icon from '@hugeicons/core-free-icons/Idea01Icon';
+import Image01Icon from '@hugeicons/core-free-icons/Image01Icon';
+import InformationCircleIcon from '@hugeicons/core-free-icons/InformationCircleIcon';
+import Key01Icon from '@hugeicons/core-free-icons/Key01Icon';
+import Layers01Icon from '@hugeicons/core-free-icons/Layers01Icon';
+import LayoutTwoColumnIcon from '@hugeicons/core-free-icons/LayoutTwoColumnIcon';
+import LeftToRightListBulletIcon from '@hugeicons/core-free-icons/LeftToRightListBulletIcon';
+import Link01Icon from '@hugeicons/core-free-icons/Link01Icon';
+import Link02Icon from '@hugeicons/core-free-icons/Link02Icon';
+import LinkSquare01Icon from '@hugeicons/core-free-icons/LinkSquare01Icon';
+import LinkSquare02Icon from '@hugeicons/core-free-icons/LinkSquare02Icon';
+import Loading03Icon from '@hugeicons/core-free-icons/Loading03Icon';
+import Mail01Icon from '@hugeicons/core-free-icons/Mail01Icon';
+import Maximize01Icon from '@hugeicons/core-free-icons/Maximize01Icon';
+import Message01Icon from '@hugeicons/core-free-icons/Message01Icon';
+import Message02Icon from '@hugeicons/core-free-icons/Message02Icon';
+import MessageBlockedIcon from '@hugeicons/core-free-icons/MessageBlockedIcon';
+import MessageMultiple01Icon from '@hugeicons/core-free-icons/MessageMultiple01Icon';
+import Minimize01Icon from '@hugeicons/core-free-icons/Minimize01Icon';
+import MinusSignIcon from '@hugeicons/core-free-icons/MinusSignIcon';
+import Moon02Icon from '@hugeicons/core-free-icons/Moon02Icon';
+import MoreHorizontalIcon from '@hugeicons/core-free-icons/MoreHorizontalIcon';
+import NewsIcon from '@hugeicons/core-free-icons/NewsIcon';
+import Notification01Icon from '@hugeicons/core-free-icons/Notification01Icon';
+import Notification03Icon from '@hugeicons/core-free-icons/Notification03Icon';
+import PackageDeliveredIcon from '@hugeicons/core-free-icons/PackageDeliveredIcon';
+import PackageIcon from '@hugeicons/core-free-icons/PackageIcon';
+import PaintBoardIcon from '@hugeicons/core-free-icons/PaintBoardIcon';
+import PanelBottomCloseIcon from '@hugeicons/core-free-icons/PanelBottomCloseIcon';
+import PauseIcon from '@hugeicons/core-free-icons/PauseIcon';
+import PencilEdit01Icon from '@hugeicons/core-free-icons/PencilEdit01Icon';
+import PencilEdit02Icon from '@hugeicons/core-free-icons/PencilEdit02Icon';
+import PinIcon from '@hugeicons/core-free-icons/PinIcon';
+import PlayIcon from '@hugeicons/core-free-icons/PlayIcon';
+import Plug01Icon from '@hugeicons/core-free-icons/Plug01Icon';
+import PlusSignIcon from '@hugeicons/core-free-icons/PlusSignIcon';
+import PlusSignSquareIcon from '@hugeicons/core-free-icons/PlusSignSquareIcon';
+import QrCodeIcon from '@hugeicons/core-free-icons/QrCodeIcon';
+import QuoteDownIcon from '@hugeicons/core-free-icons/QuoteDownIcon';
+import RadioIcon from '@hugeicons/core-free-icons/RadioIcon';
+import RefreshIcon from '@hugeicons/core-free-icons/RefreshIcon';
+import Robot01Icon from '@hugeicons/core-free-icons/Robot01Icon';
+import Rocket01Icon from '@hugeicons/core-free-icons/Rocket01Icon';
+import RotateLeft01Icon from '@hugeicons/core-free-icons/RotateLeft01Icon';
+import Undo02Icon from '@hugeicons/core-free-icons/Undo02Icon';
+import RotateRight01Icon from '@hugeicons/core-free-icons/RotateRight01Icon';
+import Route01Icon from '@hugeicons/core-free-icons/Route01Icon';
+import Router01Icon from '@hugeicons/core-free-icons/Router01Icon';
+import ScissorIcon from '@hugeicons/core-free-icons/ScissorIcon';
+import ScrollIcon from '@hugeicons/core-free-icons/ScrollIcon';
+import Search01Icon from '@hugeicons/core-free-icons/Search01Icon';
+import SecurityBlockIcon from '@hugeicons/core-free-icons/SecurityBlockIcon';
+import SecurityCheckIcon from '@hugeicons/core-free-icons/SecurityCheckIcon';
+import SecurityWarningIcon from '@hugeicons/core-free-icons/SecurityWarningIcon';
+import SentIcon from '@hugeicons/core-free-icons/SentIcon';
+import ServerStack01Icon from '@hugeicons/core-free-icons/ServerStack01Icon';
+import Settings01Icon from '@hugeicons/core-free-icons/Settings01Icon';
+import Settings02Icon from '@hugeicons/core-free-icons/Settings02Icon';
+import Share01Icon from '@hugeicons/core-free-icons/Share01Icon';
+import Shield01Icon from '@hugeicons/core-free-icons/Shield01Icon';
+import ShieldBanIcon from '@hugeicons/core-free-icons/ShieldBanIcon';
+import SidebarLeft01Icon from '@hugeicons/core-free-icons/SidebarLeft01Icon';
+import SidebarRight01Icon from '@hugeicons/core-free-icons/SidebarRight01Icon';
+import SourceCodeCircleIcon from '@hugeicons/core-free-icons/SourceCodeCircleIcon';
+import SourceCodeIcon from '@hugeicons/core-free-icons/SourceCodeIcon';
+import SparklesIcon from '@hugeicons/core-free-icons/SparklesIcon';
+import SquareIcon from '@hugeicons/core-free-icons/SquareIcon';
+import SquareLock01Icon from '@hugeicons/core-free-icons/SquareLock01Icon';
+import StarIcon from '@hugeicons/core-free-icons/StarIcon';
+import Sun01Icon from '@hugeicons/core-free-icons/Sun01Icon';
+import Target01Icon from '@hugeicons/core-free-icons/Target01Icon';
+import TerminalIcon from '@hugeicons/core-free-icons/TerminalIcon';
+import TestTube01Icon from '@hugeicons/core-free-icons/TestTube01Icon';
+import Tick02Icon from '@hugeicons/core-free-icons/Tick02Icon';
+import Timer01Icon from '@hugeicons/core-free-icons/Timer01Icon';
+import TradeDownIcon from '@hugeicons/core-free-icons/TradeDownIcon';
+import TradeUpIcon from '@hugeicons/core-free-icons/TradeUpIcon';
+import UserCircleIcon from '@hugeicons/core-free-icons/UserCircleIcon';
+import UserGroupIcon from '@hugeicons/core-free-icons/UserGroupIcon';
+import ViewIcon from '@hugeicons/core-free-icons/ViewIcon';
+import WorkflowSquare01Icon from '@hugeicons/core-free-icons/WorkflowSquare01Icon';
+import Wrench01Icon from '@hugeicons/core-free-icons/Wrench01Icon';
+import ZapIcon from '@hugeicons/core-free-icons/ZapIcon';
 
 export interface LucideProps extends Partial<SVGProps<SVGSVGElement>> {
   size?: string | number;

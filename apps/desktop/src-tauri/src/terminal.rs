@@ -344,6 +344,13 @@ fn check_ccem_launch_support() -> bool {
 }
 
 fn binary_exists(path: &std::path::Path) -> bool {
+    // GUI fixtures must never execute a globally installed CLI as a probe.
+    #[cfg(all(test, target_os = "macos"))]
+    if let Some(root) = std::env::var_os(crate::launch_regression_tests::GUI_HOME) {
+        if !path.starts_with(root) {
+            return false;
+        }
+    }
     path.exists() && path.is_file()
 }
 

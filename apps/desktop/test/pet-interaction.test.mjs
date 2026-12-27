@@ -125,6 +125,25 @@ test('didWindowMove distinguishes click-in-place and drag failures from actual u
   assert.equal(didWindowMove({ x: 3008, y: 1552 }, null), false);
 });
 
+test('pet refresh reuses an unchanged preview and reads the next event once', async () => {
+  const { hydrateNativeSessionDisplayWithGuard } = await importPetInteraction();
+  const displayCache = new Map();
+  const reads = [];
+  const refresh = seq => hydrateNativeSessionDisplayWithGuard({
+    session: { runtime_id: 'pet', created_at: '2026-01-02T00:00:00Z', last_event_seq: seq, status: 'running' },
+    displayCache,
+    shouldContinue: () => true,
+    fetchPreview: async id => { reads.push(id); return { events: [] }; },
+    fetchSummary: async () => ({ initial_user_prompt: 'Update ' + seq }),
+  });
+  assert.equal((await refresh(1)).title, 'Update 1');
+  assert.equal((await refresh(1)).title, 'Update 1');
+  assert.deepEqual(reads, ['pet']);
+  assert.equal((await refresh(2)).title, 'Update 2');
+  assert.equal((await refresh(2)).title, 'Update 2');
+  assert.deepEqual(reads, ['pet', 'pet']);
+});
+
 test('hydrateNativeSessionDisplayWithGuard aborts summary fallback when disabled mid-preview', async () => {
   const { hydrateNativeSessionDisplayWithGuard } = await importPetInteraction();
 

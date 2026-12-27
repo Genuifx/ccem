@@ -37,6 +37,8 @@ mod history;
 mod interactive_runtime;
 #[cfg(test)]
 mod ipc_isolation_tests;
+#[cfg(all(test, target_os = "macos"))]
+mod launch_regression_tests;
 mod jsonl_watcher;
 mod native_event_log;
 #[cfg(target_os = "macos")]
@@ -7190,25 +7192,12 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn workspace_git_commands_skip_a_hung_fsmonitor() {
-        use std::os::unix::fs::PermissionsExt;
+    fn workspace_git_commands_skip_the_configured_fsmonitor() {
         let dir = tempfile::tempdir().expect("create temp repo");
-        let hooks = tempfile::tempdir().expect("create hook dir");
-        run_test_git(dir.path(), &["init", "-q"]);
-        // A fsmonitor that never answers, like the stuck macOS daemon.
-        let hook = hooks.path().join("hung-fsmonitor");
-        std::fs::write(&hook, "#!/bin/sh\nsleep 60\n").expect("write hook");
-        std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).expect("chmod hook");
-        run_test_git(dir.path(), &["config", "core.fsmonitor", hook.to_str().unwrap()]);
-
-        let started = std::time::Instant::now();
+        let marker = crate::git_env::fsmonitor_probe(dir.path());
         let status = super::run_git_command(dir.path().to_str().unwrap(), &["status", "--porcelain"]);
         assert!(status.is_ok(), "{status:?}");
-        assert!(
-            started.elapsed() < std::time::Duration::from_secs(10),
-            "git status waited on fsmonitor for {:?}",
-            started.elapsed()
-        );
+        assert!(!marker.exists(), "workspace invoked fsmonitor");
     }
 
     #[test]
@@ -7239,18 +7228,6 @@ mod tests {
             }),
             "the latest commit diff should contain the committed edit"
         );
-    }
-
-    #[test]
-    fn test_set_current_env_validates_existence() {
-        // 这个测试需要临时配置文件，暂时跳过
-        // 实际测试应该在集成测试中进行
-    }
-
-    #[test]
-    fn test_launch_claude_code_validates_env() {
-        // 这个测试需要完整的 Tauri 上下文，暂时跳过
-        // 实际测试应该在集成测试中进行
     }
 
     #[test]

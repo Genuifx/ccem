@@ -2402,11 +2402,18 @@ mod tests {
             .write_all(b"POST /rpc HTTP/1.1\r\nHost: 127.0.0.1\r\n")
             .unwrap();
 
+        // An ignored read deadline must produce a different, bounded result
+        // (peer EOF), even when the implementation blocks in read().
+        let peer = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(600));
+            drop(client);
+        });
         let error = match read_http_request_with_deadline(&mut server, Duration::from_millis(50)) {
             Ok(_) => panic!("partial headers should time out"),
             Err(error) => error,
         };
 
+        peer.join().unwrap();
         assert_eq!(error, "Timed out reading request headers");
     }
 

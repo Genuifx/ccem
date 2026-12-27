@@ -89,7 +89,8 @@ async function fakeReleaseCommands(t) {
       '    [ "$FAKE_ANCESTOR" = "true" ]',
       '    ;;',
       '  log)',
-      '    printf "%s\\n" "- verified fixture commit (abc1234)"',
+      // git log --pretty=format does not put a newline after the last commit.
+      '    printf "%s" "- verified fixture commit (abc1234)"',
       '    ;;',
       '  *) printf "unexpected git command: %s\\n" "$*" >&2; exit 94 ;;',
       'esac',
@@ -217,7 +218,16 @@ test('Desktop release resolves the updater baseline from the latest published re
   assert.match(contents, /^previous_desktop_tag=v2\.76\.0$/mu);
   assert.match(contents, new RegExp(`^current_tag=${currentTagPattern}$`, 'mu'));
   assert.match(contents, new RegExp(`^version=${currentVersion}$`, 'mu'));
-  assert.match(contents, /^prerelease=false$/mu);
+  assert.ok(contents.split(/\r?\n/u).includes(`prerelease=${currentVersion.includes('-')}`));
+  const lines = contents.split(/\r?\n/u);
+  for (const key of ['release_body', 'legacy_release_body']) {
+    const start = lines.findIndex((line) => line.startsWith(`${key}<<`));
+    assert.notEqual(start, -1, `missing multiline output for ${key}`);
+    const delimiter = lines[start].slice(key.length + 2);
+    const end = lines.indexOf(delimiter, start + 1);
+    assert.ok(delimiter && end > start, `${key} must end with its exact GitHub output delimiter on its own line`);
+    assert.ok(lines.slice(start + 1, end).includes('- verified fixture commit (abc1234)'));
+  }
 });
 
 test('Desktop release classifies rc exactly and rejects unsupported prerelease channels', async (t) => {

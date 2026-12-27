@@ -109,7 +109,7 @@ test('attaches the current session to a paired channel and detaches the exact gr
  assert.equal(button('workspace.hermesHandoffChange').disabled,true);
  await click('workspace.hermesHandoffDetach');
  assert.deepEqual(actions.find(a=>a.action==='detachSession').payload,{runtimeId:'native-one',bindingId:'grant-one'});
- assert.equal(document.querySelector('[data-hermes-current-binding]'),null);
+ assert.ok(document.querySelector('[data-hermes-current-binding]') === null);
 });
 test('requires an explicit model when the current environment is not compatible',async()=>{
  current.defaultModelEnv='official';root=harness.mount(mountPoint);await flush();
@@ -200,7 +200,7 @@ test('recovery by polling initializes once and later refresh preserves the edite
   assert.ok(document.querySelector('[role=alert]'));
   current={...initial(),models:[...initial().models,{envName:'api-two',model:'other-model'}]};
   request=async()=>current;await harness.act(async()=>tick());await flush();
-  assert.equal(document.querySelector('[role=alert]'),null);
+  assert.ok(document.querySelector('[role=alert]') === null);
   assert.equal(button('workspace.hermesHandoffStart').disabled,false);
   await choose('#hermes-handoff-model','api-two');
   await harness.act(async()=>document.querySelector('[aria-label="cron.hermesRefresh"]').click());await flush();

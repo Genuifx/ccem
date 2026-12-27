@@ -330,8 +330,8 @@ test('annotation highlights and markers live in content coordinates and ignore s
     const actionBar = document.querySelector('[data-workspace-annotation-action-bar]');
     assert.ok(colorBubble, 'color palette should float in its own bubble');
     assert.ok(actionBar, 'annotation actions should share one toolbar');
-    assert.equal(colorBubble.parentElement, document.body);
-    assert.equal(actionBar.parentElement, document.body);
+    assert.ok(colorBubble.parentElement === document.body);
+    assert.ok(actionBar.parentElement === document.body);
     assert.match(colorBubble.className, /\bz-50\b/);
     assert.match(actionBar.className, /\bz-50\b/);
     assert.doesNotMatch(actionBar.className, /z-\[100\]/);
@@ -414,7 +414,7 @@ test('annotation highlights and markers live in content coordinates and ignore s
 
     const highlight = document.querySelector('[data-workspace-selection-highlight="saved"]');
     assert.ok(highlight, 'saved highlight should render');
-    assert.equal(highlight.closest('#content'), content);
+    assert.ok(highlight.closest('#content') === content);
     assert.match(highlight.className, /\babsolute\b/);
     assert.doesNotMatch(highlight.className, /\bfixed\b/);
     assert.equal(highlight.style.left, '50px');
@@ -427,7 +427,7 @@ test('annotation highlights and markers live in content coordinates and ignore s
 
     const marker = document.querySelector('[data-workspace-annotation-marker]');
     assert.ok(marker, 'numbered marker should render');
-    assert.equal(marker.closest('#content'), content);
+    assert.ok(marker.closest('#content') === content);
     assert.match(marker.className, /\babsolute\b/);
     assert.doesNotMatch(marker.className, /\bfixed\b/);
     assert.equal(marker.style.left, '208px');

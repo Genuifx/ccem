@@ -32,6 +32,17 @@ function assertUnique(values, label) {
   assert.equal(new Set(values).size, values.length, `${label} must not contain duplicates`);
 }
 
+// Cargo regenerates these files. Validate the checkout before a build can hide a bad merge.
+const schemaDir = path.join(tauriDir, 'gen', 'schemas');
+
+test('checked-in Tauri schemas contain valid JSON', async () => {
+  for (const file of await fs.readdir(schemaDir)) {
+    if (!file.endsWith('.json')) continue;
+    const source = await fs.readFile(path.join(schemaDir, file), 'utf8');
+    assert.doesNotThrow(() => JSON.parse(source), `invalid generated Tauri schema: ${file}`);
+  }
+});
+
 test('Tauri capabilities grant desktop privileges only to trusted app webviews', async () => {
   const capabilitiesDir = path.join(tauriDir, 'capabilities');
   const [tauriConfigSource, capabilitySource, capabilityFiles] = await Promise.all([
@@ -91,6 +102,15 @@ test('trusted command ACLs stay in lockstep with generate_handler', async () => 
     [...allowed].sort(),
     [...registered].sort(),
     'every registered app command must be explicitly covered by one trusted webview ACL',
+  );
+
+  const manifest = JSON.parse(await fs.readFile(path.join(schemaDir, 'acl-manifests.json'), 'utf8'));
+  const generated = Object.values(manifest['__app-acl__'].permissions)
+    .flatMap((permission) => permission.commands.allow ?? []);
+  assert.deepEqual(
+    generated.sort(),
+    [...allowed].sort(),
+    'generated application ACL is stale. Run cargo check --locked in apps/desktop/src-tauri and commit the regenerated manifest',
   );
 });
 

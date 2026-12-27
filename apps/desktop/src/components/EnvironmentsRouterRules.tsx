@@ -679,7 +679,7 @@ export function EnvironmentsRouterRules({ envNames }: { envNames: string[] }) {
                           <ChevronDown className={cn('h-3.5 w-3.5 shrink-0 text-muted-foreground transition-transform duration-150', expanded && 'rotate-180')} />
                           <span className="truncate text-[12px] font-medium text-foreground">{profile.name}</span>
                           <span className="ml-auto shrink-0 text-[10px] text-muted-foreground/80">
-                            {t('environments.routerProfileSummary', { envs: profile.allowedEnvs.length, bindings: Object.keys(profile.bindings).length })}
+                            {t('environments.routerProfileSummary', { bindings: Object.keys(profile.bindings).length })}
                           </span>
                         </button>
                         <button

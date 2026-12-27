@@ -1301,6 +1301,36 @@ mod tests {
     }
 
     #[test]
+    fn indexed_history_uses_summary_metadata_without_scanning_the_transcript_tail() {
+        let dir = tempfile::tempdir().unwrap();
+        let conn = create_summaries_db(dir.path());
+        conn.execute(
+            "INSERT INTO conversation_summaries \
+             (conversation_id, title, last_modified_time, last_user_input_time, workspace_uris) \
+             VALUES ('indexed', 'Indexed title', '2026-11-21 05:58:59+00:00', '2026-11-21 05:57:42+00:00', '[]')",
+            [],
+        )
+        .unwrap();
+        drop(conn);
+
+        // Use the same file metadata before and after appending. A bad clock
+        // deep in a transcript must not reorder the indexed history list.
+        let mut rows = vec![json!({"type":"MODEL_RESPONSE","content":"x".repeat(256)}); 1024];
+        let write = |rows: &[Value]| {
+            let path = write_transcript(dir.path(), "indexed", TRANSCRIPT_COMPACT_NAME, rows);
+            fs::File::options().write(true).open(path).unwrap()
+                .set_modified(UNIX_EPOCH + Duration::from_secs(1_700_000_000)).unwrap();
+            let sessions = load_agy_history_from_home(dir.path()).unwrap();
+            assert_eq!(sessions.len(), 1);
+            assert_eq!(sessions[0].display, "Indexed title");
+            sessions[0].timestamp
+        };
+        let timestamp = write(&rows);
+        rows.push(json!({"type":"USER_INPUT","created_at":"2099-01-01T00:00:00Z","content":"tail"}));
+        assert_eq!(write(&rows), timestamp);
+    }
+
+    #[test]
     fn loads_history_from_db_excludes_subagents_and_ghosts_and_includes_brain_fallback() {
         let dir = make_temp_dir("history-load");
         let conn = create_summaries_db(&dir);

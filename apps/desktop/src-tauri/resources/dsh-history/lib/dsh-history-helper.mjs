@@ -27892,11 +27892,10 @@ async function handleList(request) {
         });
       }
     } catch (err) {
-      ctx?.scope?.dispose?.();
       const classified = classifyReadError(err);
       return { ok: false, schemaVersion: 1, code: classified.code, message: `Root "${root}": ${classified.message}` };
     } finally {
-      ctx?.scope?.dispose?.();
+      await ctx?.fiber.dispose();
     }
     if (items.length >= limit) break;
   }
@@ -27925,7 +27924,7 @@ async function handleDetail(request) {
     const result = await createReadOnlyPersistence(matchedRoot);
     ctx = result.ctx;
     const persistence = result.persistence;
-    const readResult = await persistence.readFrom(request.sessionId, 0);
+    const readResult = await persistence.readFrom(SessionId(request.sessionId), 0);
     if (!readResult) return { ok: false, schemaVersion: 1, code: "SESSION_NOT_FOUND", message: `Session "${request.sessionId}" not found` };
     const warnings = [];
     const meta3 = readResult.meta;
@@ -27978,7 +27977,7 @@ async function handleDetail(request) {
     const classified = classifyReadError(err);
     return { ok: false, schemaVersion: 1, code: classified.code, message: classified.message };
   } finally {
-    ctx?.scope?.dispose?.();
+    await ctx?.fiber.dispose();
   }
 }
 async function handleUsage(request) {
@@ -28069,11 +28068,10 @@ async function handleUsage(request) {
         entries.push({ sourceInstanceId, sessionId: snap.header.id, seedLength, revision: snap.revision ?? void 0, steps });
       }
     } catch (err) {
-      ctx?.scope?.dispose?.();
       const classified = classifyReadError(err);
       return { ok: false, schemaVersion: 1, code: classified.code, message: `Root "${root}": ${classified.message}` };
     } finally {
-      ctx?.scope?.dispose?.();
+      await ctx?.fiber.dispose();
     }
   }
   return { ok: true, schemaVersion: 1, dshVersion: DSH_VERSION, data: entries, warnings };

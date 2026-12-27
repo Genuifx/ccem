@@ -180,7 +180,7 @@ export class StaleDesktopControlDescriptorError extends Error {
   readonly descriptorPath: string;
   readonly pid: number | null;
   readonly cleanedUp: boolean;
-  readonly cause?: unknown;
+  override readonly cause?: unknown;
 
   constructor(details: StaleDesktopControlDescriptorDetails) {
     const subject = details.pid !== null

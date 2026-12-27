@@ -1082,16 +1082,19 @@ fn agy_managed_queue_snapshot_cancel_and_steer_keep_root_ownership() {
     );
 }
 
-#[cfg(unix)]
 #[test]
 fn agy_exact_stop_forwards_expected_command_id_and_rejects_stale_turn() {
     let runtime_id = "agy-exact-stop-fence";
     let (manager, _incarnation) = agy_running_manager(runtime_id);
 
-    let mut helper = std::process::Command::new("/bin/sh");
-    helper
-        .arg("-c")
-        .arg("IFS= read -r line; printf '%s\\n' \"$line\"");
+    // Echo one complete native protocol line on all platforms. Keep the
+    // real stdin/stdout boundary and bound a missing interrupt.
+    let mut helper = std::process::Command::new("node");
+    helper.args(["--max-old-space-size=32", "-e", r#"
+        const lines = require('node:readline').createInterface({ input: process.stdin });
+        lines.once('line', line => process.stdout.write(line + '\n', () => process.exit(0)));
+        setTimeout(() => process.exit(1), 10000).unref();
+    "#]);
     let (mut events, child) = super::super::spawn_native_helper_process(helper).unwrap();
     let handle = manager.handles.lock().unwrap().get(runtime_id).unwrap().clone();
     *handle.child.lock().unwrap() = Some(child);

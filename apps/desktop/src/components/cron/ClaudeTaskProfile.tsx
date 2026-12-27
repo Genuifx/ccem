@@ -31,10 +31,11 @@ export function ClaudeTaskProfile({ workingDir }: { workingDir: string }) {
     const current = generation.current;
     setBusy(true); setError('');
     try {
-      const result = await invoke<ProfileStatus>(repair ? 'repair_claude_task_profile' : 'inspect_claude_task_profile', {
-        workingDir: repair ? status!.workingDir : workingDir.trim(),
-        ...(repair ? { trustProject: trust, skillNames: selected } : {}),
-      });
+      const result = repair
+        ? await invoke<ProfileStatus>('repair_claude_task_profile', {
+            workingDir: status!.workingDir, trustProject: trust, skillNames: selected,
+          })
+        : await invoke<ProfileStatus>('inspect_claude_task_profile', { workingDir: workingDir.trim() });
       if (current === generation.current) { setStatus(result); setSelected([]); setTrust(false); }
     } catch (error) {
       if (current === generation.current) setError(String(error));

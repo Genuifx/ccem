@@ -1,12 +1,21 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import crypto from 'crypto';
 import { getCcemConfigDir } from '@ccem/core';
-import Conf from 'conf';
 import {
   decryptWithSecret as realDecryptWithSecret,
   getUniqueImportedEnvironmentName,
+  loadFromRemote,
   resolveLoadCredentials,
 } from '../remote';
+
+const opened = vi.hoisted(() => vi.fn());
+vi.mock('conf', () => ({
+  default: class {
+    constructor(options: unknown) { opened(options); }
+    get() { return { official: { ANTHROPIC_BASE_URL: 'https://api.anthropic.com' } }; }
+    set() {}
+  },
+}));
 
 // Test the decryption logic that remote.ts uses
 describe('remote', () => {
@@ -421,19 +430,15 @@ describe('remote', () => {
   });
 
   describe('config path consistency', () => {
-    it('should use the same config directory as main CLI', () => {
-      // 验证 remote.ts 使用的配置路径与主 CLI 一致
-      const expectedDir = getCcemConfigDir();
-
-      // 创建一个测试配置实例，模拟 remote.ts 的配置
-      const testConfig = new Conf({
-        projectName: 'claude-code-env-manager',
-        cwd: getCcemConfigDir(),
-      });
-
-      // 验证配置路径包含预期的目录
-      expect(testConfig.path).toContain('.ccem');
-      expect(testConfig.path).toContain('config.json');
+    it('should use the same config directory as main CLI', async () => {
+      const encrypted = encryptV2Envelope(JSON.stringify({ environments: {} }), 'fixture');
+      vi.stubGlobal('fetch', async () => Response.json({ encrypted }));
+      try {
+        await loadFromRemote('https://fixture.invalid', 'test', 'fixture');
+        expect(opened).toHaveBeenCalledWith(expect.objectContaining({ cwd: getCcemConfigDir() }));
+      } finally {
+        vi.unstubAllGlobals();
+      }
     });
   });
 

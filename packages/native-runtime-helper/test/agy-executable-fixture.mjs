@@ -305,7 +305,9 @@ rl.on('line', async (line) => {
         send({
           jsonrpc: '2.0',
           id: msg.id,
-          result: { configOptions: buildDynamicConfigOptions() },
+          // A settings ACK can contain several options without replacing
+          // the provider's model catalog.
+          result: { configOptions: buildDynamicConfigOptions().filter((option) => option.id !== 'model') },
         });
         return;
       }

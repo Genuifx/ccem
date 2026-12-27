@@ -696,6 +696,23 @@ mod tests {
     }
 
     #[test]
+    fn failed_session_save_rolls_back_only_the_unpersisted_launch() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("sessions.json");
+        let manager = SessionManager::load_from_path(path.clone());
+        manager.try_add_session(sample_session("first")).unwrap();
+        // A directory cannot be replaced by the staging file, even as root.
+        std::fs::create_dir(path.with_extension("tmp")).unwrap();
+        let result = manager.try_add_session(sample_session("second"));
+        assert!(result.is_err());
+        assert!(manager.get_session("second").is_none());
+        assert!(manager.get_session("first").is_some());
+        let reopened = SessionManager::load_from_path(path);
+        assert!(reopened.get_session("second").is_none());
+        assert!(reopened.get_session("first").is_some());
+    }
+
+    #[test]
     fn try_add_session_recovers_poisoned_session_lock() {
         let temp_dir = tempfile::tempdir().expect("temp dir");
         let sessions_path = temp_dir.path().join("sessions.json");

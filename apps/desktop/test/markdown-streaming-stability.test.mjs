@@ -152,9 +152,9 @@ test('streaming appends keep existing image and code DOM identity (no subtree re
       codeTone: 'reading',
     });
 
-    assert.equal(container.querySelector('img'), imgBefore, 'img node identity preserved');
-    assert.equal(container.querySelector('pre code'), codeBefore, 'code node identity preserved');
-    assert.equal(container.querySelector('p'), paragraphBefore, 'first paragraph identity preserved');
+    assert.ok(container.querySelector('img') === imgBefore, 'img node identity preserved');
+    assert.ok(container.querySelector('pre code') === codeBefore, 'code node identity preserved');
+    assert.ok(container.querySelector('p') === paragraphBefore, 'first paragraph identity preserved');
     assert.match(container.textContent, /Follow-up paragraph/);
 
     // A second delta must also preserve identity.
@@ -162,8 +162,8 @@ test('streaming appends keep existing image and code DOM identity (no subtree re
       content: `${baseContent}\n\nFollow-up paragraph that keeps streaming. More text.`,
       codeTone: 'reading',
     });
-    assert.equal(container.querySelector('img'), imgBefore, 'img identity preserved across deltas');
-    assert.equal(container.querySelector('pre code'), codeBefore, 'code identity preserved across deltas');
+    assert.ok(container.querySelector('img') === imgBefore, 'img identity preserved across deltas');
+    assert.ok(container.querySelector('pre code') === codeBefore, 'code identity preserved across deltas');
 
     mounted.unmount();
   } finally {
@@ -233,7 +233,7 @@ test('unbroken tokens wrap without changing markdown, selection text or Unicode'
     range.selectNodeContents(p);
     assert.equal(range.toString(), p.textContent);
     mounted.render({ content: 'word '.repeat(500) + 'end' });
-    assert.equal(container.querySelector('wbr'), null);
+    assert.ok(container.querySelector('wbr') === null);
   } finally {
     mounted?.unmount();
     dom.window.close();

@@ -14,7 +14,7 @@
   },
   "scripts": {
     "test": "pnpm run test:run",
-    "test:run": "node --test test/*.test.mjs",
+    "test:run": "node --test --test-concurrency=1 test/*.test.mjs",
     "vectors": "node test/generate-vectors.mjs"
   },
   "dependencies": {

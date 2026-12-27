@@ -1,0 +1,140 @@
+name: Regression evidence
+
+on:
+  workflow_dispatch:
+  push:
+    branches: ['codex/ci-regression-guards-current']
+    paths:
+      - 'scripts/ci/evidence/**'
+      - '.github/workflows/regression-evidence.yml'
+      - 'docs/ci-regressions*'
+
+permissions:
+  contents: read
+
+jobs:
+  plan:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      jobs: ${{ steps.plan.outputs.jobs }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - id: plan
+        env:
+          LANE: plan
+          PYTHONPATH: scripts/ci/evidence
+        run: |
+          python3 -B -c 'from aggregate import schedule; schedule()'
+          python3 -B scripts/ci/evidence/test_aggregate.py
+          echo "jobs=$(jq -c . scripts/ci/evidence/plan.json)" >> "$GITHUB_OUTPUT"
+
+  measure:
+    name: Measure ${{ matrix.lane }}
+    needs: plan
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.jobs) }}
+    runs-on: ${{ matrix.os || 'ubuntu-24.04' }}
+    timeout-minutes: 75
+    env:
+      LANE: ${{ matrix.lane }}
+      CASE_IDS: ${{ matrix.ids }}
+    steps:
+      - uses: actions/checkout@v6
+        # Leave time for checkout's retries if the Git transfer stalls.
+        timeout-minutes: 5
+        env:
+          GIT_HTTP_LOW_SPEED_LIMIT: '1024'
+          GIT_HTTP_LOW_SPEED_TIME: '60'
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+      - if: matrix.lane != 'clippy'
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm --filter @ccem/core build
+      - if: startsWith(matrix.lane, 'pair-') || startsWith(matrix.lane, 'node-') || matrix.lane == 'release'
+        run: docker pull node:22-bookworm
+      - if: matrix.lane == 'clippy'
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+          targets: x86_64-pc-windows-msvc
+      - if: startsWith(matrix.lane, 'browser-')
+        run: pnpm --filter @ccem/desktop exec playwright install --with-deps chromium
+      - if: matrix.lane == 'rust' || matrix.lane == 'windows'
+        uses: dtolnay/rust-toolchain@stable
+      - if: matrix.lane == 'rust'
+        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.11'
+      - if: matrix.lane == 'rust'
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: 'apps/desktop/src-tauri -> target'
+          shared-key: regression-evidence-v1
+          cache-on-failure: true
+      - if: matrix.lane == 'rust'
+        run: |
+          brew install tmux
+          pnpm --filter @ccem/desktop build
+      - name: Run paired checks
+        env:
+          GITHUB_TOKEN: ${{ matrix.lane == 'audit' && github.token || '' }}
+        run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} -X utf8 -B scripts/ci/evidence/measure.py
+      - name: Require repeatable browser controls after restoring the sources
+        if: matrix.lane == 'browser-0'
+        run: |
+          git diff --exit-code -- apps/desktop
+          pnpm test:browser
+          pnpm test:browser
+      - name: Save comparisons
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: regression-${{ matrix.lane }}-${{ github.run_attempt }}
+          path: evidence-output/*.jsonl
+          if-no-files-found: error
+          retention-days: 60
+
+  aggregate:
+    name: Verify historical rejection rate
+    needs: [plan, measure]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    env:
+      LANE: aggregate
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: regression-*-${{ github.run_attempt }}
+          path: runner-receipts
+          merge-multiple: true
+      - name: Validate controls, diagnostics and the 90% minimum
+        env:
+          MEASURE_RESULT: ${{ needs.measure.result }}
+        run: |
+          python3 -B scripts/ci/evidence/aggregate.py
+          test "$MEASURE_RESULT" = success
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: comparisons-${{ github.run_attempt }}
+          path: evidence-output/
+          if-no-files-found: error
+          retention-days: 60

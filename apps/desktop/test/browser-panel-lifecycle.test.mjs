@@ -638,7 +638,7 @@ test('the acquire retry button remeasures resized bounds while reconnecting the 
   await harness.flushEffects();
   await harness.flushEffects();
   assert.equal(container.querySelector('aside').dataset.ccemBrowserLifecycle, 'ready');
-  assert.equal(container.querySelector('[data-ccem-browser-retry="true"]'), null);
+  assert.ok(container.querySelector('[data-ccem-browser-retry="true"]') === null);
   assert.deepEqual(callsFor(bridge, 'browser_surface_acquire').map(call => call.args.panelSessionId), [sessionId, sessionId]);
   assert.deepEqual(callsFor(bridge, 'browser_surface_acquire').at(-1).args.viewport, resizedBounds,
     'retry must not reuse the dimensions captured before the failure');
@@ -732,7 +732,7 @@ test('geometry races retry with current dimensions and increasing revisions befo
   assert.equal(attempts[0].viewport.width, 720);
   assert.equal(attempts[2].viewport.width, 400);
   assert.ok(attempts.every((args, i) => i === 0 || args.clientRevision > attempts[i - 1].clientRevision));
-  assert.equal(container.querySelector('[data-ccem-browser-retry]'), null);
+  assert.ok(container.querySelector('[data-ccem-browser-retry]') === null);
   assert.equal(callsFor(bridge, 'browser_surface_release').length, 0);
 });
 
@@ -772,7 +772,7 @@ test('a panel hidden during the metadata wait defers acquisition until real layo
   release();
   await harness.flushEffects();
   assert.equal(callsFor(bridge, 'browser_surface_acquire').length, 0);
-  assert.equal(container.querySelector('[data-ccem-browser-retry]'), null);
+  assert.ok(container.querySelector('[data-ccem-browser-retry]') === null);
   hidden = false;
   window.dispatchEvent(new window.Event('resize'));
   await settle(() => container.querySelector('aside').dataset.ccemBrowserLifecycle === 'ready');
@@ -983,7 +983,7 @@ test('a fresh snapshot clears omitted recovery state and its derived inline erro
 
   assert.equal(panel.getAttribute('data-ccem-browser-recovery'), 'none');
   assert.doesNotMatch(container.textContent, /zh:workspace\.browserRecoveryRendererStopped/);
-  assert.equal(container.querySelector('[data-ccem-browser-recovery-status]'), null,
+  assert.ok(container.querySelector('[data-ccem-browser-recovery-status]') === null,
     'the recovery hint must disappear once no state needs reporting');
 });
 
@@ -1013,7 +1013,7 @@ test('a stopped page asks for a new instance at its last address and never re-ac
   });
   await harness.flushEffects();
   await harness.flushEffects();
-  assert.equal(container.querySelector('[data-ccem-browser-retry="true"]'), null);
+  assert.ok(container.querySelector('[data-ccem-browser-retry="true"]') === null);
 
   harness.emitBrowserState(bridge, 'lease-1', 1, {
     lifecycle: 'failed',
@@ -1122,7 +1122,7 @@ test('address bar navigation actions use exact lease state and authoritative cap
   harness.click(button('browserReload'));
   harness.click(urlDisplay);
   assert.equal(callsFor(bridge, 'browser_surface_navigation_action').length, 0);
-  assert.equal(navigation.querySelector('[data-ccem-browser-url-input="true"]'), null);
+  assert.ok(navigation.querySelector('[data-ccem-browser-url-input="true"]') === null);
 
   harness.emitBrowserState(bridge, 'lease-1', 1, {
     control: 'user',
@@ -1177,7 +1177,7 @@ test('address bar navigation actions use exact lease state and authoritative cap
   harness.emitBrowserState(bridge, 'lease-1', 1, { lifecycle: 'ready', loading: true });
   await harness.flushEffects();
   assertHistoryDisabled();
-  assert.equal(button('browserReload'), null);
+  assert.ok(button('browserReload') === null);
   assert.equal(
     button('browserStopLoading')?.disabled,
     true,
@@ -1194,7 +1194,7 @@ test('address bar navigation actions use exact lease state and authoritative cap
   assert.equal(stop.disabled, true, 'busy state disables Stop immediately');
   await harness.flushEffects();
   await harness.flushEffects();
-  assert.equal(button('browserStopLoading'), null);
+  assert.ok(button('browserStopLoading') === null);
   assert.equal(button('browserReload')?.disabled, false);
   assert.deepEqual(
     callsFor(bridge, 'browser_surface_navigation_action').map(({ args }) => args.action),
@@ -1633,14 +1633,12 @@ test('Agent control is one address-bar toggle and takeover does not re-handoff t
   );
   const navigation = container.querySelector('[data-ccem-browser-navigation="true"]');
   assert.ok(navigation);
-  assert.equal(
-    container.querySelector('[data-ccem-browser-tab-strip="true"]'),
-    null,
+  assert.ok(
+    container.querySelector('[data-ccem-browser-tab-strip="true"]') === null,
     'the browser panel must not stack a second persistent strip under the workspace side panel tabs',
   );
-  assert.equal(
-    container.querySelector('[data-ccem-browser-recovery-status]'),
-    null,
+  assert.ok(
+    container.querySelector('[data-ccem-browser-recovery-status]') === null,
     'surface status elements occupy no space while no state needs reporting',
   );
   const takeover = navigation.querySelector(
@@ -1657,9 +1655,9 @@ test('Agent control is one address-bar toggle and takeover does not re-handoff t
     1,
     'no control toggle may exist outside the address bar',
   );
-  assert.equal(container.querySelector(
+  assert.ok(container.querySelector(
     'button[aria-label="zh:loginBrowserControl.pauseAgent"]',
-  ), null);
+  ) === null);
 
   harness.click(takeover);
   await harness.flushEffects();
@@ -2289,9 +2287,9 @@ test('a paused lease stays fail-closed until the single address-bar icon takes o
   );
   assert.ok(takeover);
   assert.equal(navigation.querySelectorAll('[data-ccem-browser-control-toggle="true"]').length, 1);
-  assert.equal(container.querySelector(
+  assert.ok(container.querySelector(
     'button[aria-label="zh:loginBrowserControl.pauseAgent"]',
-  ), null);
+  ) === null);
 
   harness.click(takeover);
   await harness.flushEffects();
@@ -2626,7 +2624,7 @@ test('closing during cold startup unmounts immediately and closes only its late 
 
   mounted.unmount();
   mounted = null;
-  assert.equal(container.querySelector('[data-ccem-browser-panel="true"]'), null);
+  assert.ok(container.querySelector('[data-ccem-browser-panel="true"]') === null);
   assert.deepEqual(bridge.toasts, []);
   assert.equal(callsFor(bridge, 'browser_surface_release').length, 0);
 
@@ -2709,7 +2707,7 @@ for (const initiallyHidden of [false, true]) {
     controller.complete({ ...request, activated: false });
     const panel = container.querySelector('[data-ccem-browser-panel="true"]');
     if (initiallyHidden) assert.equal(panel?.getAttribute('data-ccem-browser-active'), 'false');
-    else assert.equal(panel, null);
+    else assert.ok(panel === null);
 
     releaseAcquire();
     await harness.flushEffects();
@@ -2766,9 +2764,8 @@ test('Login opens in user control when no exact runtime exists and close uses cl
   await harness.flushEffects();
   assert.equal(callsFor(bridge, 'browser_surface_control').length, 0);
 
-  assert.equal(
-    container.querySelector('button[aria-label="zh:workspace.browserClose"]'),
-    null,
+  assert.ok(
+    container.querySelector('button[aria-label="zh:workspace.browserClose"]') === null,
   );
 });
 

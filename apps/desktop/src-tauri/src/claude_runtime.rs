@@ -780,6 +780,39 @@ fn parse_version(output: &str) -> Option<semver::Version> {
         .find_map(|part| semver::Version::parse(part.trim_start_matches('v')).ok())
 }
 
+/// An isolated, probe-only CLI. Keep the directory alive until the session
+/// under test has finished. Never install a runtime or change the global PATH.
+#[cfg(test)]
+pub(crate) fn pinned_test_runtime() -> (tempfile::TempDir, String) {
+    let directory = tempfile::Builder::new()
+        .prefix("ccem runtime ")
+        .tempdir()
+        .unwrap();
+    let version = semver::Version::parse(&manifest().claude_version).unwrap();
+    let flags = "--input-format --output-format --permission-mode --resume";
+    #[cfg(unix)]
+    let binary = {
+        use std::os::unix::fs::PermissionsExt;
+        let path = directory.path().join("claude");
+        let script = format!(
+            "#!/bin/sh\ncase \"$1\" in\n--version) echo '{version}';;\n--help) echo '{flags}';;\n*) exit 2;;\nesac\n"
+        );
+        fs::write(&path, script).unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o700)).unwrap();
+        path
+    };
+    #[cfg(windows)]
+    let binary = {
+        let path = directory.path().join("claude.cmd");
+        let script = format!(
+            "@echo off\r\nif \"%~1\"==\"--version\" (echo {version} & exit /b 0)\r\nif not \"%~1\"==\"--help\" exit /b 2\r\necho {flags}\r\n"
+        );
+        fs::write(&path, script).unwrap();
+        path
+    };
+    (directory, binary.to_str().unwrap().to_owned())
+}
+
 fn probe_candidate(path: &str, minimum: &str) -> RuntimeCandidate {
     if !Path::new(path).is_file() {
         return RuntimeCandidate::missing();
