@@ -134,6 +134,10 @@ def run():
                     230: '.expect("sessions file")',
                     283: '.expect("prepare first native Agent browser tool")',
                     371: '.expect("worker resume must allow a bounded cold start")',
+                    466: '.expect("subpixel roundoff is not overflow")',
+                    474: '.expect("an inherited descriptor must not retain',
+                    516: '.unwrap_err();',
+                    531: 'verify_package(&launch, &manifest, &archive).unwrap();',
                 }.get(i)
                 return expected and expected in (CRATE / file).read_text().splitlines()[line - 1]
             detected = passed and active and bad == 101 and any(assertion(loc) for loc in locations)

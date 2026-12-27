@@ -274,8 +274,67 @@ edit(*case(431), 'Err(error) => {\n                    first_error.get_or_insert
      '''Err(error) => {
                     if #FAULT# { self.state()?.frontend_hides.confirmed_visibility(&surface_id); }
                     first_error.get_or_insert(error);''')
-at(*case(435), 'finalize_failed_delivery_uncertain', 'return;')
+at(*case(435, 'native_session_coordinator'), 'release_failed_delivery_uncertain',
+   'return LifecycleDecision::Ignored;')
 edit(*case(443, 'hermes_bridge/conversation'), 'Some("native") => "native",',
      'Some("native") if !#FAULT# => "native",')
 at(*case(446, test="only_exact_release_origin_can_follow_to_the_signed_cdn_url"),
    "allowed_redirect", "return false;")
+
+at(*case(454), "is_async_agent_launch_result", "return false;")
+at(*case(466, "browser/login/cef/surface/geometry"), "snap_native_edge", "return value;")
+at(*case(470), "retain_unseen_local_log_entries", "return;")
+remove(*case(474, "browser/login/profile"), "let _ = self.unlock();")
+expr(*case(486), "committed.unwrap_or(false)", "false")
+remove(*case(496), '''if initial_prompt.trim().is_empty() || initial_prompt.trim_start().starts_with('/') {
+        return initial_prompt.to_string();
+    }''')
+# Progress reporting and cancellation used to be missing between files.
+remove(*case(516), "progress(0, total);")
+edit(*case(516), 'if completed % 64 == 0 || completed == total {',
+     'if !#FAULT# && (completed % 64 == 0 || completed == total) {')
+at(*case(518), "native_create_rejection", "return error;")
+expr(*case(523), "top_output.and_then(parse_top_sample)", "None")
+at(*case(524), "close_orphaned_running_runs", "return (runs, 0);")
+at(*case(526), "disable_git_fsmonitor", "return;")
+
+from evidence import git
+
+
+def parent_fragment(i, file, start, end):
+    text = git("show", CASES[i]["commit"] + "^:apps/desktop/src-tauri/src/" + file).decode()
+    at = text.index(start)
+    return text[at:text.index(end, at)]
+
+
+extra = parent_fragment(531, "hermes_installer/package.rs",
+                        "let mut pending = vec![root.clone()];", "\n    Ok(())")
+entry = '    check_cancelled(cancelled)\n}'
+edit(*case(531, "hermes_installer/package"), entry, 'if #FAULT# {\n' + extra + '\n}\n' + entry)
+expr(*case(548), 'requested.eq_ignore_ascii_case("yolo") || runtime.eq_ignore_ascii_case("yolo")',
+     'requested.eq_ignore_ascii_case("yolo")')
+at(*case(551), "is_blocked_agy_model", "return false;")
+old_rules = git("show", CASES[554]["commit"] + "^:apps/desktop/src-tauri/src/lead/rules.md").decode()
+assert '"####' not in old_rules
+edit(*case(554, "lead"), "        RULES_TEMPLATE,",
+     '        if #FAULT# { r####"' + old_rules + '"#### } else { RULES_TEMPLATE },')
+# Restore eager shell resolution even when a known location or PATH would win.
+edit(*case(569), 'let first_in = |paths: Vec<PathBuf>| find_binaries_in_paths(binary, paths).into_iter().next();',
+     '''if #FAULT# {
+         let paths = login_paths();
+         let first = |paths: Vec<PathBuf>| find_binaries_in_paths(binary, paths).into_iter().next();
+         return candidates.iter().find(|p| binary_exists(std::path::Path::new(p))).cloned()
+             .or_else(|| first(std::env::split_paths(current_path?).collect()))
+             .or_else(|| first(paths.to_vec()));
+     }
+     let first_in = |paths: Vec<PathBuf>| find_binaries_in_paths(binary, paths).into_iter().next();''')
+edit(*case(570), '(open, Input::Foreign | Input::Idle) => (open.is_some(), None),',
+     '(open, Input::Foreign | Input::Idle) => (open.is_some() && !#FAULT#, None),')
+at(*case(579), 'recover_config_from_legacy', 'return false;')
+at(*case(586), 'snapshot_satisfies_request', 'return false;')
+edit(*case(589), 'if !emit(&chunk[newline + 1..end]) {',
+     'if !emit(&chunk[newline + 1..end]) && !#FAULT# {')
+remove(*case(595), '''if prefix == THINKING && (inner.trim_start().starts_with("回执未送达：")
+        || inner.trim_start().starts_with("已连续收到 ")) {
+        return None;
+    }''')
