@@ -60,7 +60,7 @@ def browser(file, title):
     value = tap(result.stdout, re.escape(title)).get(title, "not executed")
     location = re.search(r"layout-regressions.browser.mjs:(\d+):\d+\)?$", result.stdout, re.M)
     error = re.search(r"(?m)^\s+error: (.*)", result.stdout)
-    if error and not value.startswith("assert:"):
+    if error:
         print("Browser diagnostic:", error[1][:100])
     return result.returncode, value, int(location[1]) if location else None
 
@@ -72,7 +72,7 @@ def run_browser(i, file, title, changes, method, controls):
     rel = str(Path(file).relative_to("apps/desktop"))
     if (file, title) not in controls:
         controls[file, title] = browser(rel, title)
-    ok, check, _ = controls[file, title]
+    ok, check, control_line = controls[file, title]
     try:
         modify(ROOT, changes)
         assert digest(test_path.read_bytes()) == test_digest
@@ -81,7 +81,8 @@ def run_browser(i, file, title, changes, method, controls):
         for path, content in paths.items():
             (ROOT / path).write_bytes(content)
     matched = check == "pass" and diagnostic.startswith("assert:")
-    return ok, bad, matched, dict(test_sha256=test_digest, positive=check, diagnostic=diagnostic, line=line)
+    return ok, bad, matched, dict(test_sha256=test_digest, positive=check, control_line=control_line,
+                                  diagnostic=diagnostic, line=line)
 
 
 def run():

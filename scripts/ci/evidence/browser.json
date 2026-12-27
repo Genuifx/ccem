@@ -93,7 +93,7 @@
   "190": {
     "reason": "Restore the separate 148px scrolling region for pinned sessions",
     "edits": [
-      ["apps/desktop/src/components/workspace/ProjectTreeSections.tsx","className=\"mt-0.5 pr-0.5\"","className=\"mt-1 max-h-[148px] overflow-y-auto pr-0.5\""]
+      ["apps/desktop/src/components/workspace/ProjectTreeSections.tsx","className=\"mt-0.5 pr-0.5\">\n        {pinnedSessions.map","className=\"mt-1 max-h-[148px] overflow-y-auto pr-0.5\">\n        {pinnedSessions.map"]
     ]
   },
   "191": {
@@ -153,9 +153,8 @@
     ]
   },
   "299": {
-    "reason": "Restore the viewport-based editor cap and disable the composer auto-grow opt-in",
+    "reason": "Restore the auto-growing editor's 70dvh fallback instead of honoring maxHeight",
     "edits": [
-      ["apps/desktop/src/components/workspace/WorkspaceSessionComposer.tsx","\n        autoGrow\n","\n"],
       ["apps/desktop/src/components/prompt-area.tsx","maxHeight: maxHeight ? `${maxHeight}px` : '70dvh',","maxHeight: '70dvh',"]
     ]
   },
@@ -184,9 +183,17 @@
     ]
   },
   "479": {
-    "reason": "Let the attention wrapper and the list both own vertical scrolling",
+    "reason": "Restore the scrollable attention wrapper around a separately scrolling list",
     "edits": [
+      ["apps/desktop/src/components/workspace/WorkspaceSessionComposer.tsx","flex max-h-[min(45vh,400px)] flex-col gap-1","max-h-[min(35vh,280px)] space-y-1 overflow-y-auto overscroll-contain"],
       ["apps/desktop/src/components/workspace/WorkspaceSessionComposer.tsx","className=\"max-h-[min(35vh,280px)]\"","className=\"max-h-[min(45vh,400px)]\""]
+    ]
+  },
+  "480": {
+    "reason": "Restore the shared dock height cap and clip the interruption panel before its actions",
+    "edits": [
+      ["apps/desktop/src/components/workspace/WorkspaceSessionComposer.tsx","flex max-h-[min(45vh,400px)] flex-col gap-1","max-h-[min(35vh,280px)] space-y-1 overflow-hidden overscroll-contain"],
+      ["apps/desktop/src/components/workspace/WorkspaceSessionComposer.tsx","workspace-attention-scroll min-h-0 flex-1 overflow-y-auto overscroll-contain","workspace-attention-scroll max-h-[min(35vh,280px)] overflow-y-auto overscroll-contain"]
     ]
   },
   "497": {

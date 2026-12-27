@@ -115,8 +115,8 @@ def vitest(output, pattern):
 
 
 def evaluate(src, file, title):
-    pkg = next(p for p in PACKAGES if file.startswith(p + "/"))
-    rel = file[len(pkg) + 1:]
+    pkg = "." if file.startswith("scripts/ci/") else next(p for p in PACKAGES if file.startswith(p + "/"))
+    rel = file if pkg == "." else file[len(pkg) + 1:]
     pattern = "^" + ".+?".join(map(re.escape, re.split(r"\$\{[^}]*\}", title))) + "$"
     # Do not invoke scripts or install dependencies from the historical checkout.
     setup = 'set -eu; mkdir -p "$HOME"; cd "/repo/$1"; shift; '
