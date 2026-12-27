@@ -222,7 +222,7 @@ test('the farewell ends on a timer even when animation frames are suspended', as
   mounted.exit();
   // A fast start lets the word finish instead of cutting it off.
   await clock.advance(439, harness.act);
-  assert.equal(leaving(), undefined);
+  assert.ok(leaving() === undefined);
   await clock.advance(1, harness.act);
   // From here on the app under the farewell is usable.
   assert.equal(leaving(), 'true');

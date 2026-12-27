@@ -105,7 +105,7 @@ test('a CCEM session opens in Workspace, and a closed one says so instead of off
   assert.equal(link.searchParams.get('source'), 'codex');
   sessions.current = [task({ available: false, provider: null, providerSessionId: null, updatedAt: 5000 })];
   await poll(); await settle();
-  assert.equal(container.querySelector('[data-hermes-open-workspace]'), null);
+  assert.ok(container.querySelector('[data-hermes-open-workspace]') === null);
   assert.ok(container.textContent.includes('hermes.sessionClosed'));
   withSessions(sessions, {}, []);
   sessions.current = [task({ status: 'stopped', updatedAt: 6000 })];
@@ -117,9 +117,9 @@ test('activity and component stay one click away while a session is open', async
   current = snapshot({ connections: [connection()] });
   withSessions({ current: [chat()] });
   await mount(true);
-  assert.equal(button('hermes.existingConnections'), undefined);
+  assert.ok(button('hermes.existingConnections') === undefined);
   await click(container.querySelector('[data-hermes-overview]'));
-  assert.equal(container.querySelector('[data-hermes-session-pane]'), null);
+  assert.ok(container.querySelector('[data-hermes-session-pane]') === null);
   assert.ok(button('hermes.existingConnections'));
   await poll();
   assert.ok(button('hermes.existingConnections'), 'polling does not leave the overview');
@@ -136,7 +136,7 @@ test('a failed chat read is reported in place and recovers with the next activit
   handler = ready;
   sessions.current = [chat({ updatedAt: 4000 })];
   await poll(); await settle();
-  assert.equal(container.querySelector('[data-hermes-session-pane] [role=alert]'), null);
+  assert.ok(container.querySelector('[data-hermes-session-pane] [role=alert]') === null);
   assert.equal(paneText(), 'hello');
 });
 
@@ -151,5 +151,5 @@ test('a custom avatar can be reset, and WeCom explains why name and avatar are s
   assert.deepEqual(invokeCalls.find((call) => call.args?.action === 'setBotAvatar').args.payload, { accountRef: source.accountRef, avatarDataUrl: null });
   current.connections[0] = connection({ platform: 'wecom', label: 'My bot', customAvatar: true });
   await poll();
-  assert.equal(drawer.querySelector('[data-hermes-identity-hint]'), null);
+  assert.ok(drawer.querySelector('[data-hermes-identity-hint]') === null);
 });

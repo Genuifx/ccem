@@ -274,7 +274,7 @@ edit(*case(318), 'fn clear_terminal_launches() {',
          if #FAULT# { SHARED_LAUNCHES.lock().unwrap().clear(); return; }''')
 at(*case(318), 'take_terminal_launches',
    'return std::mem::take(&mut *SHARED_LAUNCHES.lock().unwrap());')
-capture = block(n, "TERMINAL_LAUNCHES.with(|launches| {", "\n    });")
+capture = block(case(318)[2], "TERMINAL_LAUNCHES.with(|launches| {", "\n    });")
 edit(*case(318), capture, '''if #FAULT# { ''' + capture.split("\n", 1)[1].rsplit("\n", 1)[0].replace(
      'launches.borrow_mut()', 'SHARED_LAUNCHES.lock().unwrap()') + ' } else { ' + capture + ' }')
 at(*case(325), "log_path",

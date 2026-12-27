@@ -13,7 +13,7 @@ export default defineConfig({
   },
   test: {
     // Preserve the individual passing cases for comparison with the historical evidence.
-    reporters: process.env.GITHUB_ACTIONS === 'true' ? ['verbose', 'github-actions'] : undefined,
+    ...(process.env.GITHUB_ACTIONS === 'true' ? { reporters: ['verbose', 'github-actions'] } : {}),
     maxWorkers: 2,
     globals: true,
     environment: 'node',
