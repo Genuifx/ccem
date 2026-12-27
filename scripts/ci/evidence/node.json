@@ -1,1 +1,124 @@
-{}
+{
+  "87": {
+    "reason": "Inherit the interactive sandbox setting",
+    "edits": [
+      ["packages/native-runtime-helper/src/claudeEnv.ts","CLAUDE_CODE_SANDBOXED: CLAUDE_NON_INTERACTIVE_SANDBOX,",""]
+    ]
+  },
+  "88": {
+    "reason": "Change the configuration without applying it to the active query",
+    "edits": [
+      ["packages/native-runtime-helper/src/claudePermissionControl.ts","await query.setPermissionMode(permission.permissionMode);",""]
+    ]
+  },
+  "90": {
+    "reason": "Omit the plan mode pre-tool restriction",
+    "edits": [
+      ["packages/native-runtime-helper/src/claudePlanGuard.ts","return !isClaudeInternalPlanFile(toolName, input, claudeHome);","return false;"]
+    ]
+  },
+  "113": {
+    "reason": "Treat selected skill envelopes as text only",
+    "edits": [
+      ["packages/native-runtime-helper/src/promptContent.ts","if (promptImages.length === 0) {","if (promptImages.length === 0 || trimmedText.startsWith('<selected_skills>')) {"]
+    ]
+  },
+  "142": {
+    "reason": "Ignore the Windows profile when HOME is absent",
+    "edits": [
+      ["packages/core/src/utils.ts","process.env.HOME || process.env.USERPROFILE || os.homedir()","process.env.HOME || os.homedir()"]
+    ]
+  },
+  "197": {
+    "reason": "Conflate the auth key and the server secret at argument resolution",
+    "edits": [
+      ["apps/cli/src/remote.ts","secret: options.secret,\n    key: options.key ?? '',","secret: options.key || options.secret,\n    key: options.key ?? '',"]
+    ],
+    "title": "resolves credentials from argv (--secret + --key)"
+  },
+  "200": {
+    "reason": "Forget to remove a completed image attachment",
+    "edits": [
+      ["packages/native-runtime-helper/src/imageInputs.ts","fs.unlinkSync(file);",""]
+    ]
+  },
+  "223": {
+    "reason": "Accept the first key in a repeated query parameter",
+    "edits": [
+      ["server/index.js","if (Array.isArray(queryValue)) return { ok: false, reason: 'query_multiple', source: 'query' };","if (Array.isArray(queryValue)) return { ...normalizeKeyCandidate(queryValue[0]), source: 'query' };"]
+    ]
+  },
+  "229": {
+    "reason": "Default to one trusted proxy hop",
+    "edits": [
+      ["server/index.js","if (raw === undefined || raw === null) return false;","if (raw === undefined || raw === null) return 1;"]
+    ]
+  },
+  "232": {
+    "reason": "Close the retained query immediately on idle",
+    "edits": [
+      ["packages/native-runtime-helper/src/index.ts","const ttlMs = resolveClaudeIdleTtlMs();","const ttlMs = 1;"]
+    ]
+  },
+  "340": {
+    "reason": "Skip termination of the owned group when the host closes stdin",
+    "edits": [
+      ["packages/native-runtime-helper/src/index.ts","if (terminateOwnedProcessGroupOnParentClose()) {","if (false) {"]
+    ]
+  },
+  "360": {
+    "reason": "Settle on the error event before stdio and child close",
+    "edits": [
+      ["apps/cli/src/dsh/launcher.ts","child.on('error', (err: NodeJS.ErrnoException) => {","child.on('error', (err: NodeJS.ErrnoException) => { finishOnce();"]
+    ]
+  },
+  "417": {
+    "reason": "Drop the Hermes receipt size bound",
+    "edits": [
+      ["apps/cli/src/remoteBridge.ts","if (stdoutBytes > 64 * 1024)","if (false)"]
+    ]
+  },
+  "422": {
+    "reason": "Omit the assistant UUID when projecting a FullLifecycle turn",
+    "edits": [
+      ["packages/native-runtime-helper/src/index.ts","    emitEvent({\n      type: 'lifecycle',\n      stage: 'turn_completed',\n      detail: observation?.detail ?? '',\n      query_generation: claudeQueryGeneration,\n      command_id: commandId,\n      user_message_uuid: commandId,\n      ...(claudeLastAssistantMessageUuid\n        ? { assistant_message_uuid: claudeLastAssistantMessageUuid }\n        : {}),\n    });","    emitEvent({\n      type: 'lifecycle',\n      stage: 'turn_completed',\n      detail: observation?.detail ?? '',\n      query_generation: claudeQueryGeneration,\n      command_id: commandId,\n      user_message_uuid: commandId,\n    });"]
+    ]
+  },
+  "501": {
+    "reason": "Include the time before the first delta in per-response generation time",
+    "edits": [
+      ["packages/native-runtime-helper/src/inputOperation.ts","this.generationMs += this.responseLastDeltaAt - this.responseFirstDeltaAt;","this.generationMs += this.responseLastDeltaAt - this.startedAt;"]
+    ]
+  },
+  "535": {
+    "reason": "Replace the entire AGY catalog on a partial options event",
+    "edits": [
+      ["packages/native-runtime-helper/src/agyRuntime.ts","if (this.configOptions.length === 0 || isFullConfigOptionsSnapshot(incoming)) {","if (incoming.length > 0) {"]
+    ],
+    "title": "agy acp dynamic model and effort switching clamps initial effort, hot-swaps models without respawn, and rejects invalid standalone updates"
+  },
+  "547": {
+    "reason": "Retain arrival order instead of sequence order",
+    "edits": [
+      ["apps/mobile-web/src/lib/events.ts","return [...bySeq.values()].sort((a, b) => a.seq - b.seq);","return [...bySeq.values()];"]
+    ]
+  },
+  "556": {
+    "reason": "Use UTC dates for the usage calendar",
+    "edits": [
+      ["apps/cli/src/usage.ts","return `${date.getFullYear()}-${month}-${day}`;","return date.toISOString().slice(0, 10);"]
+    ]
+  },
+  "581": {
+    "reason": "Surface a generic abort instead of the configured timeout",
+    "edits": [
+      ["apps/cli/src/desktopControl.ts","`the control request timed out after ${details.timeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS}ms`","'The operation was aborted'"]
+    ]
+  },
+  "593": {
+    "reason": "Keep the transport open after the pairing deadline",
+    "edits": [
+      ["apps/mobile-web/src/lib/pairing.ts","client.close();\n    reject(new Error('TIMEOUT'));","reject(new Error('TIMEOUT'));"]
+    ]
+  }
+}

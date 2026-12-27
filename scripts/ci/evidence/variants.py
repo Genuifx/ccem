@@ -99,12 +99,18 @@ def run():
             continue
         method = ("browser-" if BROWSER else "node-") + ("fault" if "edits" in config else "reverse")
         print("Case", i, method, flush=True)
-        if BROWSER:
-            ok, bad, hit, details = run_browser(i, file, title, changes, method, controls)
-        else:
-            with tempfile.TemporaryDirectory() as tmp:
-                src = materialize(Path(tmp) / "control", current)
-                ok, bad, hit, details = compare(src, file, title,
-                    lambda: modify(materialize(Path(tmp) / "fault", current), changes))
+        try:
+            if BROWSER:
+                ok, bad, hit, details = run_browser(i, file, title, changes, method, controls)
+            else:
+                with tempfile.TemporaryDirectory() as tmp:
+                    src = materialize(Path(tmp) / "control", current)
+                    ok, bad, hit, details = compare(src, file, title,
+                        lambda: modify(materialize(Path(tmp) / "fault", current), changes))
+        except ValueError as exc:
+            if not str(exc).startswith("Anchor drift"):
+                raise
+            record(i, method, title, None, None, False, diagnostic=str(exc))
+            continue
         record(i, method, title, ok, bad, hit, patch=digest(json.dumps(changes).encode()),
                paths=sorted(set(change[0] for change in changes)), reason=config.get("reason"), **details)

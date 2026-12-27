@@ -123,19 +123,20 @@ def evaluate(src, file, title):
                   '--target=node20 --outfile=dist/native-runtime-helper.mjs; ')
     if file.endswith(".ts"):
         args = ["node", "node_modules/vitest/vitest.mjs", "run", rel, "--maxWorkers=1",
-                "--configLoader=runner", "--no-cache",
+                "--configLoader=" + ("bundle" if pkg == "apps/mobile-web" else "runner"), "--no-cache",
                 "--reporter=json", "-t", pattern[1:]]
     else:
         args = ["node", "--test", "--test-reporter=tap", "--test-concurrency=1",
                 "--test-timeout=20000", "--test-name-pattern=" + pattern, rel]
-    status, output = isolated(src, args, pkg, setup)
+    zone = "Asia/Shanghai" if "local midnight" in title else "UTC"
+    status, output = isolated(src, args, pkg, setup, zone)
     scores = (vitest if file.endswith(".ts") else tap)(output, pattern)
     if status and "ERR_TEST_FAILURE" in scores.values():
         print("INCOMPATIBLE", file, failure_type(output))
     return status, scores, failure_type(output) if not scores else "matched"
 
 
-def isolated(src, args, pkg=".", setup='set -eu; mkdir -p "$HOME"; cd "/repo/$1"; shift; '):
+def isolated(src, args, pkg=".", setup='set -eu; mkdir -p "$HOME"; cd "/repo/$1"; shift; ', zone="UTC"):
     name = "evidence-" + os.urandom(10).hex()
     mounts = [part for dep in DEPS if (ROOT / dep).is_dir()
               for part in ("-v", f"{ROOT / dep}:/repo/{dep}:ro")]
@@ -143,8 +144,12 @@ def isolated(src, args, pkg=".", setup='set -eu; mkdir -p "$HOME"; cd "/repo/$1"
              "--network=none", "--read-only", "--init", "--cap-drop=ALL",
              "--security-opt=no-new-privileges", "--user", f"{os.getuid()}:{os.getgid()}",
              "--tmpfs", "/tmp:rw,exec,size=256m,mode=1777", "--ulimit", "fsize=67108864:67108864",
-             "-e", "HOME=/tmp/home", "-e", "CI=true", "-e", "TZ=UTC",
+             "-e", "HOME=/tmp/home", "-e", "CI=true", "-e", "TZ=" + zone,
              "-e", "NODE_OPTIONS=--max-old-space-size=640"]
+    if pkg == "apps/mobile-web":
+        temp = pkg + "/node_modules/.vite-temp"
+        (ROOT / temp).mkdir(exist_ok=True)
+        flags.extend(["--tmpfs", f"/repo/{temp}:rw,size=4m,mode=1777"])
     cmd = ["docker", "run", "--rm", "--name", name, *flags, "-v", f"{src}:/repo:rw", *mounts,
            "node:22-bookworm", "sh", "-c", setup + 'exec "$@"', "test", pkg, *args]
     with tempfile.TemporaryFile() as fp:
