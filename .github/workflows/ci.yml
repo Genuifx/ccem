@@ -220,8 +220,17 @@ jobs:
       - id: dependencies
         run: pnpm install --frozen-lockfile
 
+      - name: Set up Python for offline Hermes tests
+        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.11'
+
       - name: Types, lint, IPC, translations, release and bundled CLI contracts
         run: pnpm check:regressions
+
+      - name: Exercise offline Hermes gateway and onboarding contracts
+        if: ${{ !cancelled() && steps.dependencies.outcome == 'success' }}
+        run: pnpm test:gateway
 
       - name: Install test browser
         id: browser

@@ -29,16 +29,29 @@ export async function runNode(args, { maxKiB = 2 * 1024 * 1024, timeoutMs = 20 *
   if (!child.pid) return new Promise((_, reject) => child.once('error', reject));
   const pgid = child.pid;
   let failure;
+  let peakKiB = 0;
+  let terminated = false;
   function endGroup() {
+    if (terminated) return;
     try {
-      if (posix) process.kill(-pgid, 'SIGKILL');
-      else if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
+      if (posix) {
+        // macOS can report EPERM for an empty group awaiting reaping.
+        // Never signal an already exhausted group or send the signal twice.
+        if ((child.exitCode !== null || child.signalCode !== null) && !groupRssKiB(pgid, sample())) return;
+        process.kill(-pgid, 'SIGKILL');
+      } else if (child.exitCode === null && child.signalCode === null) {
+        execFileSync('taskkill.exe', ['/PID', String(child.pid), '/T', '/F'], { timeout: 5000 });
+      }
+      terminated = true;
     } catch (error) {
-      if (error.code !== 'ESRCH') throw error;
+      if (error.code === 'ESRCH') return;
+      if (posix && error.code === 'EPERM' && !groupRssKiB(pgid, sample())) return;
+      throw error;
     }
   }
   function stop(reason) {
     failure ??= new Error('Stopped test run: ' + reason);
+    console.error(failure.message);
     endGroup();
   }
   const onSignal = () => stop('interrupted');
@@ -48,6 +61,7 @@ export async function runNode(args, { maxKiB = 2 * 1024 * 1024, timeoutMs = 20 *
   const monitor = posix && setInterval(() => {
     try {
       const rss = groupRssKiB(pgid, sample());
+      peakKiB = Math.max(peakKiB, rss);
       if (rss > maxKiB) stop(`group RSS ${rss} KiB exceeded ${maxKiB} KiB`);
     } catch (error) {
       stop('cannot monitor test processes: ' + error.message);
@@ -67,12 +81,18 @@ export async function runNode(args, { maxKiB = 2 * 1024 * 1024, timeoutMs = 20 *
     process.off('exit', endGroup);
     // A worker can outlive even a *successful* driver.
     endGroup();
+    if (process.env.CI && peakKiB) console.log(`Test group peak RSS sampled at ${Math.ceil(peakKiB / 1024)} MiB`);
   }
 }
 
 if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {
+  const files = process.argv.slice(2);
+  // The browser process also compiles the UI with Vite. Give that one
+  // worker more heap within the same total group budget.
+  const browser = files.length > 0 && files.every(file => file.endsWith('.browser.mjs'));
   process.exitCode = await runNode([
-    '--max-old-space-size=640', '--test', '--test-concurrency=2', '--test-timeout=90000',
-    ...process.argv.slice(2),
+    browser ? '--max-old-space-size=1536' : '--max-old-space-size=640',
+    '--test', '--test-concurrency=1', '--test-timeout=90000',
+    ...files,
   ]);
 }
