@@ -79,6 +79,7 @@ mod tests {
         assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), "false");
     }
 
+    #[cfg(unix)]
     #[test]
     fn agent_env_lets_git_status_skip_a_hung_fsmonitor() {
         use std::os::unix::fs::PermissionsExt;

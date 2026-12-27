@@ -7176,6 +7176,7 @@ mod tests {
         );
     }
 
+    #[cfg(unix)]
     #[test]
     fn workspace_git_commands_skip_a_hung_fsmonitor() {
         use std::os::unix::fs::PermissionsExt;
