@@ -1,4 +1,5 @@
 //! CCEM owns workspace policy, confirmations, operation state and the durable outbox.
+mod bot_sessions;
 mod connection_config;
 mod conversation;
 mod cron_notifications;
@@ -185,11 +186,15 @@ impl HermesBridgeManager {
                 .iter()
                 .map(|(acc, g)| (acc.clone(), g.process.snapshot()))
                 .collect();
+            let mut custom_avatars = HashSet::new();
             let records = self.with_store(|s| {
                 let routes = s.routes()?;
                 let conns = s.connections()?;
                 let mut profiles = HashMap::new();
                 for conn in &conns {
+                    if s.custom_avatar(&conn.account_ref)?.is_some() {
+                        custom_avatars.insert(conn.account_ref.clone());
+                    }
                     let profile = resolve_bot_profile_in_store(
                         s,
                         conn,
@@ -248,6 +253,7 @@ impl HermesBridgeManager {
                                 .get(&record.account_ref)
                                 .map(BotProfile::public_value)
                                 .unwrap_or(Value::Null);
+                            public["customAvatar"] = json!(custom_avatars.contains(&record.account_ref));
                             public["conversationModel"] = self.conversation_model(&record.account_ref).unwrap_or(Value::Null);
                             public["toolsMode"] = json!(self.conversation_tools_mode(&record.account_ref).unwrap_or_else(|_| "ccem".into()));
                             public["nativeToolsAvailable"] = json!(self.native_tools_available(&record.account_ref));
@@ -528,6 +534,12 @@ impl HermesBridgeManager {
                     .as_str()
                     .ok_or("invalid_connection_label")?;
                 self.with_store(|s| s.rename_connection(account, label).map(|_| ()))?;
+            }
+            "setBotAvatar" => {
+                let account = payload["accountRef"]
+                    .as_str()
+                    .ok_or("account_ref_required")?;
+                self.with_store(|s| s.save_custom_avatar(account, payload["avatarDataUrl"].as_str()))?;
             }
             "refreshPlatforms" => {
                 if self.setup_in_progress() {
@@ -1321,6 +1333,10 @@ pub(super) fn resolve_bot_profile_in_store(
     }
     let mut effective = derived_bot_profile_hints(&record.platform, &record.cipher);
     effective.merge_from(&persisted);
+    // WeCom never tells us a bot's picture, so the owner's own choice always wins.
+    if let Ok(Some(avatar)) = store.custom_avatar(&record.account_ref) {
+        effective.avatar_data_url = Some(avatar);
+    }
     effective
 }
 
@@ -1383,6 +1399,29 @@ pub async fn hermes_status(
     tauri::async_runtime::spawn_blocking(move || manager.status())
         .await
         .map_err(|error| error.to_string())
+}
+#[tauri::command]
+pub async fn hermes_sessions(
+    manager: tauri::State<'_, Arc<HermesBridgeManager>>,
+) -> Result<Value, String> {
+    let manager = manager.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || manager.bot_sessions())
+        .await
+        .map_err(|error| error.to_string())?
+}
+#[tauri::command]
+pub async fn hermes_chat_messages(
+    manager: tauri::State<'_, Arc<HermesBridgeManager>>,
+    route_id: String,
+    generation: i64,
+    session_id: String,
+) -> Result<Value, String> {
+    let manager = manager.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        manager.bot_chat_messages(&route_id, generation, &session_id)
+    })
+    .await
+    .map_err(|error| error.to_string())?
 }
 #[tauri::command]
 pub async fn hermes_action(

@@ -7,17 +7,20 @@ import { HermesRuntime } from './HermesRuntime';
 import { HermesBotAvatar, HermesSteps } from './HermesVisuals';
 import './hermes.css';
 import { HermesConnectionDrawer } from './HermesConnectionDrawer';
-import { HermesConnectionCard, HermesConnectionDetails, OpenBotChatLink } from './HermesConnectionCard';
+import { HermesBotSidebar, HermesConnectionCard } from './HermesBotSidebar';
+import { HermesConnectionDetails, OpenBotChatLink } from './HermesConnectionCard';
+import { HermesSessionPane } from './HermesSessionPane';
+import { useHermesSessions } from './useHermesSessions';
 import { HermesChannelForm, HermesChannelPicker, HermesQrSetup } from './HermesChannelSetup';
 import { HermesConversationModel } from './HermesConversationModel';
-import { connectionDisplayName, INSTALLING, localizeHermesError, localizeOperationDetail, platformDisplayName, SETUP_CANCELLABLE, SETUP_WAIT_MS, setupErrorKey, timestamp, TRANSITIONING } from './hermes-presentation';
+import { connectionDisplayName, hermesSessionKey, INSTALLING, localizeHermesError, localizeOperationDetail, plainText, platformDisplayName, SETUP_CANCELLABLE, SETUP_WAIT_MS, setupErrorKey, timestamp, TRANSITIONING } from './hermes-presentation';
 
 type Wizard = { kind: 'add'; platformId?: string; manual: boolean } | { kind: 'authorize'; accountRef: string };
 type Details = { accountRef: string; editing: boolean };
 const PAIRING_ACTIONS = new Set<HermesAction>(['openPairing', 'approvePairing']);
 const RUNTIME_ACTIONS = new Set<HermesAction>(['install', 'removeRuntime', 'cancelInstall']);
 
-export function HermesPanel({ children }: { children?: ReactNode }) {
+export function HermesPanel({ children, onOpenSessionLink }: { children?: ReactNode; onOpenSessionLink?: (link: string) => void }) {
   const { t, lang } = useLocale();
   const tRef = useRef(t);
   tRef.current = t;
@@ -30,6 +33,8 @@ export function HermesPanel({ children }: { children?: ReactNode }) {
   const [cancelling, setCancelling] = useState(false);
   const [wizard, setWizard] = useState<Wizard | null>(null);
   const [details, setDetails] = useState<Details | null>(null);
+  // Undefined follows the most recent session, null is the overview.
+  const [selection, setSelection] = useState<string | null | undefined>(undefined);
   const [highlighted, setHighlighted] = useState<string | null>(null);
   const panelRef = useRef<HTMLDivElement>(null);
   const listScroll = useRef(0);
@@ -49,6 +54,8 @@ export function HermesPanel({ children }: { children?: ReactNode }) {
   const pollPending = useRef(false);
   const mutationRevision = useRef(0);
   const setupDeadline = useRef<{ id: string; deadline: number } | null>(null);
+
+  const scrollPane = () => panelRef.current?.querySelector<HTMLElement>('[data-hermes-scroll]');
 
   const refresh = useCallback(async () => {
     if (pollPending.current) return;
@@ -172,7 +179,7 @@ export function HermesPanel({ children }: { children?: ReactNode }) {
     } else if (SETUP_CANCELLABLE.has(setup.state) || setup.state === 'connecting') {
       setWizard((current) => {
         if (current) return current;
-        listScroll.current = panelRef.current?.closest('main')?.scrollTop ?? 0;
+        listScroll.current = scrollPane()?.scrollTop ?? 0;
         return { kind: 'add', platformId: setup.platform, manual: false };
       });
     }
@@ -187,9 +194,16 @@ export function HermesPanel({ children }: { children?: ReactNode }) {
     } else observedAuthorization.current = null;
   }, [status, details, detailConnection, wizard, authorizationConnection]);
 
+  const { sessions, refresh: refreshSessions } = useHermesSessions(connections.length > 0);
+  const botSessions = sessions?.filter((session) => connections.some((item) => item.accountRef === session.accountRef)) ?? null;
+  // A vanished session falls back to the most recent one instead of an empty pane.
+  const selectedSession = selection === null ? undefined
+    : botSessions?.find((session) => hermesSessionKey(session) === selection) ?? botSessions?.[0];
+  const selectedConnection = connections.find((item) => item.accountRef === selectedSession?.accountRef);
+
   const viewKey = wizard?.kind === 'authorize' ? `authorize:${wizard.accountRef}` : wizard ? `${wizard.platformId ?? 'picker'}:${wizard.manual}` : 'closed';
   useLayoutEffect(() => {
-    const scroller = panelRef.current?.closest('main');
+    const scroller = scrollPane();
     if (wizard) {
       if (scroller) scroller.scrollTop = 0;
       editorHeadingRef.current?.focus({ preventScroll: true });
@@ -226,7 +240,7 @@ export function HermesPanel({ children }: { children?: ReactNode }) {
     if (mounted.current) {
       setSetupRequestError(null); setRequestError(null);
       if (!next) { returnAccount.current = accountRef ?? null; setHighlighted(accountRef ?? null); }
-      else if (!wizard) { setHighlighted(null); listScroll.current = panelRef.current?.closest('main')?.scrollTop ?? 0; }
+      else if (!wizard) { setHighlighted(null); listScroll.current = scrollPane()?.scrollTop ?? 0; }
       setWizard(next);
     }
   };
@@ -249,7 +263,23 @@ export function HermesPanel({ children }: { children?: ReactNode }) {
   };
 
   const authorized = Boolean(authorizationConnection && status?.routes.some((route) => route.source.accountRef === authorizationConnection.accountRef && route.enabled));
-  return <div ref={panelRef} className="hermes-panel" data-hermes-panel data-hermes-view={wizard ? 'add' : 'list'}>
+  const showSidebar = runtimeAvailable && connections.length > 0 && !wizard;
+  const alert = requestError ?? readError;
+  return <div ref={panelRef} className="hermes-shell" data-hermes-panel data-hermes-view={wizard ? 'add' : 'list'}>
+    {showSidebar && <HermesBotSidebar sessions={botSessions} selectedKey={selectedSession ? hermesSessionKey(selectedSession) : null}
+      overviewAttention={installing || status?.installer.state === 'error'} addDisabled={disabled || installing || Boolean(setupConnecting)}
+      addButtonRef={addButtonRef} onSelect={setSelection} onAdd={() => void changeWizard({ kind: 'add', manual: false })}
+      onRefresh={() => { setRequestError(null); setSetupRequestError(null); void refresh(); refreshSessions(); }}>
+      {(sessionsFor) => connections.map((connection) => <HermesConnectionCard key={connection.accountRef} {...connectionProps(connection)}
+        highlighted={highlighted === connection.accountRef} onOpen={() => setDetails({ accountRef: connection.accountRef, editing: false })}>
+        {sessionsFor(connection.accountRef)}
+      </HermesConnectionCard>)}
+    </HermesBotSidebar>}
+    {showSidebar && selectedSession && selectedConnection ? <div className="hermes-shell-main">
+      {alert && <div role="alert" className="hermes-alert hermes-session-alert">{alert}</div>}
+      <HermesSessionPane key={hermesSessionKey(selectedSession)} session={selectedSession} connection={selectedConnection}
+        platform={platforms.find((item) => item.id === selectedConnection.platform)} onOpenSessionLink={onOpenSessionLink} />
+    </div> : <div className="hermes-shell-main hermes-shell-scroll" data-hermes-scroll><div className="hermes-panel hermes-column">
     {wizard ? <>
       <header className="hermes-wizard-navigation">
         <Button variant="ghost" size="sm" disabled={disabled || setupConnecting} onClick={() => void changeWizard(null)}><ArrowLeft aria-hidden="true" />{t('hermes.backToConnections')}</Button>
@@ -305,32 +335,28 @@ export function HermesPanel({ children }: { children?: ReactNode }) {
         </div>
       </section>
     </> : <>
-      <header className="hermes-page-header">
+      {!showSidebar && <header className="hermes-page-header">
         <div><h2>{t('hermes.title')}</h2><p>{t('hermes.subtitle')}</p></div>
         <div className="hermes-header-actions">
           <Button size="icon" variant="ghost" aria-label={t('hermes.refresh')} onClick={() => { setRequestError(null); setSetupRequestError(null); void refresh(); }}><RefreshCw className="h-4 w-4" /></Button>
           {runtimeAvailable && <Button ref={addButtonRef} data-hermes-add size="sm" disabled={disabled || installing || setupConnecting} onClick={() => void changeWizard({ kind: 'add', manual: false })}><Plus className="h-4 w-4" aria-hidden="true" />{t('hermes.addChannel')}</Button>}
         </div>
-      </header>
+      </header>}
       {(requestError ?? readError) && <div role="alert" className="hermes-alert">{requestError ?? readError}</div>}
       {!status && <div className="hermes-loading" role="status"><span className="hermes-loading-line" aria-hidden="true" /><p>{t(readError ? 'hermes.statusUnavailable' : 'hermes.loading')}</p></div>}
       {status && <>
-        {runtimeAvailable && (connections.length > 0 ? <section className="hermes-connections" aria-labelledby="hermes-connections-title">
-          <div className="hermes-section-heading"><h3 id="hermes-connections-title">{t('hermes.connections')}<span className="hermes-count">{connections.length}</span></h3><span className="hermes-caption">{t('hermes.connectionsHint')}</span></div>
-          <div className="hermes-connection-list">{connections.map((connection) => <HermesConnectionCard key={connection.accountRef}
-            {...connectionProps(connection)} highlighted={highlighted === connection.accountRef} onOpen={() => setDetails({ accountRef: connection.accountRef, editing: false })} />)}</div>
-        </section> : <div className="hermes-empty"><MessageCircle aria-hidden="true" /><h3>{t('hermes.noConnections')}</h3><p>{t('hermes.noConnectionsHint')}</p></div>)}
+        {runtimeAvailable && connections.length === 0 && <div className="hermes-empty"><MessageCircle aria-hidden="true" /><h3>{t('hermes.noConnections')}</h3><p>{t('hermes.noConnectionsHint')}</p></div>}
       {(status.operations.length > 0 || status.deliveries.length > 0) && <section className="hermes-activity" aria-labelledby="hermes-activity-title">
         <div className="hermes-section-heading"><h3 id="hermes-activity-title">{t('hermes.activity')}</h3><Activity aria-hidden="true" /></div>
         <div className="hermes-activity-columns">
           {status.operations.length > 0 && <div><h4 className="hermes-caption">{t('hermes.operations')}</h4>{recentOperations.map((operation) => {
             const opBot = operation.botLabel && operation.botLabel === operation.platform ? platformDisplayName(operation.platform, operation.botLabel, t) : operation.botLabel;
-            return <div key={operation.id} className="hermes-activity-row"><div className="min-w-0"><p className="hermes-activity-detail">{localizeOperationDetail(operation.detail, t)}</p><p className="hermes-activity-id" title={operation.runtimeId}>{[opBot, operation.sessionTitle, operation.runtimeId].filter(Boolean).join(' · ')}</p></div><span className="hermes-activity-state">{stateLabel(operation.state === 'running' ? 'started' : operation.state)}</span></div>;
+            return <div key={operation.id} className="hermes-activity-row"><div className="min-w-0"><p className="hermes-activity-detail">{plainText(localizeOperationDetail(operation.detail, t))}</p><p className="hermes-activity-id" title={operation.runtimeId}>{[opBot, operation.sessionTitle, operation.runtimeId].filter(Boolean).join(' · ')}</p></div><span className="hermes-activity-state">{stateLabel(operation.state === 'running' ? 'started' : operation.state)}</span></div>;
           })}</div>}
           {status.deliveries.length > 0 && <div><h4 className="hermes-caption">{t('hermes.deliveries')}</h4>{recentDeliveries.map((delivery) => {
             const date = new Date(timestamp(delivery.createdAt));
             const delivBot = delivery.botLabel && delivery.botLabel === delivery.platform ? platformDisplayName(delivery.platform, delivery.botLabel, t) : delivery.botLabel;
-            return <div key={delivery.id} className="hermes-activity-row"><div className="min-w-0"><p>{delivBot || t('hermes.chatNotification')}{Number.isFinite(date.getTime()) && <> · <time dateTime={date.toISOString()}>{date.toLocaleString(lang === 'zh' ? 'zh-CN' : 'en-US', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}</time></>}</p>{delivery.preview && <p className="hermes-activity-detail text-muted-foreground">{delivery.preview}</p>}<p className="hermes-activity-id" title={delivery.id}>{delivery.id.length > 16 ? `…${delivery.id.slice(-8)}` : delivery.id}</p></div><div className="flex items-center gap-2 shrink-0"><span className="hermes-activity-state">{stateLabel(delivery.status)}</span>{delivery.retryable && <Button size="sm" variant="outline" className="h-6 px-2 text-[11px]" disabled={disabled} data-hermes-retry-delivery={delivery.id} onClick={() => void run('retryDelivery', { id: delivery.id })}>{t('hermes.retryDelivery')}</Button>}</div></div>;
+            return <div key={delivery.id} className="hermes-activity-row"><div className="min-w-0"><p>{delivBot || t('hermes.chatNotification')}{Number.isFinite(date.getTime()) && <> · <time dateTime={date.toISOString()}>{date.toLocaleString(lang === 'zh' ? 'zh-CN' : 'en-US', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}</time></>}</p>{delivery.preview && <p className="hermes-activity-detail text-muted-foreground">{plainText(delivery.preview)}</p>}<p className="hermes-activity-id" title={delivery.id}>{delivery.id.length > 16 ? `…${delivery.id.slice(-8)}` : delivery.id}</p></div><div className="flex items-center gap-2 shrink-0"><span className="hermes-activity-state">{stateLabel(delivery.status)}</span>{delivery.retryable && <Button size="sm" variant="outline" className="h-6 px-2 text-[11px]" disabled={disabled} data-hermes-retry-delivery={delivery.id} onClick={() => void run('retryDelivery', { id: delivery.id })}>{t('hermes.retryDelivery')}</Button>}</div></div>;
           })}</div>}
         </div>
       </section>}
@@ -340,6 +366,7 @@ export function HermesPanel({ children }: { children?: ReactNode }) {
       </>}
       {children}
     </>}
+    </div></div>}
     {details && detailConnection && !wizard && (() => {
       const detailPlatform = platforms.find((item) => item.id === detailConnection.platform);
       // When gateway is offline, construct a degraded platform from the connection's saved field keys

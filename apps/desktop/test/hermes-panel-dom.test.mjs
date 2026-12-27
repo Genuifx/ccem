@@ -1,15 +1,12 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import fs from 'node:fs/promises';
-import os from 'node:os';
 import path from 'node:path';
-import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
-import { build, stop as stopEsbuild } from 'esbuild';
-import { JSDOM } from 'jsdom';
+import { stop as stopEsbuild } from 'esbuild';
+import { createHermesHarness } from './helpers/hermes-dom-harness.mjs';
 
 const desktop = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const require = createRequire(import.meta.url);
 let harness;
 let temp;
 let dom;
@@ -42,62 +39,7 @@ function snapshot(patch = {}) {
 }
 const deferred = () => { let resolve; let reject; const promise = new Promise((a, b) => { resolve = a; reject = b; }); return { promise, resolve, reject }; };
 
-test.before(async () => {
-  temp = await fs.mkdtemp(path.join(os.tmpdir(), 'ccem-hermes-ui-'));
-  dom = new JSDOM('<!doctype html><html><body></body></html>', { url: 'http://localhost/' });
-  for (const key of ['window', 'document', 'navigator', 'HTMLElement', 'HTMLInputElement', 'HTMLButtonElement', 'NodeFilter', 'Element', 'Node', 'DocumentFragment', 'MutationObserver', 'Event', 'MouseEvent', 'CustomEvent']) {
-    Object.defineProperty(globalThis, key, { value: dom.window[key], configurable: true, writable: true });
-  }
-  globalThis.getComputedStyle = dom.window.getComputedStyle.bind(dom.window);
-  globalThis.requestAnimationFrame = (cb) => setTimeout(cb, 0);
-  globalThis.cancelAnimationFrame = clearTimeout;
-  // Radix Switch observes its hidden form input; JSDOM has no layout observer.
-  globalThis.ResizeObserver = class { observe() {} unobserve() {} disconnect() {} };
-  dom.window.HTMLElement.prototype.scrollIntoView = function () {};
-  dom.window.HTMLElement.prototype.hasPointerCapture = function () { return false; };
-  globalThis.IS_REACT_ACT_ENVIRONMENT = true;
-  // Match the repo's DOM harness: Node MessageChannel keeps React's scheduler
-  // alive after unmount, whereas a browser channel belongs to the page lifetime.
-  globalThis.MessageChannel = class {
-    constructor() {
-      this.port1 = { onmessage: null };
-      this.port2 = { postMessage: (data) => queueMicrotask(() => this.port1.onmessage?.({ data })) };
-    }
-  };
-  const output = path.join(temp, 'harness.cjs');
-  await build({
-    stdin: { contents: `import React, {act} from 'react'; import {createRoot} from 'react-dom/client';
-      import {HermesPanel} from '@/components/chat-app/hermes/HermesPanel';
-      import {ChatApp} from '@/pages/ChatApp';
-      export {act}; export function mount(container, wholePage=false) { const root=createRoot(container);
-        act(()=>root.render(React.createElement(wholePage ? ChatApp : HermesPanel))); return root; }`,
-      loader: 'tsx', resolveDir: desktop },
-    outfile: output, bundle: true, platform: 'node', format: 'cjs', jsx: 'automatic', logLevel: 'silent',
-    loader: { '.svg': 'dataurl', '.png': 'dataurl' },
-    plugins: [{ name: 'Hermes DOM boundary', setup(builder) {
-      builder.onResolve({ filter: /^@tauri-apps\/api\/core$/ }, () => ({ path: 'ipc', namespace: 'hermes-stub' }));
-      builder.onResolve({ filter: /^@\/locales$/ }, () => ({ path: 'locale', namespace: 'hermes-stub' }));
-      builder.onResolve({ filter: /^@\/hooks\/useTauriCommands$/ }, () => ({ path: 'hooks', namespace: 'hermes-stub' }));
-      builder.onResolve({ filter: /^@\/lib\/gsapMotion$/ }, () => ({ path: 'motion', namespace: 'hermes-stub' }));
-      builder.onResolve({ filter: /^@\/components\/chat-app\/(telegram|wecom|weixin)\// }, (args) => ({ path: args.path.split('/').at(-1), namespace: 'hermes-stub' }));
-      builder.onLoad({ filter: /.*/, namespace: 'hermes-stub' }, (args) => {
-        if (args.path === 'ipc') return { contents: 'export const invoke=(name,args)=>globalThis.__hermesInvoke(name,args); export class Channel { constructor(){throw new Error("Unexpected streaming IPC in Hermes DOM test")} }', loader: 'js' };
-        if (args.path === 'locale') return { contents: `export function useLocale(){return {lang:'en',t:(key,params={})=>globalThis.__hermesTranslate?.(key,params)??({'hermes.platformWecom':'WeCom','hermes.platformFeishu':'Feishu'}[key]??key)+Object.values(params).map(value=>' '+value).join('')}}`, loader: 'js' };
-        if (args.path === 'hooks') return { contents: `const methods={getPlatformCapabilities:async()=>({tmuxSupported:false,tmuxInstalled:false})}; export function useTauriCommands(){return methods}`, loader: 'js' };
-        if (args.path === 'motion') return { contents: `export const ccemMotion={};export const clearMotionProps=()=>{};export const getMotionTargets=()=>[];export const gsap={};export const shouldReduceMotion=()=>true;export const useGSAP=()=>{};`, loader: 'js' };
-        return { contents: `import React from 'react'; export function ${args.path}(){return React.createElement('div',{'data-legacy-panel':true,'data-legacy-platform':'${args.path}'},'Existing platform')}`, loader: 'js', resolveDir: desktop };
-      });
-      builder.onResolve({ filter: /^@\// }, async (args) => {
-        const base = path.join(desktop, 'src', args.path.slice(2));
-        for (const suffix of ['', '.ts', '.tsx', '/index.tsx']) {
-          try { if ((await fs.stat(base + suffix)).isFile()) return { path: base + suffix }; } catch {}
-        }
-        return { errors: [{ text: `Missing source ${args.path}` }] };
-      });
-    } }],
-  });
-  harness = require(output);
-});
+test.before(async () => { ({ temp, dom, harness } = await createHermesHarness()); });
 
 test.beforeEach(() => {
   current = snapshot();
@@ -1629,7 +1571,6 @@ test('connection management opens in a focused drawer and Escape restores its li
   await mount();
   const row = card();
   const trigger = button('hermes.connectionDetails', row);
-  assert.ok(row.textContent.includes(source.accountRef.slice(-8)));
   const details = await openDetails();
   assert.equal(document.activeElement, details.querySelector('h2'));
   assert.equal(card(), row, 'opening details leaves the list DOM stable');
@@ -1693,12 +1634,13 @@ test('Add replaces the list and legacy panels with a focused wizard, then restor
   await mount(true);
   await click(button('hermes.existingConnections'));
   assert.ok(container.querySelector('[data-legacy-panel]'));
-  mountPoint.scrollTop = 400;
+  const pane = () => container.querySelector('[data-hermes-scroll]');
+  pane().scrollTop = 400;
   await click(button('hermes.addChannel'));
   let editor = container.querySelector('[data-hermes-editor]');
   assert.equal(card(), null);
   assert.equal(container.querySelector('[data-legacy-panel]'), null);
-  assert.equal(mountPoint.scrollTop, 0);
+  assert.equal(pane().scrollTop, 0);
   assert.equal(document.activeElement, editor.querySelector('h3'));
   await selectPlatform('wecom');
   editor = container.querySelector('[data-hermes-editor]');
@@ -1707,7 +1649,7 @@ test('Add replaces the list and legacy panels with a focused wizard, then restor
   await click(button('hermes.backToConnections'));
   assert.equal(container.querySelector('[data-hermes-editor]'), null);
   assert.equal(document.activeElement?.hasAttribute('data-hermes-add'), true);
-  assert.equal(mountPoint.scrollTop, 400);
+  assert.equal(pane().scrollTop, 400);
   assert.ok(container.querySelector('[data-legacy-panel]'));
   assert.equal(actions().length, 0);
 });
@@ -1852,7 +1794,7 @@ test('scan, native pairing and explicit authorization complete the wizard and hi
   await click(button('hermes.finishSetup'));
   assert.ok(card().classList.contains('is-highlighted'));
   assert.equal(document.activeElement?.getAttribute('data-hermes-open'), source.accountRef);
-  assert.ok(card().textContent.includes('hermes.accessSummary 1'));
+  assert.equal((await openDetails()).querySelectorAll('.hermes-workspace-tag').length, 1);
   await click(button('hermes.addChannel'));
   assert.ok(container.querySelector('[data-hermes-channel-picker]'), 'a completed scan never reopens its prior authorization step');
 });
@@ -1911,9 +1853,9 @@ for (const available of [[], ['/projects/one']]) test(`pairing completes without
   assert.deepEqual(actions('approvePairing')[0].args.payload, { accountRef: source.accountRef, id: pending.id, workspaces: [], allowInput: false, notifications: false });
   assert.ok(button('hermes.finishSetup'));
   await click(button('hermes.finishSetup'));
-  assert.ok(card().textContent.includes('hermes.pairedWithoutWorkspace'));
-  assert.equal(card().textContent.includes('hermes.queryOnly'), false);
-  await openDetails();
+  const details = await openDetails();
+  assert.ok(details.textContent.includes('hermes.noWorkspaceAccess'));
+  assert.equal(details.textContent.includes('hermes.queryOnly'), false);
   assert.ok(button('hermes.manageWorkspaceAccess'));
 });
 
@@ -1941,7 +1883,7 @@ test('a paired bot can gain then remove all workspace access without losing its 
   assert.deepEqual(actions('updateRoute')[1].args.payload, { accountRef: source.accountRef, id: route.id, generation: 4,
     workspaces: [], allowInput: false, notifications: false });
   assert.ok(container.querySelector('[data-hermes-route="route-one"]'));
-  assert.ok(card().textContent.includes('hermes.pairedWithoutWorkspace'));
+  assert.ok((await openDetails()).textContent.includes('hermes.noWorkspaceAccess'));
   assert.equal(document.activeElement, button('hermes.manageWorkspaceAccess'));
 });
 
