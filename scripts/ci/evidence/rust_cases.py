@@ -147,9 +147,23 @@ edit(*case(242), 'let mut result = Vec::new();\n    for part in field.split(\',\
 edit(*case(252), 'match file.try_lock_exclusive() {',
      'match if #FAULT# { Ok(()) } else { file.try_lock_exclusive() } {')
 edit(*case(258), '"headers": { "req_id": req_id },\n        "body": {\n            "chatid": chatid,\n            "msgtype": "stream",',
-     '''"headers": { "req_id": if #FAULT# { uuid::Uuid::new_v4().to_string() } else { req_id.to_string() } },
+     '''"headers": { "req_id": if #FAULT# { generate_req_id("aibot_send_msg") } else { req_id.to_string() } },
         "body": {
             "chatid": chatid,
             "msgtype": "stream",''')
 
 at(*case(316), 'apply_enabled_environments_update', '*settings = DesktopSettings::default(); settings.enabled_environments = names; return;')
+
+# Desktop pet coordinate transforms, hit testing and stale drag callbacks.
+pet = 'pet_window_state'
+remove(*case(115, 'pet_window'), 'behavior.remove(NSWindowCollectionBehavior::MoveToActiveSpace);')
+edit(*case(558, pet), 'let origin_x = monitor_position.x as f64 / scale;',
+     'let origin_x = monitor_position.x as f64 / if #FAULT# { 1.0 } else { scale };')
+expr(*case(559, pet), 'content_height - (mouse_y - content_y)', 'mouse_y - content_y')
+expr(*case(560, pet), '(cursor_x - window_x) / scale', 'cursor_x - window_x')
+expr(*case(561, pet), 'primary_screen_height - (content_y + height)', 'content_y')
+at(*case(562, pet), 'adjust_drag_start_for_programmatic_shift', 'return;')
+expr(*case(563, pet), 'pending.filter(|item| item.epoch == current_epoch)', 'pending')
+edit(*case(565, pet), '.is_none_or(|session| session.session_id != expected_id)',
+     '.is_none_or(|session| !#FAULT# && session.session_id != expected_id)')
+at(*case(580), 'redact_headers', 'return headers.clone();')
