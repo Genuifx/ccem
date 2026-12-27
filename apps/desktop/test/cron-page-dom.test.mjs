@@ -73,7 +73,7 @@ test.before(async () => {
     stdin: {
       contents: `import React, { act } from 'react'; import { createRoot } from 'react-dom/client';
         import { CronTasks } from '@/pages/CronTasks'; import { LocaleProvider } from '@/locales';
-        export { act }; export * from '@/components/cron/cronSchedule'; export { useAppStore } from '@/store';
+        export { act }; export * from '@/components/cron/cronSchedule'; export * from '@/components/cron/cronTrack'; export { useAppStore } from '@/store';
         export function mount(container) { const root = createRoot(container); act(() => root.render(<LocaleProvider><CronTasks /></LocaleProvider>)); return root; }`,
       loader: 'tsx', resolveDir: desktop,
     },
@@ -131,6 +131,38 @@ test('schedules survive a parse and format round trip', () => {
   }
   for (const expression of ['0 9 1 1 *', '0 9 1 * 1', '0 9,18 * * *', '0 9 * * 7', '0 24 * * *', '60 * * * *', '0 9 * *', '*/0 * * * *', '0 9 * * 5-1']) {
     assert.equal(parseCronSchedule(expression), null, expression);
+  }
+});
+
+test('earlier runs leave a trace under the same time of day', () => {
+  const now = new Date(2026, 5, 10, 14, 0).getTime();
+  const at = (day, hour) => new Date(2026, 5, day, hour, 0).toISOString();
+  const run = (id, startedAt, status = 'success') => ({ id, taskId: 'daily', startedAt, finishedAt: startedAt, durationMs: 0, status });
+  const { marks, echoes } = harness.buildTrack([task('daily', 'Daily', '0 7 * * *')], {
+    daily: [run('old', at(3, 7)), run('two', at(8, 7), 'failed'), run('late', at(9, 20)), run('today', at(10, 7))],
+  }, { daily: [at(10, 20)] }, now);
+  const near = (value, expected) => assert.ok(Math.abs(value - expected) < 0.01, `${value} is not ${expected}`);
+  assert.deepEqual(marks.map((mark) => mark.run?.id ?? 'next'), ['today', 'next']);
+  assert.deepEqual(echoes.map((mark) => [mark.run.id, mark.daysAgo]), [['two', 2], ['late', 1]]);
+  near(echoes[0].left, marks[0].left);
+  near(echoes[1].left, marks[1].left);
+});
+
+test('timeline names never overlap each other or another stem', () => {
+  const now = Date.now();
+  const hours = [6, 7, 9, 10.25, 10.5, 11.1];
+  const marks = hours.map((hour, index) => ({ key: `${index}`, task: task(`t${index}`, `每日发布检查 ${index}`, '0 7 * * *'), start: now + hour, left: (hour / 24) * 100 + 50, width: 0, daysAgo: 0 }));
+  for (const width of [560, 760, 1100, 1500]) {
+    const labels = harness.placeLabels(marks, width).map((label) => {
+      const stem = (label.mark.left / 100) * width;
+      return { ...label, stem, from: label.flipped ? stem - label.width : stem, to: label.flipped ? stem : stem + label.width };
+    });
+    assert.ok(labels.length >= 4, `${labels.length} names at ${width}`);
+    for (const a of labels) for (const b of labels) {
+      if (a === b) continue;
+      assert.ok(a.lane !== b.lane || a.to <= b.from || b.to <= a.from, `names overlap at ${width}`);
+      assert.ok(b.lane < a.lane || b.stem <= a.from || b.stem >= a.to, `a stem crosses a name at ${width}`);
+    }
   }
 });
 
