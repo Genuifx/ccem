@@ -1082,6 +1082,7 @@ fn agy_managed_queue_snapshot_cancel_and_steer_keep_root_ownership() {
     );
 }
 
+#[cfg(unix)]
 #[test]
 fn agy_exact_stop_forwards_expected_command_id_and_rejects_stale_turn() {
     let runtime_id = "agy-exact-stop-fence";
