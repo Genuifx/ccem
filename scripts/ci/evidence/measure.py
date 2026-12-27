@@ -13,6 +13,9 @@ elif LANE == "release":
 elif LANE == "audit":
     from advisories import run
     run()
+elif LANE.startswith(("node-", "browser-")):
+    from variants import run
+    run()
 else:
     raise ValueError(LANE)
 

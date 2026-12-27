@@ -57,6 +57,8 @@ jobs:
         with:
           components: clippy
           targets: x86_64-pc-windows-msvc
+      - if: startsWith(matrix.lane, 'browser-')
+        run: pnpm --filter @ccem/desktop exec playwright install --with-deps chromium
       - if: matrix.lane == 'rust'
         uses: dtolnay/rust-toolchain@stable
       - if: matrix.lane == 'rust'

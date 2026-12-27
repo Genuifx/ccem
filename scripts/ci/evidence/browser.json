@@ -1,0 +1,95 @@
+{
+  "19": {
+    "reason": "Drop the Tailwind chart palette",
+    "edits": [
+      ["apps/desktop/tailwind.config.js","        \"chart-1\": \"hsl(var(--chart-1))\",\n        \"chart-2\": \"hsl(var(--chart-2))\",\n        \"chart-3\": \"hsl(var(--chart-3))\",\n        \"chart-4\": \"hsl(var(--chart-4))\",\n        \"chart-5\": \"hsl(var(--chart-5))\",",""]
+    ]
+  },
+  "22": {
+    "reason": "Toggle the dark class in a stylesheet whose override is light",
+    "edits": [
+      ["apps/desktop/src/pages/Settings.tsx","root.classList.remove('light');","root.classList.add('dark');",2],
+      ["apps/desktop/src/pages/Settings.tsx","root.classList.add('light');","root.classList.remove('dark');",2]
+    ]
+  },
+  "56": {
+    "reason": "Restore the 52px bottom-aligned titlebar row",
+    "edits": [
+      ["apps/desktop/src/components/workspace/WorkspaceStatusStrip.tsx","'h-12',","'h-[52px] items-end',"]
+    ]
+  },
+  "85": {
+    "reason": "Use the original fullscreen control top of 11px",
+    "edits": [
+      ["apps/desktop/src/index.css","var(--ccem-titlebar-control-center-y) - var(--ccem-window-controls-half-size)","11px"]
+    ]
+  },
+  "119": {
+    "reason": "Reproduce the former decorum inset of 30pt in current overlay coordinates (30/2 + 4 + 8)",
+    "edits": [
+      ["apps/desktop/src-tauri/tauri.conf.json","\"y\": 26","\"y\": 27"]
+    ]
+  },
+  "134": {
+    "reason": "Reproduce the former decorum inset of 24pt in current overlay coordinates (24/2 + 4 + 8)",
+    "edits": [
+      ["apps/desktop/src-tauri/tauri.conf.json","\"y\": 26","\"y\": 24"]
+    ]
+  },
+  "174": {
+    "reason": "Drop the overflow and intrinsic-width constraints on the strip",
+    "edits": [
+      ["apps/desktop/src/components/workspace/WorkspaceStatusStrip.tsx","flex min-w-0 flex-1 items-center h-full pr-4 overflow-x-auto","flex flex-1 items-center h-full pr-4"]
+    ]
+  },
+  "177": {
+    "reason": "Omit the explicit Tauri control position",
+    "edits": [
+      ["apps/desktop/src-tauri/tauri.conf.json",",\n        \"trafficLightPosition\": {\n          \"x\": 24,\n          \"y\": 26\n        }",""]
+    ],
+    "title": "macOS traffic light position includes the overlay titlebar visual offset",
+    "file": "apps/desktop/test/macos-window-chrome.test.mjs"
+  },
+  "191": {
+    "reason": "Drop overlay compensation from the native position",
+    "edits": [
+      ["apps/desktop/src-tauri/tauri.conf.json","\"y\": 26","\"y\": 18"]
+    ]
+  },
+  "262": {
+    "reason": "Bring back the translucent tray background",
+    "edits": [
+      ["apps/desktop/src/index.css","--tray-bg: #141416;","--tray-bg: rgba(20, 20, 22, 0.72);"]
+    ]
+  },
+  "509": {
+    "reason": "Recover the negative leading margin and half-step gap",
+    "edits": [
+      ["apps/desktop/src/components/workspace/WorkspaceStatusStrip.tsx","className=\"mr-1 flex shrink-0 items-center\"","className=\"-ml-1 mr-1 flex shrink-0 items-center gap-0.5\""]
+    ]
+  },
+  "510": {
+    "reason": "Recover the previous 4px gap",
+    "edits": [
+      ["apps/desktop/src/components/workspace/WorkspaceStatusStrip.tsx","className=\"mr-1 flex shrink-0 items-center\"","className=\"mr-1 flex shrink-0 items-center gap-1\""]
+    ]
+  },
+  "520": {
+    "reason": "Use viewport width for compactness instead of the space left inside the toolbar",
+    "edits": [
+      ["apps/desktop/src/components/workspace/WorkspaceStatusStrip.tsx","const width = stripWidth ?? Number.POSITIVE_INFINITY;","const width = window.innerWidth;"]
+    ]
+  },
+  "541": {
+    "reason": "Restore the previous 28pt overlay origin",
+    "edits": [
+      ["apps/desktop/src-tauri/tauri.conf.json","\"y\": 26","\"y\": 28"]
+    ]
+  },
+  "573": {
+    "reason": "Remove space for shadows at the scroller end",
+    "edits": [
+      ["apps/desktop/src/components/workspace/WorkspaceStatusStrip.tsx","h-full pr-4 overflow-x-auto","h-full overflow-x-auto"]
+    ]
+  }
+}
