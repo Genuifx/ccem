@@ -6,6 +6,7 @@ SITES = {
     50: 'assert!(result.contains_key("2026-03-06T10"))',
     388: 'assert_eq!(stats.hourly_history["2026-03-06T10"].input_tokens, 150)',
     389: '.expect("write completes inside total deadline")',
+    460: 'assert_eq!(reported, expected, "the gateway must use the selected Python")',
     528: 'assert!(started.elapsed() < Duration::from_secs(1))',
 }
 samples = {}
@@ -26,7 +27,14 @@ def prepare(source):
             previous = git("show", case["commit"] + suffix + ":" + path).decode()
             original = re.search(pattern, previous, re.M | re.S)[0]
             part = original.replace("fn " + name, f"fn evidence_{i}_{side}")
-            if i == 50:
+            if i == 460:
+                # Hold the host, startup handshake and interpreter assertion
+                # constant while varying only the old vs new launch argument.
+                interpreter = re.search(r"GatewayProcess::spawn\(\s*([^,]+),\s*&host", original)[1]
+                assert interpreter in ('Path::new("/usr/bin/python3")', 'python')
+                part = re.search(pattern, text, re.M | re.S)[0].replace("fn " + name, f"fn evidence_{i}_{side}")
+                part = part.replace("GatewayProcess::spawn(python,", "GatewayProcess::spawn(" + interpreter + ",")
+            elif i == 50:
                 # CacheEntry gained environment, aggregate_model_breakdown gained prices,
                 # and the dedicated hour arm now calls extract_hour directly.
                 part = part.replace("CacheEntry {", "CacheEntry { environment: None,")

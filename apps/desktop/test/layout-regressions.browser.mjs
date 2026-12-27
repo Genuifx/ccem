@@ -68,6 +68,15 @@ test('sidebar survives collapse and distinguishes open from context menu at the 
   await expand.click();
   await reachable(project);
   const row = await reachable(second);
+  // Offscreen paint skipping can strand a remounted group in WebKit. Check
+  // actual computed rules on the reopened row as well as its hit target.
+  const lazyAncestor = await second.evaluate(el => {
+    for (let node = el; node; node = node.parentElement) {
+      if (getComputedStyle(node).contentVisibility === 'auto') return true;
+    }
+    return false;
+  });
+  assert.equal(lazyAncestor, false, 'a remounted project must paint eagerly');
   const x = row.x + row.width / 2;
   const y = row.y + row.height / 2;
   await page.mouse.click(x, y, { button: 'right' });
@@ -540,10 +549,21 @@ test('external actions stay open across the hover gap and dismiss on exit or Esc
   const trigger = button(page, zh.workspace.externalActions);
   const menu = page.getByRole('menu');
   const handoff = menu.getByRole('menuitem', { name: zh.workspace.hermesHandoffTitle });
+  const launcher = await trigger.elementHandle();
   await trigger.hover();
   await handoff.waitFor();
   const motion = await menu.evaluate(el => getComputedStyle(el).animationName);
   assert.notEqual(motion, 'none', 'open menus have an entry animation with normal motion enabled');
+  // Keep the pointer over the launcher through the tooltip delay. A modal
+  // menu makes the launcher inert and can start its close timer immediately.
+  await page.clock.fastForward(1000);
+  await paint(page);
+  assert.ok(await handoff.isVisible(), 'hover must not dismiss the menu under the pointer');
+  assert.ok(await launcher.evaluate(el => {
+    const { x, y, width, height } = el.getBoundingClientRect();
+    return el.contains(document.elementFromPoint(x + width / 2, y + height / 2));
+  }), 'the launcher must still receive pointer events while its menu is open');
+  assert.equal(await page.getByRole('tooltip').count(), 0, 'the tooltip must not cover the menu');
   await handoff.hover();
   await page.clock.fastForward(1000);
   await reachable(handoff);

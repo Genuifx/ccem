@@ -61,7 +61,9 @@ fn gui_launch_discovers_tools_outside_inherited_path() {
         "#,
         );
         assert!(terminal::is_ccem_launch_supported());
-        let windows = TmuxManager::default().list_sessions().unwrap();
+        let windows = TmuxManager::default()
+            .list_sessions()
+            .expect("a GUI launch must discover tmux outside the inherited PATH");
         assert_eq!(windows.len(), 1);
         assert_eq!(windows[0].window_index, 2);
         assert_eq!(windows[0].session_attached_clients, 1);

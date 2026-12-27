@@ -164,6 +164,13 @@
       ["apps/desktop/src/components/workspace/WorkspaceGlobalSearch.tsx","font-medium text-muted-foreground sm:inline-block","font-medium text-muted-foreground"]
     ]
   },
+  "201": {
+    "reason": "Restore the original modal dropdown and unconditional tooltip on the hover launcher",
+    "edits": [
+      ["apps/desktop/src/components/workspace/WorkspaceNativeSessionView.tsx","<DropdownMenu modal={false} open={isExternalActionsOpen} onOpenChange={handleExternalActionsOpenChange}>","<DropdownMenu open={isExternalActionsOpen} onOpenChange={setIsExternalActionsOpen}>"],
+      ["apps/desktop/src/components/workspace/WorkspaceNativeSessionView.tsx","{!isExternalActionsOpen && (\n                    <TooltipContent side=\"top\">{t('workspace.externalActions')}</TooltipContent>\n                  )}","<TooltipContent side=\"top\">{t('workspace.externalActions')}</TooltipContent>"]
+    ]
+  },
   "207": {
     "reason": "Use the click-triggered dropdown again for session rows",
     "edits": [
@@ -313,6 +320,12 @@
     "reason": "Use global text offsets where a node index is required for a multi-node quote",
     "edits": [
       ["apps/desktop/src/components/workspace/workspaceAnnotationAnchors.ts","indicesByNode.set(node, nodes.length);","indicesByNode.set(node, total);"]
+    ]
+  },
+  "497": {
+    "reason": "Restore the removed WebKit paint-skipping rule when remounting the project list",
+    "edits": [
+      ["apps/desktop/src/components/workspace/ProjectTreeSections.tsx","// after the sidebar reopens. Rows are already paginated; paint groups eagerly.\n        className=\"mt-1 first:mt-0\"","// after the sidebar reopens. Rows are already paginated; paint groups eagerly.\n        className=\"mt-1 first:mt-0 [content-visibility:auto] [contain-intrinsic-size:44px]\""]
     ]
   },
   "498": {

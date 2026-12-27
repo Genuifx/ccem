@@ -29,6 +29,14 @@
       ["apps/desktop/src/App.tsx","<MemoizedWorkspace\n                    isActive=","<MemoizedWorkspace key={activeTab}\n                    isActive="]
     ]
   },
+  "81": {
+    "reason": "Skip completing the question card when accepting interactive answers, as before the repair",
+    "edits": [
+      ["packages/native-runtime-helper/src/index.ts","    emitClaudeToolUseCompleted(\n      command.tool_use_id,\n      summarizeAskUserQuestionAnswers(command.answers, command.annotations),\n      true,\n    );",""]
+    ],
+    "title": "task notification cannot hide or duplicate an active foreground plan question",
+    "file": "packages/native-runtime-helper/test/claude-session-restart.test.mjs"
+  },
   "82": {
     "reason": "Ignore provider aliases when resolving display modes",
     "edits": [
@@ -110,6 +118,12 @@
       ["packages/native-runtime-helper/src/promptContent.ts","if (promptImages.length === 0) {","if (promptImages.length === 0 || trimmedText.startsWith('<selected_skills>')) {"]
     ]
   },
+  "136": {
+    "reason": "Close the active SDK query on interrupt instead of interrupting only the foreground turn",
+    "edits": [
+      ["packages/native-runtime-helper/src/index.ts","await interruptClaudeWithTimeout(stopTarget.query);","stopTarget.query.close();"]
+    ]
+  },
   "137": {
     "reason": "Use Sunday week boundaries in the chart",
     "edits": [
@@ -128,6 +142,12 @@
       ["packages/core/src/utils.ts","process.env.HOME || process.env.USERPROFILE || os.homedir() || ''","process.env.HOME || process.env.USERPROFILE || ''"]
     ],
     "title": "uses the OS home when both profile variables are absent"
+  },
+  "149": {
+    "reason": "Lose a prompt admitted on an idle iterator that exits before consuming it",
+    "edits": [
+      ["packages/native-runtime-helper/src/index.ts","  pendingClaudePromptReplay = {\n    text,\n    images,\n    messageUuid,\n    coordinatorStamped,\n  };","  pendingClaudePromptReplay = claudeLastSessionState === 'idle' ? null : {\n    text,\n    images,\n    messageUuid,\n    coordinatorStamped,\n  };"]
+    ]
   },
   "153": {
     "reason": "Keep the old selection when its subagent disappears",
@@ -319,6 +339,13 @@
       ["packages/native-runtime-helper/src/index.ts","    origin: { kind: 'human' },\n    message:","    message:"]
     ]
   },
+  "354": {
+    "reason": "Wait for a streamed assistant frame to show plan requests even after background ingress",
+    "edits": [
+      ["packages/native-runtime-helper/src/index.ts","    emitPrompt();\n    return existing.promise;","    return existing.promise;"],
+      ["packages/native-runtime-helper/src/index.ts","  emitPrompt();\n  return promise;","  return promise;"]
+    ]
+  },
   "360": {
     "reason": "Settle on the error event before stdio and child close",
     "edits": [
@@ -343,6 +370,12 @@
     "reason": "Require SDK idle for a forced switch even after the foreground result",
     "edits": [
       ["packages/native-runtime-helper/src/index.ts","      forceRestart\n      || claudeLastSessionState === 'idle'\n      || claudeAuthoritativeTerminalCommandId !== null","      claudeLastSessionState === 'idle'"]
+    ]
+  },
+  "374": {
+    "reason": "Return to compact notifications without advancing foreground readiness",
+    "edits": [
+      ["packages/native-runtime-helper/src/index.ts","function completeClaudeManualCompactTurn() {","function completeClaudeManualCompactTurn() {\n  return false;"]
     ]
   },
   "386": {

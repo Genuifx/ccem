@@ -32,8 +32,19 @@ at('af6b42db','build_sse_reduced_collects_chat_completion_deltas',p,'collect_cha
 remove('dea557c2','build_sse_reduced_collects_chat_completion_delta_text',p,'if let Some(text) = choice.pointer("/delta/text").and_then(|v| v.as_str()) {\n            output.push(text.to_string());\n            continue;\n        }')
 redaction='response_recording_forwards_verbatim_but_only_persists_complete_redacted_bodies'
 expr('3e509efa',redaction,p,'redact_body_bytes(&response_buffer)','response_buffer.clone()')
-edit('4f36f73d',redaction,p,'if response_buffer.len() + chunk.len() <= RESPONSE_BUFFER_LIMIT {','if #FAULT# { fs::write(meta.response_file_final.as_ref().unwrap().with_extension("tmp"), &chunk).unwrap(); } if response_buffer.len() + chunk.len() <= RESPONSE_BUFFER_LIMIT {')
-expr('e3e19e1f',redaction,p,'redact_body_bytes(&response_buffer)','response_buffer.chunks(5).flat_map(redact_body_bytes).collect::<Vec<u8>>()')
+# Success-only cleanup left an unredacted temp file on disconnect (#208).
+edit('4f36f73d', redaction, p, 'let body_unsafe = response_incomplete || log_partial;',
+     '''if #FAULT# && response_incomplete {
+        fs::write(meta.response_file_final.as_ref().unwrap().with_extension("tmp"), &response_buffer).unwrap();
+     }
+     let body_unsafe = response_incomplete || log_partial;''')
+# Replay the two successive spool policies. Even a pre-redacted chunk can
+# contain a fragment of a secret when JSON crosses a stream boundary.
+for commit, data in [('1ed74501', 'chunk.to_vec()'), ('e3e19e1f', 'redact_body_bytes(&chunk)')]:
+    before = 'if response_buffer.len() + chunk.len() <= RESPONSE_BUFFER_LIMIT {'
+    edit(commit, redaction, p, before,
+         'if #FAULT# { fs::write(meta.response_file_final.as_ref().unwrap().with_extension("tmp"), '
+         + data + ').unwrap(); } ' + before)
 expr('618c00d6',redaction,p,'response_incomplete || log_partial','false')
 expr('8c98dec1','target_parsing_uses_window_index_not_renamable_window_name',m,'format!("{}:{}", session_name, window_index)','format!("{}:{}", session_name, window_name)',-1)
 expr('c0096f9a',gui,m,"line.split('|')","line.split('\\t')")
@@ -70,8 +81,8 @@ expr(*case(122), 'jan1.weekday().num_days_from_monday()', 'jan1.weekday().num_da
 remove(*case(59), r'owned_steps.push(("\t".to_string(), Duration::from_millis(120)));')
 edit(*case(63), 'if record.status == "error" && !is_native_terminal_status(&next_status) {',
      'if !#FAULT# && record.status == "error" && !is_native_terminal_status(&next_status) {')
-edit(*case(65), 'strip_internal_tips_from_user_content(&mut content);',
-     'if #FAULT# && content.is_string() { continue; } strip_internal_tips_from_user_content(&mut content);')
+expr(*case(65, test='project_index_uses_the_first_request_in_both_sdk_and_cli_transcripts'),
+     'content.as_str().filter(|text| !text.trim().is_empty())', 'None')
 
 expr(*case(68), 'dedupe_provenance_alias_history_sessions(sessions, records)', 'sessions')
 edit(*case(69), 'fn helper_output_reports_initialization_failure(line: &str) -> bool {',
@@ -83,9 +94,8 @@ edit(*case(69), '''#[serde(skip_serializing_if = "Option::is_none")]
         initial_images: Option<&'a [PromptImage]>,''',
      '''#[serde(skip_serializing_if = "skip_initial_images")]
         initial_images: Option<&'a [PromptImage]>,''')
-# Progress and other JSONL records are not conversation turns.
-edit(*case(77), 'if msg_type == "file-history-snapshot" || msg_type == "progress" {',
-     'if #FAULT# && msg_type == "progress" { break; } if msg_type == "file-history-snapshot" || msg_type == "progress" {')
+edit(*case(77, 'jsonl_watcher', 'assistant_jsonl_line_accepts_sdk_string_content'),
+     'Some(Value::String(text)) => {', 'Some(Value::String(text)) if !#FAULT# => {')
 at(*case(79), 'append_interactive_prompt_response_event', 'return Ok(());')
 at(*case(110), 'is_context_usage_probe_error', 'return false;')
 edit(*case(116), 'if !is_current {\n            if errors.is_empty() {',
@@ -115,7 +125,6 @@ expr(*case(185), 'normalized_existing_or_raw(&skill_file)', 'skill_file')
 at(*case(186), 'resolve_cron_env_name', 'return config::read_config().ok().and_then(|cfg| cfg.current);')
 at(*case(196, 'bot_binding'), 'claim_native_relay', 'return true;')
 at(*case(203), 'resolve_workspace_path', 'return Ok(std::path::Path::new(working_dir).join(file_path));')
-at(*case(209), 'redact_sse_stream', 'return text.to_string();')
 at(*case(212), 'should_publish_control_descriptor_for_env', 'return true;')
 at(*case(220), 'build_tmux_environment_loader', 'return String::new();')
 expr(*case(225), 'runtime_perm_mode.unwrap_or(perm_mode)', 'perm_mode')
@@ -136,8 +145,9 @@ edit(*case(228), '''crate::secure_fs::ensure_private_dir(key_dir)
         .map_err(|e| format!("Failed to create config directory for install key: {}", e))?; }''')
 edit(*case(228), 'let encoded = hex::encode(new_key);',
      'if #FAULT# && !key_dir.is_dir() { return Ok(new_key); } let encoded = hex::encode(new_key);')
-edit(*case(230), 'if let Err(error) = self.save_to_disk_result() {\n            let mut sessions = self.lock_sessions();',
-     'if #FAULT# { return Ok(()); } if let Err(error) = self.save_to_disk_result() {\n            let mut sessions = self.lock_sessions();')
+edit(*case(230, test="failed_session_save_rolls_back_only_the_unpersisted_launch"),
+     'if let Err(error) = self.save_to_disk_result() {\n            let mut sessions = self.lock_sessions();',
+     'if #FAULT# { self.save_to_disk(); return Ok(()); } if let Err(error) = self.save_to_disk_result() {\n            let mut sessions = self.lock_sessions();')
 at(*case(236), 'encrypt_weixin_settings', 'return Ok(settings);')
 edit(*case(239), '.create_new(true)\n        .mode(0o600)',
      '.create_new(!#FAULT#)\n        .create(#FAULT#)\n        .mode(0o600)')

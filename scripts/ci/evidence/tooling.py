@@ -138,6 +138,9 @@ if not SELECT or 594 in SELECT:
     sql_bounds()
 
 desktop = "apps/desktop/src/"
+check(333, desktop + "index.css", [], "use the ::selection longhand",
+      title="annotation highlights suppress native selection using a supported paint property",
+      test="apps/desktop/test/workspace-annotations.test.mjs")
 check(105, "apps/desktop/src-tauri/capabilities/default.json", [], "the pet needs an explicit drag capability",
       title="the desktop pet has permission to initiate a native drag",
       test="scripts/ci/static-contracts.test.mjs")

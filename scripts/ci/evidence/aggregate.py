@@ -34,7 +34,7 @@ METHODS = {
     "tooling": {"tool-fault", "tool-parent", "sqlite-parent"},
     "windows": {"windows-test-revision", "windows-parent", "windows-fault"},
     "clippy": {"rust-excerpt", "shell-test-revision"},
-    "rust": {"rust-fault", "rust-test-revision"},
+    "rust": {"rust-fault", "rust-test-revision", "rust-excerpt"},
     "audit": {"dependency-audit"},
     "release": {"release-input", "workflow-fault", "git-index", "locked-versions"},
     "mac-release": {"release-input"},
@@ -93,7 +93,10 @@ def detected(row):
                 and row["diagnostic"] == ["pass", "expected rejection"])
     if kind in METHODS["pair"]:
         base = row["commit"] if kind == "parent" else SHA
-        return row["base"] == base and row["paths"] and hashed(row["test_sha256"]) and same_test(row)
+        return (row["base"] == base and row["paths"] and hashed(row["test_sha256"]) and same_test(row)
+                and row["head_control"] == 0 and hashed(row["head_test_sha256"])
+                and any(value.startswith("assert:") and row["head_tests"].get(name) == "pass"
+                        for name, value in row["diagnostic"].items()))
     if kind in METHODS["node"] | METHODS["browser"]:
         return hashed(row["patch"]) and hashed(row["test_sha256"]) and bool(row["paths"]) and same_test(row)
     if kind == "rust-fault":

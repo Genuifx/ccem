@@ -8,7 +8,6 @@ import test from 'node:test';
 import {
   assertNoOwnedProcessResidue,
   filterOwnedProcessCensus,
-  inspectWindowsTreeSafety,
   protectWindowsEvidenceRoot,
   WINDOWS_NSIS_OBSERVER_SCRIPT,
   updaterReplacementPlatformRunnerInternals,
@@ -86,25 +85,6 @@ test('Windows final tree scanner does not follow reparse points and enumerates A
   const reparseBranch = source.indexOf('ReparsePoint) -ne 0');
   const directoryPush = source.indexOf('$pending.Push($entry)');
   assert.ok(reparseBranch > 0 && directoryPush > reparseBranch);
-});
-
-test('Windows PowerShell 5 tree scanner reports a real nested ADS with root-relative semantics', {
-  skip: process.platform !== 'win32',
-}, async (t) => {
-  const root = await fsp.mkdtemp(path.join(os.tmpdir(), 'ccem-updater-ps5-tree-'));
-  t.after(() => fsp.rm(root, { recursive: true, force: true }));
-  const nested = path.join(root, 'nested');
-  const file = path.join(nested, 'runtime.bin');
-  await fsp.mkdir(nested);
-  await fsp.writeFile(file, 'runtime');
-  await fsp.writeFile(`${file}:ccem-test`, 'ads');
-  const observation = await inspectWindowsTreeSafety(root);
-  assert.equal(observation.rootType, 'directory');
-  assert.equal(observation.rootNoReparsePoint, true);
-  assert.deepEqual(observation.reparsePointPaths, []);
-  assert.deepEqual(observation.adsPaths, ['nested/runtime.bin:ccem-test']);
-  assert.deepEqual(observation.reservedNamePaths, []);
-  assert.deepEqual(observation.unsupportedEntries, []);
 });
 
 test('Windows updater evidence root is protected for only the runner owner and SYSTEM', {

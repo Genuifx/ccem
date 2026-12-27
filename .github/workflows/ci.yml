@@ -101,6 +101,10 @@ jobs:
           CCEM_REQUIRE_TMUX_TESTS: ${{ runner.os == 'macOS' && '1' || '0' }}
         run: node scripts/ci/run-rust-tests.mjs apps/desktop/src-tauri
 
+      - name: Verify the Windows library test manifest
+        if: runner.os == 'Windows'
+        run: python -B scripts/ci/check-windows-harness.py
+
   desktop-bundle-smoke:
     name: Desktop Bundle Smoke (${{ matrix.target }})
     needs:

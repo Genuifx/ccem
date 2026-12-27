@@ -10,6 +10,7 @@ from aggregate import ATTEMPT, CASES, MINIMUM, RUN, SHA, collect, detected, enfo
 SAMPLE = dict(id=55, commit=CASES[55]["commit"], parent="b" * 40, lane="pair-0",
               head=SHA, run=RUN, attempt=ATTEMPT, method="parent", check="behavior",
               control=0, negative=1, caught=True, base=CASES[55]["commit"], paths=["impl.ts"],
+              head_control=0, head_tests={"behavior": "pass"}, head_test_sha256="d" * 64,
               test_sha256="c" * 64, positive={"behavior": "pass"}, diagnostic={"behavior": "assert:ok"})
 
 
@@ -28,7 +29,8 @@ class HistoricalRateTests(unittest.TestCase):
         for change in (dict(control=1), dict(control=False), dict(negative=124), dict(negative=-9),
                        dict(positive={"behavior": "SKIP"}), dict(diagnostic={"behavior": "TypeError"}),
                        dict(diagnostic={"other": "assert:ok"}), dict(paths=[]), dict(test_sha256=""),
-                       dict(base=SAMPLE["parent"]), dict(caught=False)):
+                       dict(base=SAMPLE["parent"]), dict(caught=False), dict(head_control=1),
+                       dict(head_tests={}), dict(head_tests={"other": "pass"})):
             with self.subTest(change=change):
                 self.assertFalse(detected({**SAMPLE, **change}))
 

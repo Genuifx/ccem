@@ -3,6 +3,7 @@ import os
 from pathlib import Path
 import re
 import subprocess as sp
+import sys
 import tempfile
 from evidence import CASES, ROOT, digest, git, record
 from sandbox import tap
@@ -217,3 +218,43 @@ def agent_fixture(i, title):
 
 agent_fixture(475, "Codex helper pins shared mode before preferences change")
 agent_fixture(476, "builds a non-interactive Claude query environment for desktop sessions")
+
+
+def harness_manifest():
+    """Feed the actual linker directives to rustc, without executing historical build scripts."""
+    path = "apps/desktop/src-tauri/build.rs"
+    statuses, bodies, signals = [], [], []
+    for parent in (False, True):
+        build = source(393, path, parent)
+        flags = []
+        with tempfile.TemporaryDirectory() as tmp:
+            name = "windows-app-manifest.xml"
+            content = ""
+            if 'println!("cargo:rustc-link-arg=/MANIFEST:EMBED");' in build:
+                flags.extend(["-C", "link-arg=/MANIFEST:EMBED"])
+            if 'println!("cargo:rustc-link-arg=/MANIFESTINPUT:{}", manifest.display());' in build:
+                content = source(393, "apps/desktop/src-tauri/" + name, parent)
+                (Path(tmp) / name).write_text(content, encoding="utf8")
+                flags.extend(["-C", "link-arg=/MANIFESTINPUT:" + str(Path(tmp) / name)])
+            bodies.append(digest((build + content).encode()))
+            stub = Path(tmp) / "harness.rs"
+            exe = stub.with_suffix(".exe")
+            stub.write_text("#[test] fn loads() {}\n")
+            sp.run(["rustc", "--test", "--edition=2021", stub, "-o", exe, *flags],
+                   cwd=tmp, timeout=60, check=True)
+            sp.run([exe, "--exact", "loads"], cwd=tmp, check=True, timeout=15)
+            result = sp.run([sys.executable, "-B", ROOT / "scripts/ci/check-windows-harness.py", exe],
+                            capture_output=True, cwd=tmp, timeout=60)
+            statuses.append(result.returncode)
+            message = result.stdout + result.stderr
+            signals.append((b"MSVC test harness lacks its Common-Controls" if parent else
+                            b"Verified Common-Controls v6") in message)
+            if not signals[-1]:
+                print(message.decode(errors="replace")[:500])
+    record(393, "windows-parent", "Common-Controls v6 in the MSVC library test executable",
+           *statuses, all(signals) and bodies[0] != bodies[1], path=path, body=bodies,
+           tested=signals[0], assertion=signals[1])
+
+
+if not SELECT or 393 in SELECT:
+    harness_manifest()

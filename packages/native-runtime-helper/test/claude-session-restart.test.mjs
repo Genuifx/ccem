@@ -76,6 +76,7 @@ async function buildHelperWithMockClaudeSdk(options = {}) {
             const delayMsBeforeResult = ${JSON.stringify(delayMsBeforeResult)};
             const settleDelayMsAfterResult = ${JSON.stringify(settleDelayMsAfterResult)};
             const yieldIdleBeforeResult = ${JSON.stringify(yieldIdleBeforeResult)};
+            const holdFirstQuery = ${JSON.stringify(Boolean(options.holdFirstQuery))};
             const interruptible = ${JSON.stringify(interruptible)};
             const interruptHangs = ${JSON.stringify(interruptHangs)};
             const interruptRejects = ${JSON.stringify(interruptRejects)};
@@ -212,6 +213,9 @@ async function buildHelperWithMockClaudeSdk(options = {}) {
                         yield { type: 'command_lifecycle', command_uuid: next.value.uuid, state: 'completed', session_id };
                       }
                       yield { type: 'system', subtype: 'session_state_changed', state: 'idle', session_id };
+                      // Ordered on the same stream as the helper's output. This
+                      // fixture marker cannot satisfy a product event predicate.
+                      process.stdout.write(JSON.stringify({ sdkFixture: 'after-compact-idle' }) + '\\n');
                       continue;
                     }
                     if (launchBackgroundTaskBeforeInterrupt && localTurn === 1) {
@@ -536,6 +540,9 @@ async function buildHelperWithMockClaudeSdk(options = {}) {
                         state: 'running',
                         session_id,
                       };
+                    }
+                    if (holdFirstQuery && turn === 1) {
+                      await new Promise(resolve => process.once('message', resolve));
                     }
                     if (!interruptible && !keepAliveAfterResult) return;
                   }
@@ -1376,12 +1383,13 @@ test('manual compact closes its control turn and accepts the next prompt', async
       );
       await waitForOutput(
         outputs,
-        (output) => output.type === 'status'
-          && output.status === 'ready'
-          && output.detail === 'Ready for the next prompt.',
+        (output) => output.sdkFixture === 'after-compact-idle',
         stderrRef,
-        `${scenario.name} ready boundary`,
+        `${scenario.name} idle boundary`,
       );
+      assert.ok(outputs.some(output => output.type === 'status'
+        && output.status === 'ready'
+        && output.detail === 'Ready for the next prompt.'), 'compact must settle when the SDK goes idle');
       assert.equal(outputs.some((output) => output.type === 'event'
         && output.payload?.type === 'lifecycle'
         && output.payload.stage === 'turn_completed'), true);
@@ -1454,12 +1462,14 @@ test('task notification cannot hide or duplicate an active foreground plan quest
   const promptEvent = await waitForOutput(
     outputs,
     (output) => output.type === 'event'
-      && output.payload?.type === 'tool_use_started'
-      && output.payload.tool_use_id === 'ask-after-task-notification'
-      && output.payload.needs_response === true,
+      && ((output.payload?.type === 'tool_use_started'
+          && output.payload.tool_use_id === 'ask-after-task-notification')
+        || output.payload?.type === 'assistant_chunk'),
     stderrRef,
     'foreground plan question after a task notification',
   );
+  assert.equal(promptEvent.payload.type, 'tool_use_started', 'show the prompt before assistant text arrives');
+  assert.equal(promptEvent.payload.needs_response, true);
   assert.equal(promptEvent.payload.prompt?.prompt_type, 'ask_user_question');
   assert.equal(
     promptEvent.payload.prompt?.questions?.[0]?.question,
@@ -1483,6 +1493,12 @@ test('task notification cannot hide or duplicate an active foreground plan quest
     'foreground plan review after the question answer',
   );
   assert.equal(planExitEvent.payload.prompt?.prompt_type, 'plan_exit');
+  const question = outputs.filter(output => output.type === 'event'
+    && output.payload?.tool_use_id === 'ask-after-task-notification').map(output => output.payload);
+  const receipt = question.findIndex(item => item.type === 'interactive_response_result' && item.state === 'applied');
+  const done = question.findIndex(item => item.type === 'tool_use_completed' && item.success);
+  assert.ok(done >= 0 && done < receipt, 'settle the question card before acknowledging the response');
+  assert.match(question[done].result_summary, /Managed/);
   assert.equal(
     planExitEvent.payload.prompt?.plan_summary,
     'Use the managed runtime strategy.',
@@ -3460,10 +3476,10 @@ test('restarts Claude query when a prompt arrives after idle but before the old 
   const helperPath = await buildHelperWithMockClaudeSdk({
     advertiseLifecycle: true,
     yieldIdleBeforeResult: true,
-    settleDelayMsAfterResult: 80,
+    holdFirstQuery: true,
   });
   const helper = spawn(process.execPath, [helperPath], {
-    stdio: ['pipe', 'pipe', 'pipe'],
+    stdio: ['pipe', 'pipe', 'pipe', 'ipc'],
   });
 
   t.after(() => {
@@ -3511,19 +3527,29 @@ test('restarts Claude query when a prompt arrives after idle but before the old 
     'ready status after the first Claude turn',
   );
 
+  const next = outputs.length;
   helper.stdin.write(`${JSON.stringify({
     type: 'prompt',
     text: 'second',
   })}\n`);
 
+  // Hold the old iterator until the real helper accepts the next prompt.
+  // This exercises the race independently of machine speed.
   await waitForOutput(
     outputs,
-    (output) => output.type === 'event'
-      && output.payload?.type === 'assistant_chunk'
-      && output.payload.text === 'mock response 2',
+    (output, index) => index >= next && output.payload?.stage === 'command_admitted',
+    stderrRef,
+    'admission before the old query settles',
+  );
+  helper.send('finish old query');
+  const response = await waitForOutput(
+    outputs,
+    (output, index) => index >= next && ['assistant_chunk', 'session_completed'].includes(output.payload?.type),
     stderrRef,
     'second Claude response after idle-before-result race',
   );
+  assert.equal(response.payload.type, 'assistant_chunk', response.payload.reason);
+  assert.equal(response.payload.text, 'mock response 2');
 });
 
 test('passes Claude runtime model at query startup without setModel control request', async (t) => {
@@ -3825,6 +3851,10 @@ test('interrupts an active Claude turn without closing the query process', async
     type: 'prompt',
     text: 'second',
   })}\n`);
+
+  await waitForStderr(stderrRef, /__MOCK_CLAUDE_(INTERRUPT|CLOSE)__/, 'SDK interrupt or close');
+  assert.match(stderrRef.value, /__MOCK_CLAUDE_INTERRUPT__/);
+  assert.doesNotMatch(stderrRef.value, /__MOCK_CLAUDE_CLOSE__/);
 
   await waitForOutput(
     outputs,

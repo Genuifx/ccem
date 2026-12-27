@@ -7552,6 +7552,23 @@ mod tests {
     }
 
     #[test]
+    fn project_index_uses_the_first_request_in_both_sdk_and_cli_transcripts() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("session.jsonl");
+        let prompt = "Repair the project search field";
+        for content in [
+            serde_json::json!(prompt),
+            serde_json::json!([{"type":"text", "text":prompt}]),
+        ] {
+            let first = serde_json::json!({"type":"user","message":{"content":content}});
+            let next = serde_json::json!({"type":"user","message":{"content":"Add a test for it"}});
+            fs::write(&path, format!("{first}\n{next}\n")).unwrap();
+            let session = parse_claude_project_session_index(&path).unwrap();
+            assert_eq!(session.display, prompt);
+        }
+    }
+
+    #[test]
     fn test_claude_project_title_keeps_first_visible_task_through_followups() {
         let root = temp_history_dir("stable-visible-title");
         let path = root.join("session-1.jsonl");

@@ -70,6 +70,10 @@ jobs:
       - if: matrix.lane == 'rust' || matrix.lane == 'windows'
         uses: dtolnay/rust-toolchain@stable
       - if: matrix.lane == 'rust'
+        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.11'
+      - if: matrix.lane == 'rust'
         uses: Swatinem/rust-cache@v2
         with:
           workspaces: 'apps/desktop/src-tauri -> target'

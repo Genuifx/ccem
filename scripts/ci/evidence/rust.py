@@ -6,7 +6,7 @@ import re
 import subprocess as sp
 import tempfile
 import rust_test_pairs
-from evidence import BY_HASH, CASES, ROOT, digest, record
+from evidence import BY_HASH, CASES, ROOT, digest, git, record
 
 CRATE = ROOT / "apps/desktop/src-tauri"
 SOURCE = CRATE / "src"
@@ -46,6 +46,37 @@ def at(commit, test, file, function, code):
     edit(commit, test, file, signature, signature + "\n if #FAULT# { " + code + " }\n")
 
 
+def check_macos_builder(root, artifacts):
+    """Compile both original window constructors against the project's actual Tauri features."""
+    path = "apps/desktop/src-tauri/src/pet_window.rs"
+    flags = []
+    for name in ("tauri", "tauri_plugin_decorum"):
+        lib, = {f for item in artifacts if item["target"]["name"] == name
+                for f in item["filenames"] if f.endswith(".rlib")}
+        flags.extend(["-L", "dependency=" + str(Path(lib).parent), "--extern", name + "=" + lib])
+    codes, diagnostics, bodies = [], [], []
+    for suffix in ("", "^"):
+        original = git("show", CASES[104]["commit"] + suffix + ":" + path).decode()
+        start = original.index("fn build_pet_window(")
+        body = original[:original.index("pub fn sync_pet_window_visibility(")] + original[
+            start:original.index("fn configure_pet_window(", start)]
+        source = root / "pet_window.rs"
+        source.write_text(body)
+        bodies.append(digest(body.encode()))
+        check = sp.run(["rustc", "--edition=2021", "--crate-type=lib", "--emit=metadata",
+                        "--error-format=json", *flags, source], cwd=root, capture_output=True,
+                       text=True, timeout=60)
+        errors = [json.loads(line) for line in check.stderr.splitlines() if line.startswith("{")]
+        codes.append(check.returncode)
+        diagnostics.append([(e.get("code") or {}).get("code") for e in errors
+                            if e.get("level") == "error" and e.get("code")])
+    matched = any((e.get("code") or {}).get("code") == "E0599" and "transparent" in e["message"]
+                  for e in errors)
+    record(104, "rust-excerpt", "E0599", *codes, matched and diagnostics == [[], ["E0599"]],
+           path=path, target="macOS", diagnostics=diagnostics, body=bodies,
+           reason="WebviewWindowBuilder::transparent unavailable without the private API feature")
+
+
 def build(root):
     import rust_cases  # register the reviewed changes
     for file, src in texts.items():
@@ -73,9 +104,10 @@ fn evidence_variant(id: u32) -> bool {
     print(f"Registered {len(variants)} variants", flush=True)
     args = ["cargo", "test", "--locked", "--lib", "--no-run", "--message-format=json-render-diagnostics"]
     result = sp.run(args, cwd=CRATE, stdout=sp.PIPE, text=True, check=True, timeout=3000)
-    binaries = [m["executable"] for m in map(json.loads, result.stdout.splitlines())
-                if m["reason"] == "compiler-artifact" and m["executable"] and m["profile"]["test"]]
+    artifacts = [m for m in map(json.loads, result.stdout.splitlines()) if m["reason"] == "compiler-artifact"]
+    binaries = [m["executable"] for m in artifacts if m["executable"] and m["profile"]["test"]]
     assert len(binaries) == 1
+    check_macos_builder(root, artifacts)
     return binaries[0]
 
 
@@ -131,19 +163,27 @@ def run():
             # accept an expected success at a specifically reviewed call site.
             def assertion(loc):
                 file, line, kind = loc
+                source = (CRATE / file).read_text().splitlines()
+                # Do not count a parent test's generic child-process failure.
+                # Its captured stderr must also contain the actual failed assertion.
+                if any("output.status.success()" in s for s in source[line - 1:line + 1]):
+                    return False
+                if i == 432:
+                    return "preparing to continue in Terminal" in "".join(source[line - 1:line + 1])
                 if kind.startswith("assert") or kind == "expect_err(":
                     return True
                 expected = {
+                    47: '.expect("a GUI launch must discover tmux outside the inherited PATH")',
                     150: '.expect("queue pending handoff")',
-                    230: '.expect("sessions file")',
                     283: '.expect("prepare first native Agent browser tool")',
                     371: '.expect("worker resume must allow a bounded cold start")',
+                    428: '.expect("a valid installed update must not block the still-running process")',
                     466: '.expect("subpixel roundoff is not overflow")',
                     474: '.expect("an inherited descriptor must not retain',
                     516: '.unwrap_err();',
                     531: 'verify_package(&launch, &manifest, &archive).unwrap();',
                 }.get(i)
-                return expected and expected in (CRATE / file).read_text().splitlines()[line - 1]
+                return expected and expected in source[line - 1]
             site = next((loc for loc in locations if assertion(loc)), None)
             detected = passed and active and bad == 101 and site is not None
             record(i, "rust-fault", test, good, bad, detected, passed=passed, active=active,
