@@ -74,6 +74,10 @@ export async function layoutBrowser() {
         if (url.pathname === '/' + name) {
           return route.fulfill({
             contentType: 'text/html',
+            // Also exercise the app stylesheet without Radix's injected
+            // <style> tag. Keep React inline element styles functional.
+            headers: url.searchParams.has('externalStylesOnly')
+              ? { 'Content-Security-Policy': "style-src-elem 'self'" } : {},
             body: `<!doctype html><meta charset="utf-8"><link rel="stylesheet" href="/${name}.css">
               <div id="root"></div><script type="module" src="/${name}.js"></script>`,
           });

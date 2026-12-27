@@ -140,6 +140,12 @@
     ],
     "title": "rejects when onLaunchWithDir rejects"
   },
+  "183": {
+    "reason": "Expect only the legacy zipped Windows artifact when a Tauri v2 setup executable is produced",
+    "edits": [
+      ["apps/desktop/scripts/canonicalize-installer-release-assets.mjs","suffix: '-setup.exe'","suffix: '.nsis.zip'"]
+    ]
+  },
   "194": {
     "reason": "Read only the transient object URL when rendering image previews",
     "edits": [
@@ -193,6 +199,12 @@
     "reason": "Put new sessions below the retained rows",
     "edits": [
       ["apps/desktop/src/components/workspace/workspaceProjectTreeModel.ts","[...freshSessions, ...middle, ...backfilledSessions]","[...middle, ...freshSessions, ...backfilledSessions]"]
+    ]
+  },
+  "285": {
+    "reason": "Reuse the installed app identity in development",
+    "edits": [
+      ["apps/desktop/src-tauri/tauri.dev.conf.json","com.ccem.desktop.dev","com.ccem.desktop"]
     ]
   },
   "301": {
@@ -249,10 +261,54 @@
       ["apps/cli/src/dsh/launcher.ts","child.on('error', (err: NodeJS.ErrnoException) => {","child.on('error', (err: NodeJS.ErrnoException) => { finishOnce();"]
     ]
   },
+  "365": {
+    "reason": "Publish a draft without rechecking the release tag against the intended commit",
+    "edits": [
+      ["apps/desktop/scripts/publish-draft-github-release.mjs","    await client.requireExpectedTagCommit();\n    if (typeof requireImmutableReleasePolicy","    if (typeof requireImmutableReleasePolicy"]
+    ]
+  },
+  "367": {
+    "reason": "Use GitHub's temporary draft download route instead of the final release tag",
+    "edits": [
+      ["apps/desktop/scripts/create-latest-from-release-payload.mjs","url: downloadUrl(exactRepository, exactTag, updater.fileName),","url: downloadUrl(exactRepository, 'untagged-fixture', updater.fileName),"]
+    ],
+    "title": "latest.json uses unique stable tag download URLs for every updater payload",
+    "file": "apps/desktop/test/draft-release-uploader.test.mjs"
+  },
   "370": {
     "reason": "Require SDK idle for a forced switch even after the foreground result",
     "edits": [
       ["packages/native-runtime-helper/src/index.ts","      forceRestart\n      || claudeLastSessionState === 'idle'\n      || claudeAuthoritativeTerminalCommandId !== null","      claudeLastSessionState === 'idle'"]
+    ]
+  },
+  "386": {
+    "reason": "Emit Tauri's unqualified spaced updater name for the ARM archive",
+    "edits": [
+      ["apps/desktop/scripts/canonicalize-macos-release-assets.mjs","'CCEM.Desktop_aarch64.app.tar.gz'","'CCEM Desktop.app.tar.gz'"]
+    ]
+  },
+  "394": {
+    "reason": "Propagate the first transient registry failure without retrying",
+    "edits": [
+      ["scripts/ci/check-prod-audit.mjs","if (error?.auditTransient !== true) {","if (true) {"]
+    ]
+  },
+  "395": {
+    "reason": "Query the advisory fallback without binding the package to its locked version",
+    "edits": [
+      ["scripts/ci/check-prod-audit.mjs","const packageVersions = batch.map(entry => entry.spec);","const packageVersions = batch.map(entry => entry.spec.split('@')[0]);"]
+    ]
+  },
+  "396": {
+    "reason": "Require a physical absolute path even for registry entries from pnpm list --lockfile-only",
+    "edits": [
+      ["scripts/ci/check-prod-audit.mjs","if (isLinked) {\n        if (node.path === undefined)","if (isLinked || (node.path && !path.isAbsolute(node.path))) {\n        if (node.path === undefined)"]
+    ]
+  },
+  "398": {
+    "reason": "Keep the space in the physical installer filename before uploading to GitHub",
+    "edits": [
+      ["apps/desktop/scripts/canonicalize-installer-release-assets.mjs","return `CCEM.Desktop_${exactVersion(version)}_","return `CCEM Desktop_${exactVersion(version)}_"]
     ]
   },
   "417": {

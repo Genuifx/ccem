@@ -22,7 +22,10 @@ export async function exerciseComposerFileDrop(page, onReferences) {
   await emit('enter', false);
   assert.equal(await card.getAttribute('data-composer-drop-active'), null);
   await emit('over');
-  await page.locator('[data-composer-drop-active="true"]').waitFor();
+  await page.evaluate(() => new Promise(resolve =>
+    requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+  assert.equal(await card.getAttribute('data-composer-drop-active'), 'true',
+    'the webview receives a drag over the composer');
   await emit('leave');
   await page.waitForFunction(() => !document.querySelector('[data-composer-drop-active]'));
   await emit('drop', false);

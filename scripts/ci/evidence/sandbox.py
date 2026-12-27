@@ -85,6 +85,11 @@ def tap(output, pattern):
             continue
         if not match[1]:
             result[match[2]] = "pass"
+        elif ("subtestsFailed" in block and
+              re.search(r"(?m)^\s+not ok \d+ - [^\n]+\n(?:(?!^\s*(?:not )?ok \d+ - ).*\n)*?\s+code: 'ERR_ASSERTION'", output)):
+            # One selected suite per process. A parent fails with subtestsFailed
+            # even when its nested platform case is the assertion that fired.
+            result[match[2]] = "assert:subtest"
         elif re.search(r"(?m)^\s+code: ['" + '"' + r"]ERR_ASSERTION", block):
             kind = re.search(r"(?m)^\s+operator: '(\w+)'", block)
             result[match[2]] = "assert:" + (kind[1] if kind else "ERR_ASSERTION")

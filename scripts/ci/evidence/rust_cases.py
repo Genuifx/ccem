@@ -282,7 +282,8 @@ at(*case(446, test="only_exact_release_origin_can_follow_to_the_signed_cdn_url")
    "allowed_redirect", "return false;")
 
 at(*case(454), "is_async_agent_launch_result", "return false;")
-at(*case(466, "browser/login/cef/surface/geometry"), "snap_native_edge", "return value;")
+at(*case(466, "browser/login/cef/surface/geometry"), "macos_child_bounds",
+   'if viewport.y + viewport.height > parent_height { return Err("viewport exceeds parent".into()); }')
 at(*case(470), "retain_unseen_local_log_entries", "return;")
 remove(*case(474, "browser/login/profile"), "let _ = self.unlock();")
 expr(*case(486), "committed.unwrap_or(false)", "false")

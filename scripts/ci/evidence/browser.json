@@ -12,6 +12,18 @@
       ["apps/desktop/src/pages/Settings.tsx","root.classList.add('light');","root.classList.remove('dark');",2]
     ]
   },
+  "38": {
+    "reason": "Save the dark preference without applying it to the active document",
+    "edits": [
+      ["apps/desktop/src/pages/Settings.tsx","if (theme === 'dark') {\n      root.classList.remove('light');","if (theme === 'dark') {\n      return;"]
+    ]
+  },
+  "52": {
+    "reason": "Omit the reading-position compensation after a batch is prepended",
+    "edits": [
+      ["apps/desktop/src/components/workspace/WorkspaceConversationDetail.tsx","container.scrollTop += container.scrollHeight - previousScrollHeight;",""]
+    ]
+  },
   "56": {
     "reason": "Restore the 52px bottom-aligned titlebar row",
     "edits": [
@@ -82,12 +94,24 @@
     "title": "macOS traffic light position includes the overlay titlebar visual offset",
     "file": "apps/desktop/test/macos-window-chrome.test.mjs"
   },
+  "180": {
+    "reason": "Leave actions visible and interactive for every message while idle",
+    "edits": [
+      ["apps/desktop/src/components/workspace/WorkspaceMessageBubble.tsx","const showMessageActions = TOUCH_ONLY_POINTER || isActionHovering || isActionFocusWithin;","const showMessageActions = true;"]
+    ]
+  },
   "181": {
     "reason": "Restore the constrained chart width and automatic tick skipping",
     "edits": [
       ["apps/desktop/src/components/workspace/StreakChart.tsx","interval={0}","interval=\"preserveStartEnd\""],
       ["apps/desktop/src/components/workspace/WorkspaceStatusCapsule.tsx","w-[360px] overflow-hidden","w-72 overflow-hidden"],
       ["apps/desktop/src/components/workspace/StreakUsagePopover.tsx","<div className=\"p-4\">","<div className=\"w-[320px] p-4\">"]
+    ]
+  },
+  "182": {
+    "reason": "Expand the assistant hover target to the whole row including trailing whitespace",
+    "edits": [
+      ["apps/desktop/src/components/workspace/WorkspaceMessageBubble.tsx","className=\"relative w-fit max-w-full pb-6\"","className=\"relative w-full max-w-full pb-6\""]
     ]
   },
   "190": {
@@ -152,6 +176,30 @@
       ["apps/desktop/src/components/workspace/WorkspaceStatusStrip.tsx","browserOpen || width < COMPACT_WIDTH","browserOpen"]
     ]
   },
+  "273": {
+    "reason": "Disable shadcn enter animations in the production Tailwind build",
+    "edits": [
+      ["apps/desktop/tailwind.config.js","plugins: [tailwindcssAnimate],","plugins: [],"]
+    ]
+  },
+  "280": {
+    "reason": "Restore the always-visible enable switch on grid cards",
+    "edits": [
+      ["apps/desktop/src/components/environments/EnvList.tsx","absolute bottom-2.5 right-2.5 opacity-0 group-hover:opacity-100","absolute bottom-2.5 right-2.5 opacity-100 group-hover:opacity-100"]
+    ]
+  },
+  "281": {
+    "reason": "Return the switch to the top action row instead of the bottom-right corner",
+    "edits": [
+      ["apps/desktop/src/components/environments/EnvList.tsx","absolute bottom-2.5 right-2.5 opacity-0","absolute top-2 right-2 opacity-0"]
+    ]
+  },
+  "289": {
+    "reason": "Restore outside-interaction dismissal during draft edits",
+    "edits": [
+      ["apps/desktop/src/components/workspace/WorkspaceReviewPopover.tsx","onInteractOutside={handleInteractOutside}",""]
+    ]
+  },
   "299": {
     "reason": "Restore the auto-growing editor's 70dvh fallback instead of honoring maxHeight",
     "edits": [
@@ -176,10 +224,22 @@
       ["apps/desktop/src/pages/TrayCockpit.tsx","void invoke<UsageStats>('get_usage_stats')","await invoke<UsageStats>('get_usage_stats')"]
     ]
   },
+  "336": {
+    "reason": "Revert the context ring to click-only opening",
+    "edits": [
+      ["apps/desktop/src/components/workspace/ContextWindowIndicator.tsx","if (next) {\n      setOpen(true);","if (next) {\n      return;"]
+    ]
+  },
   "415": {
     "reason": "Clip the nested effort menu in the parent popup",
     "edits": [
       ["apps/desktop/src/components/workspace/ComposerControls.tsx","w-[340px] flex-col overflow-visible p-0","w-[340px] flex-col overflow-hidden p-0"]
+    ]
+  },
+  "419": {
+    "reason": "Leave plan exits expanded regardless of the collapsed prompt set",
+    "edits": [
+      ["apps/desktop/src/components/workspace/WorkspaceNativeSessionView.tsx","const isCollapsed = isPlanExitPrompt && collapsedPromptIds.has(promptOccurrenceId);","const isCollapsed = false;"]
     ]
   },
   "479": {
@@ -196,10 +256,23 @@
       ["apps/desktop/src/components/workspace/WorkspaceSessionComposer.tsx","workspace-attention-scroll min-h-0 flex-1 overflow-y-auto overscroll-contain","workspace-attention-scroll max-h-[min(35vh,280px)] overflow-y-auto overscroll-contain"]
     ]
   },
+  "495": {
+    "reason": "Use global text offsets where a node index is required for a multi-node quote",
+    "edits": [
+      ["apps/desktop/src/components/workspace/workspaceAnnotationAnchors.ts","indicesByNode.set(node, nodes.length);","indicesByNode.set(node, total);"]
+    ]
+  },
   "497": {
     "reason": "Restore visibility deferral on a remounted project group",
     "edits": [
       ["apps/desktop/src/components/workspace/ProjectTreeSections.tsx","className=\"mt-1 first:mt-0\"\n      >\n        <ContextMenu>","className=\"mt-1 first:mt-0 [content-visibility:auto] [contain-intrinsic-size:44px]\"\n      >\n        <ContextMenu>"]
+    ]
+  },
+  "498": {
+    "reason": "Subscribe to the window while native events target the child webview",
+    "edits": [
+      ["apps/desktop/src/components/workspace/WorkspaceSessionComposer.tsx","import { getCurrentWebview } from '@tauri-apps/api/webview';","import { getCurrentWindow } from '@tauri-apps/api/window';"],
+      ["apps/desktop/src/components/workspace/WorkspaceSessionComposer.tsx","void getCurrentWebview()","void getCurrentWindow()"]
     ]
   },
   "506": {
@@ -230,6 +303,12 @@
     "reason": "Recover the previous 4px gap",
     "edits": [
       ["apps/desktop/src/components/workspace/WorkspaceStatusStrip.tsx","className=\"mr-1 flex shrink-0 items-center\"","className=\"mr-1 flex shrink-0 items-center gap-1\""]
+    ]
+  },
+  "513": {
+    "reason": "Lose the started confirmation in the action button when the child appears",
+    "edits": [
+      ["apps/desktop/src/components/workspace/WorkspaceNextStepsCard.tsx","{justStartedId === id ? t('workspace.nextStepStarted') : t('workspace.nextStepOpen')}","{t('workspace.nextStepOpen')}"]
     ]
   },
   "520": {
@@ -266,6 +345,12 @@
     "reason": "Remove space for shadows at the scroller end",
     "edits": [
       ["apps/desktop/src/components/workspace/WorkspaceStatusStrip.tsx","h-full pr-4 overflow-x-auto","h-full overflow-x-auto"]
+    ]
+  },
+  "587": {
+    "reason": "Offer dismissal for running tasks as well as completed tasks",
+    "edits": [
+      ["apps/desktop/src/components/workspace/WorkspaceBackgroundTasksPopover.tsx","const showDismiss = !hasActive && Boolean(onDismiss);","const showDismiss = Boolean(onDismiss);"]
     ]
   }
 }

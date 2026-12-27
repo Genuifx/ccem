@@ -209,6 +209,15 @@ test('workspace actions fit as the strip narrows and the search field leaves roo
   assert.ok(field.x + field.width <= cross.x, 'search text cannot run under the close button');
   await close.click();
   await dialog.waitFor({ state: 'hidden' });
+  // At a very narrow split the actions may scroll, but the desktop itself
+  // must stay within the viewport. The last action must still be usable.
+  await page.setViewportSize({ width: 320, height: 620 });
+  await paint(page);
+  await panel.evaluate(el => el.scrollIntoView({ inline: 'end', block: 'nearest' }));
+  await paint(page);
+  await reachable(panel);
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1 && scrollX === 0),
+    'the titlebar must not widen the whole page');
 });
 
 test('plain typing between characters keeps the caret without rebuilding the selection', async t => {
@@ -372,7 +381,7 @@ test('skill suggestions with the same name show both file paths before selection
 });
 
 test('a lone mention list has one scroll owner and the last file is selectable by wheel', async t => {
-  const page = await browser.open(t, 'composer-scroll', 640, 480);
+  const page = await browser.open(t, 'composer-scroll?externalStylesOnly', 640, 480);
   const input = page.getByRole('textbox');
   await input.pressSequentially('@file');
   const options = page.getByRole('option');
@@ -472,6 +481,8 @@ test('review stays open while editing a draft and closing it leaves the draft in
   await close.waitFor();
   await editor.click();
   await page.keyboard.insertText('draft while reviewing');
+  await paint(page);
+  assert.ok(await close.isVisible(), 'editing the composer must not dismiss the review');
   await reachable(close);
   assert.equal(await trigger.getAttribute('aria-expanded'), 'true');
   await close.click();
@@ -556,6 +567,8 @@ test('starting a suggested session keeps the confirmation inside an actionable b
   const page = await browser.open(t, 'layout-regressions?steps', 380, 400);
   await button(page, en.workspace.nextStepStartSession).click();
   const started = button(page, en.workspace.nextStepStarted);
+  await paint(page);
+  assert.ok(await started.isVisible(), 'the confirmation is an actionable button');
   await reachable(started);
   await started.click();
   assert.equal(await page.getByRole('status').textContent(), 'child');
@@ -570,15 +583,16 @@ test('zoomed Markdown fits the transcript and wide code or tables scroll locally
   const initial = await item.evaluate(el => parseFloat(getComputedStyle(el).fontSize));
   await page.keyboard.press('Control+Alt+Equal');
   await paint(page);
-  assert.equal(await item.evaluate(el => parseFloat(getComputedStyle(el).fontSize)), initial,
+  const zoom = () => page.evaluate(() => Number(document.documentElement.style.getPropertyValue('--ccem-app-zoom')));
+  assert.equal(await zoom(), 1,
     'an Alt chord is not a zoom command');
   for (let i = 0; i < 4; i++) {
-    const before = await item.evaluate(el => parseFloat(getComputedStyle(el).fontSize));
+    const before = await zoom();
     await page.keyboard.press('ControlOrMeta+Equal');
-    await paint(page);
-    assert.ok((await item.evaluate(el => parseFloat(getComputedStyle(el).fontSize))) > before,
-      'the zoom command increases the computed type size');
+    const after = await zoom();
+    assert.ok(after > before, `each shortcut advances zoom, got ${before} to ${after}`);
   }
+  await page.evaluate(() => document.fonts.ready);
   await paint(page);
   const zoomed = await item.evaluate(el => {
     const style = getComputedStyle(el);
@@ -636,15 +650,21 @@ test('hover exposes the actions for one message and keeps them reachable', async
   const page = await browser.open(t, 'layout-regressions?history', 650, 560);
   for (const n of [86, 87]) {
     const text = page.getByText('Round ' + n + ' ', { exact: false });
-    await text.hover();
     const copy = button(page, en.workspace.copyMessage);
+    const row = page.locator('[data-transcript-item-key]').filter({ has: text });
+    const box = await row.boundingBox();
+    await page.mouse.move(box.x + box.width - 12, box.y + 8);
+    await paint(page);
+    assert.equal(await button(row, en.workspace.copyMessage).evaluate(el => getComputedStyle(el).pointerEvents),
+      'none', 'blank space beside a message must not activate its toolbar');
+    await text.hover();
+    await paint(page);
     const hitTargets = await copy.evaluateAll(buttons => buttons.filter(el => {
       const r = el.getBoundingClientRect();
       return el.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
     }).map(el => el.closest('[data-transcript-item-key]').textContent));
     assert.equal(hitTargets.length, 1);
     assert.match(hitTargets[0], new RegExp('Round ' + n + ' '));
-    const row = page.locator('[data-transcript-item-key]').filter({ has: text });
     const action = button(row, en.workspace.copyMessage);
     await action.hover();
     await reachable(action);
@@ -660,6 +680,9 @@ test('a multi-node annotation keeps the selection clear and tracks its text whil
   await page.mouse.down();
   await page.mouse.move(end.x + end.width - 1, end.y + end.height / 2, { steps: 8 });
   await page.mouse.up();
+  await paint(page);
+  assert.equal(await page.locator('[data-workspace-annotation-color-bubble]').count(), 1,
+    'the multi-node selection must produce one annotation palette');
   const colors = await reachable(page.locator('[data-workspace-annotation-color-bubble]'));
   assert.ok(colors.y >= start.y + start.height || colors.y + colors.height <= start.y
     || colors.x + colors.width <= start.x || colors.x >= end.x + end.width,
@@ -745,8 +768,14 @@ test('About opens the repository and issue tracker through the native shell brid
 test('hovering a grid card exposes its enable switch without activating the environment', async t => {
   const page = await browser.open(t, 'settings-profile?grid');
   const name = page.getByRole('heading', { name: 'Test 0' });
-  await name.hover();
   const toggle = page.getByRole('switch', { name: en.environments.disableEnv }).first();
+  await page.mouse.move(1, 1);
+  await paint(page);
+  const shown = () => toggle.evaluate(el => el.checkVisibility({ checkOpacity: true }));
+  assert.equal(await shown(), false, 'an idle card hides its management controls');
+  await name.hover();
+  await toggle.evaluate(el => Promise.all(el.parentElement.getAnimations().map(a => a.finished)));
+  assert.ok(await shown(), 'hover reveals the switch');
   const row = await name.boundingBox();
   const box = await reachable(toggle);
   assert.ok(box.y > row.y + row.height && box.x > row.x + row.width / 2);

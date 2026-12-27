@@ -58,6 +58,14 @@ const workflows = JSON.parse(execFileSync('ruby', ['-ryaml', '-rjson', '-e', `
 `], { cwd: root, encoding: 'utf8' }));
 const jobs = Object.fromEntries(Object.entries(workflows).map(([name, spec]) => [name, spec.jobs]));
 
+test('desktop tests on a fresh checkout prepare the core browser entry first', async () => {
+  const { scripts } = JSON.parse(await readFile(path.join(root, 'apps/desktop/package.json'), 'utf8'));
+  const commands = scripts['test:run'].split(/\s*&&\s*/u);
+  const build = commands.findIndex(cmd => /\bpnpm\s+--filter\s+@ccem\/core\s+(?:run\s+)?build\b/u.test(cmd));
+  const suite = commands.findIndex(cmd => /\bnode\s/u.test(cmd));
+  assert.ok(build >= 0 && suite > build, 'build @ccem/core before the desktop Node tests');
+});
+
 test('desktop updates read the published manifest from the CLI repository', async () => {
   const { repository } = JSON.parse(await readFile(path.join(root, 'apps/cli/package.json'), 'utf8'));
   const { plugins } = JSON.parse(await readFile(path.join(root, 'apps/desktop/src-tauri/tauri.conf.json'), 'utf8'));

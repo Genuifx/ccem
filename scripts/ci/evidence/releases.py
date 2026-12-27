@@ -41,6 +41,8 @@ def tar_git(dest,rev):
 
 def replay(commit, reason, callback, error, kind="release-input"):
     i = BY_HASH[commit]
+    if (i == 384) != (os.environ['LANE'] == 'mac-release'):
+        return
     if os.getenv("CASE_IDS") and str(i) not in os.environ["CASE_IDS"].split(","):
         return
     rev = CASES[i]["commit"]
@@ -51,7 +53,7 @@ def replay(commit, reason, callback, error, kind="release-input"):
             cmd, env = callback(dest, ref)
             probe = dest / (cmd[-1] if "--test" in cmd else cmd[1])
             hashes.append(digest(probe.read_bytes()))
-            if commit in {"0f890376", "a20e78e9", "1f15cacc", "a3475d97", "1b3c3b3f"}:
+            if commit in {"0f890376", "a20e78e9", "1f15cacc", "a3475d97", "268b5f05"}:
                 for dep in DEPS:
                     (dest / dep).mkdir(parents=True, exist_ok=True)
                 status, log = isolated(dest, cmd)
@@ -119,6 +121,30 @@ def paths(dest,rev,file):
     history(dest,rev,file)
     return test(script,'portable ESM paths'),tar_git(dest,rev)
 replay('90ae1c8e','node-portability: URL.pathname used as native helper esbuild entry point',lambda d,r:paths(d,r,'packages/native-runtime-helper/test/turn-metrics.test.mjs'),r'turn-metrics.test.mjs.*fileURLToPath')
+replay('3c43708b', 'Keep Tauri builds out of the Node test phase', lambda d, r:
+       paths(d, r, 'apps/desktop/test/desktop-external-control.test.mjs'),
+       r'desktop-external-control.test.mjs.*Run cargo test in the Rust job')
+
+
+def desktop_test_command(dest, rev):
+    cmd, env = workspace(dest, 'HEAD', 'desktop tests on a fresh checkout')
+    history(dest, rev, 'apps/desktop/package.json')
+    return cmd, env
+
+
+replay('c5129e93', 'Build core for desktop tests on clean runners', desktop_test_command,
+       'build @ccem/core before the desktop Node tests')
+
+
+def optional_playwright(dest, rev):
+    script = 'apps/desktop/test/composer-file-drop-entry.test.mjs'
+    current(dest, script, 'apps/desktop/package.json')
+    history(dest, rev, 'apps/desktop/test/composer-file-drop.e2e.mjs')
+    return test(script, 'the optional file-drop smoke'), {}
+
+
+replay('268b5f05', 'Clean exit without an optional Playwright install', optional_playwright,
+       r"Cannot find module .*__missing_playwright__")
 replay('bf81cbc6','node-portability: raw platform path passed to import() in streak harness',lambda d,r:paths(d,r,'apps/desktop/test/streak.test.mjs'),r'streak.test.mjs.*pathToFileURL')
 def bytes_case(dest,rev,pattern,paths):
     script='apps/desktop/test/browser-runtime-manifest-checkout-bytes.test.mjs'

@@ -47,6 +47,19 @@ function scriptErrors(files) {
       errors.push(`${path.relative(root, file.fileName)}:${line + 1} ${message}`);
     }
     function visit(node) {
+      // The fresh Node job has no Tauri build output. Cargo runs separately
+      // after the desktop and sidecar builds, including on release runners.
+      if (ts.isCallExpression(node) && /[/\\]apps[/\\]desktop[/\\]test[/\\]/u.test(file.fileName)) {
+        const callee = node.expression;
+        const name = ts.isPropertyAccessExpression(callee) ? callee.name.text : callee.text;
+        const [bin, args] = node.arguments;
+        if (['spawn', 'spawnSync', 'execFile', 'execFileSync'].includes(name)
+          && bin && ts.isStringLiteralLike(bin) && /^cargo(?:\.exe)?$/iu.test(bin.text)
+          && args && ts.isArrayLiteralExpression(args)
+          && args.elements.some(arg => ts.isStringLiteralLike(arg) && arg.text === 'test')) {
+          report(node, 'Run cargo test in the Rust job after the desktop build.');
+        }
+      }
       if (comparesDomNodes(node, file, initializer)) {
         report(node, 'Use assert.ok(actual === expected) to avoid formatting a DOM tree on failure.');
       }

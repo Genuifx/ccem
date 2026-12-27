@@ -8,7 +8,7 @@ elif LANE == "clippy":
 elif LANE == "rust":
     from rust import run
     run()
-elif LANE == "release":
+elif LANE in ("release", "mac-release"):
     import releases
 elif LANE == "audit":
     from advisories import run

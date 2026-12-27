@@ -191,7 +191,7 @@ check(2, "apps/cli/src/index.ts", [], r"1\.1\.0",
       fault=lambda s: one(s, ".version(pkg.version)", ".version('1.1.0')"), test=bundle, build=True)
 check(54, "apps/cli/src/launcher.ts", [], r"(?:claude-code|ENOENT)",
       fault=lambda s: one(s, "if (err.code === 'ENOENT')", "if (false)"), test=bundle, build=True)
-check(147, "apps/cli/src/cron-skill.ts", [], r"(?:open\(|\\?\$HOME/\.ccem/cron-tasks)",
+check(147, "apps/cli/src/cron-skill.ts", [], r"Python open\(\) cannot expand a literal \$HOME",
       fault=lambda _: "export const CCEM_CRON_SKILL_CONTENT = " +
       json.dumps(historical(147, "apps/cli/src/assets/ccem-cron.md", True).decode()) + ";\n",
       test=bundle, build=True)

@@ -552,6 +552,9 @@ async function startHelper(t, options = {}, initOverrides = {}, env = {}) {
     session,
     (output) => output.type === 'status' && output.status === 'ready',
     'initial ready',
+    // Only allow extra cold-start time on Windows. Keep the shorter bound
+    // for all command, lifecycle and acknowledgement events after startup.
+    process.platform === 'win32' ? 8_000 : 2_000,
   );
   return session;
 }

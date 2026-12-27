@@ -102,6 +102,7 @@ test('setup installs a usable scheduling skill inside the managed profile', t =>
   const { run, profile } = fixture(t);
   run(['setup', 'cron']);
   const skill = readFileSync(join(profile, 'skills/ccem-cron.md'), 'utf8');
+  assert.doesNotMatch(skill, /open\(\s*['"]\$HOME\//, 'Python open() cannot expand a literal $HOME');
   assert.match(skill, /ccem cron create --from-json - --json/);
   assert.match(skill, /ccem cron list --json/);
   assert.doesNotMatch(skill, /(?:>|tee)\s*\S*cron-tasks\.json/);
