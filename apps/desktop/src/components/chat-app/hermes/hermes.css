@@ -104,17 +104,8 @@
 .hermes-section-heading h3 { display: flex; align-items: center; gap: 8px; font-size: 14px; font-weight: 600; }
 .hermes-section-heading > svg { color: hsl(var(--muted-foreground)); width: 15px; height: 15px; }
 .hermes-count { font-size: 11px; font-weight: 500; min-width: 19px; height: 19px; border-radius: 5px; padding: 0 5px; display: inline-flex; align-items: center; justify-content: center; background: hsl(var(--muted)); color: hsl(var(--muted-foreground)); font-variant-numeric: tabular-nums; }
-.hermes-connections { margin-bottom: 30px; }
-.hermes-connection-list { border-block: 1px solid hsl(var(--border-subtle)); }
-.hermes-connection + .hermes-connection { border-top: 1px solid hsl(var(--border-subtle)); }
-.hermes-connection-header { display: flex; align-items: center; gap: 12px; padding: 18px 2px; }
-.hermes-connection-title { flex: 1; min-width: 0; }
-.hermes-connection-title h4 { font-size: 14px; font-weight: 600; overflow-wrap: anywhere; }
-.hermes-connection-title p { margin-top: 3px; font-size: 12px; color: hsl(var(--muted-foreground)); overflow-wrap: anywhere; }
 .hermes-connection-state { display: inline-flex; align-items: center; gap: 6px; font-size: 11px; color: hsl(var(--muted-foreground)); white-space: nowrap; }
 .hermes-connection-state .hermes-status-dot:not(.is-running) { background: hsl(var(--muted-foreground)); }
-.hermes-connection-actions { display: flex; align-items: center; gap: 4px; }
-.hermes-connection-actions button { font-size: 12px; }
 .hermes-connection-details { padding: 0 2px 16px; }
 .hermes-detail-header { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
 .hermes-connection-toolbar { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; padding: 0 0 14px; }
@@ -201,10 +192,6 @@
   .hermes-scan-layout { padding: 0 0 20px; }
   .hermes-scan-intro h3 { font-size: 20px; }
   .hermes-scan-instructions { margin: 18px 0; gap: 10px; }
-  .hermes-connection-header { flex-wrap: wrap; gap: 10px; }
-  .hermes-connection-title { min-width: calc(100% - 64px); }
-  .hermes-connection-state { margin-left: 52px; }
-  .hermes-connection-actions { margin-left: auto; }
   .hermes-section-heading > .hermes-caption { display: none; }
   .hermes-pairing-command { padding: 16px; }
   .hermes-pairing-command .hermes-steps { padding-inline: 0; }
@@ -280,3 +267,53 @@
 .hermes-open-bot-link { display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 11px; border-radius: 7px; border: 1px solid hsl(var(--primary) / .3); background: hsl(var(--primary) / .08); color: hsl(var(--primary)); font-size: 12px; font-weight: 500; text-decoration: none; white-space: nowrap; flex-shrink: 0; }
 .hermes-open-bot-link:hover { background: hsl(var(--primary) / .14); }
 .hermes-open-bot-link svg { width: 13px; height: 13px; }
+
+/* Two panes: bots with their sessions on the left, the open one on the right. */
+.hermes-shell { display: flex; width: 100%; height: 100%; min-height: 0; color: hsl(var(--foreground)); }
+.hermes-shell-main { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+.hermes-shell-scroll { overflow-y: auto; display: block; }
+.hermes-panel.hermes-column { max-width: 960px; padding: 20px 32px 32px; box-sizing: border-box; }
+.hermes-panel.hermes-sidebar { container: none; width: clamp(220px, 30vw, 280px); max-width: none; flex-shrink: 0; margin: 0; display: flex; flex-direction: column; min-height: 0; border-right: 1px solid hsl(var(--border-subtle)); background: hsl(var(--sidebar)); }
+.hermes-sidebar-top { display: flex; align-items: center; padding: 6px 8px; }
+.hermes-sidebar-top button { font-size: 13px; padding-inline: 8px; }
+.hermes-sidebar-top svg { width: 15px; height: 15px; }
+.hermes-sidebar-list { flex: 1; min-height: 0; overflow-y: auto; padding: 2px 8px 12px; display: flex; flex-direction: column; gap: 14px; }
+.hermes-connection-header { display: flex; align-items: center; gap: 10px; padding: 6px 4px 6px 8px; }
+.hermes-connection-title { flex: 1; min-width: 0; }
+.hermes-connection-title h4 { font-size: 13.5px; font-weight: 600; line-height: 1.4; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hermes-connection-title p { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: 11px; color: hsl(var(--muted-foreground)); }
+.hermes-sidebar .hermes-platform-icon:not(.hermes-bot-avatar-badge *), .hermes-sidebar .hermes-bot-avatar { width: 34px; height: 34px; }
+.hermes-sidebar .hermes-connection-settings { width: 28px; height: 28px; padding: 0; color: hsl(var(--muted-foreground)); flex-shrink: 0; }
+.hermes-sidebar .hermes-connection-settings svg { width: 15px; height: 15px; }
+.hermes-sidebar .hermes-connection-pending { height: 26px; padding-inline: 8px; font-size: 11px; color: hsl(var(--primary)); background: hsl(var(--primary) / .1); flex-shrink: 0; }
+.hermes-sidebar button:hover:not(:disabled) { background-color: hsl(var(--foreground) / .05); }
+.hermes-session-list { display: flex; flex-direction: column; gap: 1px; }
+.hermes-session-row { display: flex; align-items: flex-start; width: 100%; padding: 6px 8px; border-radius: 8px; text-align: left; outline: none; transition: background-color 140ms ease-out; }
+.hermes-session-row:focus-visible, .hermes-session-more:focus-visible, .hermes-avatar-button:focus-visible { box-shadow: 0 0 0 2px hsl(var(--primary) / .5); }
+.hermes-sidebar button.hermes-session-row.is-selected { background: hsl(var(--foreground) / .08); }
+.hermes-session-icon { display: flex; align-items: center; justify-content: center; width: 16px; height: 19px; flex-shrink: 0; color: hsl(var(--muted-foreground)); }
+.hermes-session-icon > svg { width: 14px; height: 14px; }
+.hermes-session-copy { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.hermes-session-line { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.hermes-session-title { flex: 1; min-width: 0; font-size: 13px; line-height: 19px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hermes-session-line time { font-size: 10.5px; color: hsl(var(--muted-foreground)); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.hermes-session-preview { font-size: 11.5px; line-height: 17px; color: hsl(var(--muted-foreground)); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hermes-session-empty { padding: 4px 8px 4px 52px; font-size: 12px; color: hsl(var(--muted-foreground)); }
+.hermes-session-more { width: 100%; padding: 5px 8px 5px 31px; border-radius: 8px; text-align: left; font-size: 11.5px; color: hsl(var(--muted-foreground)); outline: none; }
+.hermes-sidebar .hermes-overview-row { width: auto; align-items: center; margin: 6px 8px 8px; flex-shrink: 0; }
+.hermes-overview-row > svg { width: 15px; height: 15px; color: hsl(var(--muted-foreground)); flex-shrink: 0; }
+.hermes-session-pane { flex: 1; min-height: 0; display: flex; flex-direction: column; font-size: 14px; }
+.hermes-session-header { display: flex; align-items: center; gap: 12px; padding: 8px 20px; border-bottom: 1px solid hsl(var(--border-subtle)); }
+.hermes-session-header h3 { font-size: 14px; font-weight: 600; line-height: 1.45; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hermes-session-header p:not(.hermes-error) { font-size: 12px; color: hsl(var(--muted-foreground)); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hermes-session-header .hermes-bot-avatar, .hermes-session-header > .hermes-platform-icon { width: 34px; height: 34px; }
+.hermes-session-alert { margin: 12px 20px 0; font-size: 13px; }
+.hermes-session-placeholder { flex: 1; display: flex; align-items: center; justify-content: center; padding: 24px; font-size: 13px; color: hsl(var(--muted-foreground)); }
+.hermes-avatar-editor { display: flex; flex-direction: column; align-items: center; gap: 5px; flex-shrink: 0; }
+.hermes-avatar-button { position: relative; border-radius: 12px; outline: none; cursor: pointer; }
+.hermes-avatar-button:disabled { cursor: default; }
+.hermes-avatar-overlay { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; border-radius: 12px; background: hsl(0 0% 0% / .45); color: white; opacity: 0; transition: opacity 140ms ease-out; }
+.hermes-avatar-overlay svg { width: 16px; height: 16px; }
+.hermes-avatar-button:hover:not(:disabled) .hermes-avatar-overlay, .hermes-avatar-button:focus-visible .hermes-avatar-overlay { opacity: 1; }
+.hermes-avatar-reset { font-size: 11px; color: hsl(var(--muted-foreground)); }
+.hermes-avatar-reset:hover { color: hsl(var(--foreground)); }

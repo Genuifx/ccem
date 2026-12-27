@@ -29,7 +29,7 @@ const tabs: TabDef[] = REMOTE_PLATFORM_ORDER.map((id) => ({
   panel: panelByPlatform[id],
 }));
 
-export function ChatApp() {
+export function ChatApp({ onOpenSessionLink }: { onOpenSessionLink?: (link: string) => void }) {
   const { t } = useLocale();
   const [activeTab, setActiveTab] = useState(tabs[0].id);
   const [legacyOpen, setLegacyOpen] = useState(false);
@@ -90,8 +90,8 @@ export function ChatApp() {
   }, { scope: chatMotionRef, dependencies: [activeTab, legacyOpen], revertOnUpdate: true });
 
   return (
-    <div ref={chatMotionRef} className="mx-auto w-full max-w-[1040px] space-y-4">
-      <HermesPanel>
+    <div ref={chatMotionRef} className="h-full min-h-0">
+      <HermesPanel onOpenSessionLink={onOpenSessionLink}>
       <section className="border-t border-border-subtle pt-3">
         <Button variant="ghost" className="w-full justify-between px-2 text-xs font-medium text-foreground/80" aria-expanded={legacyOpen}
           aria-controls="existing-chat-connections" onClick={() => setLegacyOpen((current) => !current)}>

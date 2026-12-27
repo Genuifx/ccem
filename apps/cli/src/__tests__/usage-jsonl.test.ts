@@ -76,6 +76,31 @@ describe('JSONL usage accounting', () => {
     await vi.waitFor(() => expect(usage.getUsageStatsFromCache()?.total.inputTokens).toBeGreaterThan(0));
   }
 
+  it('filters both reports by normalized model without narrowing the cache', async () => {
+    const dated = message('dated');
+    dated.message.model = model + '-20250929';
+    const other = message('other');
+    other.message.model = model + '-extra';
+    const file = await writeSession([message('base'), dated, other]);
+
+    const stats = await usage.getUsageStats(undefined, { model });
+    expect(stats.total.inputTokens).toBe(200);
+    expect(stats.today).toEqual(stats.total);
+    expect(stats.week).toEqual(stats.total);
+    expect(Object.values(stats.dailyHistory)).toEqual([stats.total]);
+    expect(stats.byModel).toEqual({ [model]: stats.total });
+    await waitForUsageCache();
+    expect(usage.getUsageStatsFromCache()?.total.inputTokens).toBe(300);
+
+    await rm(file);
+    expect(await usage.getDailyModelUsage({ model: dated.message.model })).toEqual([
+      { date: usage.localDateKey(new Date(timestamp)), model, ...stats.total },
+    ]);
+    await waitForUsageCache();
+    expect((await usage.getUsageStats(undefined, { model: 'missing' })).total.inputTokens).toBe(0);
+    await waitForUsageCache();
+  });
+
   it('uses cached prices offline without suppressing a subsequent online refresh', async () => {
     await writeSession([message('offline')]);
     await writeFile(join(home, '.ccem', 'model-prices.json'), JSON.stringify({

@@ -752,6 +752,24 @@ impl Store {
         self.set_setting(&key, &serde_json::to_string(profile).map_err(err)?)
     }
 
+    pub fn custom_avatar(&self, account: &str) -> Result<Option<String>, String> {
+        let saved = self.setting(&format!("botAvatar:{account}"))?;
+        Ok(clean_avatar_data_url(saved.as_deref()))
+    }
+
+    pub fn save_custom_avatar(&self, account: &str, avatar: Option<&str>) -> Result<(), String> {
+        self.connection(account)?;
+        let key = format!("botAvatar:{account}");
+        let Some(avatar) = avatar else {
+            self.db
+                .execute("DELETE FROM settings WHERE id=?1", [key])
+                .map_err(err)?;
+            return Ok(());
+        };
+        let avatar = clean_avatar_data_url(Some(avatar)).ok_or("invalid_bot_avatar")?;
+        self.set_setting(&key, &avatar)
+    }
+
     pub fn set_connection_enabled(&self, account: &str, enabled: bool) -> Result<(), String> {
         let changed = self
             .db
@@ -774,8 +792,8 @@ impl Store {
         tx.execute("DELETE FROM connections WHERE account_ref=?1", [account])
             .map_err(err)?;
         tx.execute(
-            "DELETE FROM settings WHERE id=?1",
-            [format!("botProfile:{account}")],
+            "DELETE FROM settings WHERE id IN (?1,?2)",
+            [format!("botProfile:{account}"), format!("botAvatar:{account}")],
         )
         .map_err(err)?;
         tx.commit().map_err(err)

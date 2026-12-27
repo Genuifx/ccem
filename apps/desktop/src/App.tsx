@@ -899,7 +899,7 @@ function AppContent() {
       case 'cron':
         return <CronTasksPage onAiCreate={openWorkspaceCronCreate} onOpenSessionLink={openCronRunSessionLink} />;
       case 'chat-app':
-        return <ChatAppPage />;
+        return <ChatAppPage onOpenSessionLink={openCronRunSessionLink} />;
       case 'proxy-debug':
         return <ProxyDebugPage />;
       case 'settings':
@@ -909,7 +909,7 @@ function AppContent() {
     }
   };
 
-  const isFullBleedTab = activeTab === 'history' || activeTab === 'workspace' || activeTab === 'settings';
+  const isFullBleedTab = activeTab === 'history' || activeTab === 'workspace' || activeTab === 'settings' || activeTab === 'chat-app';
 
   return (
     <AppUpdateProvider>

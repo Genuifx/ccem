@@ -1,4 +1,4 @@
-import type { HermesBotProfile, HermesPlatform } from '@/lib/hermes-ipc';
+import type { HermesBotProfile, HermesBotSession, HermesPlatform } from '@/lib/hermes-ipc';
 
 export const INSTALLING = new Set(['checking', 'downloading', 'verifying', 'extracting', 'health_check', 'verifying_final', 'activating']);
 export const TRANSITIONING = new Set(['starting', 'stopping', 'configuring', 'reconnecting']);
@@ -102,6 +102,14 @@ export function formatPairedUser(userName: string | null | undefined, userId: st
   return cleanName ? `${cleanName} (${shortId})` : shortId;
 }
 
+export function hermesSessionKey(session: HermesBotSession): string {
+  return session.kind === 'chat' ? `chat:${session.routeId}:${session.generation}:${session.id}` : `task:${session.id}`;
+}
+
+export function hermesSessionTitle(session: HermesBotSession, t: (key: string) => string): string {
+  return session.title?.trim() || t(session.kind === 'chat' ? 'hermes.untitledChat' : 'hermes.untitledSession');
+}
+
 export function setupErrorKey(error: unknown): string {
   return SETUP_ERROR_KEYS.get(errorText(error).trim()) ?? 'hermes.scanError';
 }
@@ -173,4 +181,9 @@ export function connectionDisplayName(
   const botName = connection.botProfile?.name?.trim();
   if (botName) return botName;
   return platformDisplayName(connection.platform, platformLabel, t);
+}
+
+/** Activity rows are plain text; drop the Markdown marks a reply is written with. */
+export function plainText(text: string): string {
+  return text.replace(/^\s*(?:#+|>)\s*/gm, '').replace(/\*\*|`/g, '');
 }

@@ -19,12 +19,16 @@ interface StartupSplashProps {
 }
 
 const EXIT_MS = 480;
+/** How long the word needs to form and be read. A slow start never waits extra. */
+const WORD_MS = 480;
 
 export function StartupSplash({ exiting = false, handoff = false, phase = 'preparing', onExitComplete }: StartupSplashProps) {
   const { t } = useLocale();
   const [showProgress, setShowProgress] = useState(false);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const fieldRef = useRef<DotField | null>(null);
+  const wordReadyAtRef = useRef(0);
+  const [leaving, setLeaving] = useState(false);
 
   useEffect(() => {
     if (exiting) return;
@@ -40,9 +44,11 @@ export function StartupSplash({ exiting = false, handoff = false, phase = 'prepa
     if (isFirstRunCandidate()) {
       field.show(typedMask(0));
     } else {
-      const origin = { x: window.innerWidth / 2, y: window.innerHeight * 0.41, speed: 150 };
-      field.poke(origin.x, origin.y, 9, 4);
+      const origin = { x: window.innerWidth / 2, y: window.innerHeight * 0.41, speed: 260 };
+      // The surface wave trails far behind the word, so keep it a faint ripple.
+      field.poke(origin.x, origin.y, 2, 3);
       field.show(wordMask('CCEM'), origin);
+      wordReadyAtRef.current = performance.now() + WORD_MS;
     }
     window.addEventListener('resize', field.resize);
     return () => {
@@ -52,8 +58,9 @@ export function StartupSplash({ exiting = false, handoff = false, phase = 'prepa
     };
   }, []);
 
-  // The workspace is already mounted and clickable under this layer. A timer
-  // ends the farewell because WebKit suspends animation frames for hidden
+  // The workspace mounts under this layer as soon as it can, but the word gets
+  // to finish first: a fast start used to cut it off after a few dots. Timers
+  // end the farewell because WebKit suspends animation frames for hidden
   // windows, which once left the loaded app covered for good.
   useLayoutEffect(() => {
     if (!exiting) return;
@@ -62,10 +69,12 @@ export function StartupSplash({ exiting = false, handoff = false, phase = 'prepa
       onExitComplete?.();
       return;
     }
-    const x = window.innerWidth / 2, y = window.innerHeight * 0.41;
-    field.poke(x, y, 5, 4);
-    field.show(workspaceMask(field.gap), { x, y, speed: 240 });
-    const timer = window.setTimeout(() => onExitComplete?.(), EXIT_MS);
+    let timer = window.setTimeout(() => {
+      setLeaving(true);
+      // No poke here: a strong wave bends the outline away from the real edges.
+      field.show(workspaceMask(field.gap), { x: window.innerWidth / 2, y: window.innerHeight * 0.41, speed: 240 });
+      timer = window.setTimeout(() => onExitComplete?.(), EXIT_MS);
+    }, Math.max(0, wordReadyAtRef.current - performance.now()));
     return () => window.clearTimeout(timer);
   }, [exiting, handoff, onExitComplete]);
 
@@ -74,7 +83,7 @@ export function StartupSplash({ exiting = false, handoff = false, phase = 'prepa
       className="startup-splash dot-scene"
       data-tauri-drag-region
       data-exiting={exiting ? 'true' : undefined}
-      data-leaving={exiting ? 'true' : undefined}
+      data-leaving={leaving ? 'true' : undefined}
       aria-label="CCEM loading"
     >
       <div className="dot-scene-backdrop pointer-events-none" aria-hidden="true" />

@@ -6433,6 +6433,8 @@ pub fn run_desktop_app() -> i32 {
             agent_profile::set_codex_isolation,
             agent_profile::login_agent_profile,
             hermes_bridge::hermes_status,
+            hermes_bridge::hermes_sessions,
+            hermes_bridge::hermes_chat_messages,
             hermes_bridge::hermes_notification_targets,
             hermes_bridge::hermes_action,
             #[cfg(all(target_os = "macos", debug_assertions))]

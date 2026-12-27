@@ -1,5 +1,19 @@
 # ccem
 
+## 2.136.0
+
+### Minor Changes
+
+- Let the lead choose how many swarm workers run at once.
+- Rebuild the desktop cat natively on macOS, paint the desktop pets, and let a pet change its looks.
+- Rebuild the menu bar panel natively and give Windows the new tray panel.
+- Make the team task list say what came of each task.
+
+### Patch Changes
+
+- Let the launch word finish before revealing the app.
+- Offer and name Windows folders in the lead's project picker, and match sessions in Windows subfolders to the lead's project.
+
 ## 2.135.0
 
 ### Minor Changes
