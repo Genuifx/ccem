@@ -139,19 +139,49 @@ impl Default for LeadSettings {
     }
 }
 
-/// A folder as projects are compared: trimmed, without a trailing slash.
-fn project_path(path: &str) -> &str {
+/// A folder as projects are saved: trimmed, without a trailing slash. On
+/// Windows `\` separates too, and a drive root keeps its slash: `C:` alone is
+/// not an absolute path. Elsewhere `\` is an ordinary file name character.
+fn project_path(path: &str, windows: bool) -> &str {
     let mut path = path.trim();
-    while path.len() > 1 && path.ends_with('/') {
+    while path.len() > 1 && (path.ends_with('/') || (windows && path.ends_with('\\'))) {
+        if windows && path.len() == 3 && path.as_bytes()[1] == b':' {
+            break;
+        }
         path = &path[..path.len() - 1];
     }
     path
 }
 
+/// A folder as projects are compared. Windows takes either slash and ignores
+/// case; the folder picker gives `C:\work`, a session may say `c:/work`.
+fn project_key(path: &str, windows: bool) -> String {
+    let path = project_path(path, windows);
+    if windows {
+        path.replace('/', "\\").trim_end_matches('\\').to_lowercase()
+    } else {
+        path.to_string()
+    }
+}
+
 /// `dir` is the project folder or somewhere inside it.
-pub(super) fn project_holds(project: &str, dir: &str) -> bool {
-    let dir = project_path(dir);
-    dir == project || dir.strip_prefix(project).is_some_and(|rest| rest.starts_with('/'))
+pub(super) fn project_holds(project: &str, dir: &str, windows: bool) -> bool {
+    let separator = if windows { '\\' } else { '/' };
+    let dir = project_key(dir, windows);
+    dir.strip_prefix(&project_key(project, windows))
+        .is_some_and(|rest| rest.is_empty() || rest.starts_with(separator))
+}
+
+/// Each project once, in the user's order and spelling.
+pub(super) fn normalized_projects(projects: &[String], windows: bool) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for project in projects.iter().map(|project| project_path(project, windows)) {
+        let key = project_key(project, windows);
+        if !project.is_empty() && !out.iter().any(|seen| project_key(seen, windows) == key) {
+            out.push(project.to_string());
+        }
+    }
+    out
 }
 
 /// Each choice once, in the user's order.
@@ -184,18 +214,11 @@ fn flags_list(choices: &[AgentChoice]) -> String {
 
 impl LeadSettings {
     pub(super) fn normalized(&self) -> Self {
-        let mut projects: Vec<String> = Vec::new();
-        for project in &self.projects {
-            let project = project_path(project);
-            if !project.is_empty() && !projects.iter().any(|seen| seen == project) {
-                projects.push(project.to_string());
-            }
-        }
         Self {
             lead: self.lead.normalized(),
             implementers: normalized_choices(&self.implementers),
             reviewers: normalized_choices(&self.reviewers),
-            projects,
+            projects: normalized_projects(&self.projects, cfg!(windows)),
         }
     }
 

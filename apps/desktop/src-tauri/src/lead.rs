@@ -239,7 +239,7 @@ impl LeadState {
         for lead in &self.leads {
             for project in &lead.settings.projects {
                 let deeper = best.is_none_or(|(_, len)| project.len() > len);
-                if deeper && project_holds(project, dir) {
+                if deeper && project_holds(project, dir, cfg!(windows)) {
                     best = Some((lead, project.len()));
                 }
             }

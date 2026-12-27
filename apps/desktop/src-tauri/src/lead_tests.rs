@@ -235,6 +235,41 @@ fn projects_are_tidied_then_checked() {
 }
 
 #[test]
+fn windows_projects_are_tidied_by_windows_rules() {
+    let projects: Vec<String> =
+        [r" C:\work\shop\ ", "c:/Work/shop/", r"C:\", "C:/", r"D:\\", r"\\nas\team\", r"\\nas\team"]
+            .map(String::from)
+            .to_vec();
+    assert_eq!(
+        settings::normalized_projects(&projects, true),
+        [r"C:\work\shop", r"C:\", r"D:\", r"\\nas\team"],
+        "one folder once, as first spelled; a drive root stays absolute"
+    );
+
+    let names = [r"/work/a\".to_string(), "/work/a".into(), "/work/A".into()];
+    assert_eq!(settings::normalized_projects(&names, false), names, "three folders elsewhere");
+}
+
+#[test]
+fn a_project_holds_its_subfolders_on_windows_too() {
+    let holds = |project: &str, dir: &str| project_holds(project, dir, true);
+    let shop = r"C:\work\shop";
+    for dir in [shop, r"C:\work\shop\", r"C:\work\shop\src", r"c:\Work\Shop\src", "C:/work/shop/src"] {
+        assert!(holds(shop, dir), "{dir}");
+    }
+    for dir in [r"C:\work\shopping", r"C:\work", r"D:\work\shop", ""] {
+        assert!(!holds(shop, dir), "{dir}");
+    }
+    assert!(holds(r"C:\", r"C:\"));
+    assert!(holds(r"C:\", r"c:\work"), "a drive root holds the whole drive");
+    assert!(!holds(r"C:\", r"D:\work"));
+    assert!(holds(r"\\nas\team", r"\\NAS\team\shop"));
+
+    assert!(!project_holds("/work/shop", r"/work/shop\src", false), "a file name character elsewhere");
+    assert!(!project_holds("/work/shop", "/work/Shop/src", false), "case counts elsewhere");
+}
+
+#[test]
 fn a_running_lead_is_told_what_changed_in_one_note() {
     let before = LeadSettings::default();
     let mut lead_only = before.clone();
@@ -488,6 +523,21 @@ fn asks_from_a_focus_project_go_to_the_lead_looking_after_it() {
     state.leads[0].settings.projects = vec!["/work/blog".into()];
     let owner = asks::ask_owner(&state, "worker", None, "/work/blog").map(|lead| lead.id.clone());
     assert_eq!(owner.as_deref(), Some("default"), "two leads on one project: the one added first");
+}
+
+#[cfg(windows)]
+#[test]
+fn asks_from_a_windows_subfolder_go_to_the_lead_looking_after_it() {
+    let mut state = LeadState {
+        leads: vec![lead("default", Some("lead-a"), &[]), lead("fox", None, &[]), lead("panda", None, &[])],
+        ..LeadState::default()
+    };
+    state.leads[1].settings.projects = vec![r"C:\work\shop".into()];
+    state.leads[2].settings.projects = vec![r"C:\work\shop\admin".into()];
+    let owner = |dir: &str| asks::ask_owner(&state, "worker", None, dir).map(|lead| lead.id.clone());
+    assert_eq!(owner(r"C:\work\shop\src").as_deref(), Some("fox"));
+    assert_eq!(owner("c:/work/shop/admin/ui").as_deref(), Some("panda"));
+    assert_eq!(owner(r"C:\work\shopping").as_deref(), Some("default"));
 }
 
 #[test]
