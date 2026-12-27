@@ -1,4 +1,34 @@
 {
+  "61": {
+    "reason": "Group all thinking before text and tools",
+    "edits": [
+      ["apps/desktop/src/components/workspace/workspaceEventTranscript.ts","blocks.push({\n    type: 'thinking',","blocks.unshift({\n    type: 'thinking',"]
+    ]
+  },
+  "70": {
+    "reason": "Group tool calls ahead of the streaming text",
+    "edits": [
+      ["apps/desktop/src/components/workspace/workspaceEventTranscript.ts","foldEnsurePendingTurn(state, event, occurredAt).contentBlocks.push({\n          type: 'tool_use',","foldEnsurePendingTurn(state, event, occurredAt).contentBlocks.unshift({\n          type: 'tool_use',"]
+    ]
+  },
+  "72": {
+    "reason": "Use only persisted history for the sidebar",
+    "edits": [
+      ["apps/desktop/src/components/workspace/workspaceSidebarSessions.ts","if (liveEntries.length === 0) {","if (true) {"]
+    ]
+  },
+  "80": {
+    "reason": "Omit transient native compaction progress",
+    "edits": [
+      ["apps/desktop/src/components/workspace/workspaceEventTranscript.ts","foldAppendCompactingSummary(state, event, occurredAt);",""]
+    ]
+  },
+  "82": {
+    "reason": "Ignore provider aliases when resolving display modes",
+    "edits": [
+      ["apps/desktop/src/components/workspace/workspacePermissionModes.ts","return WORKSPACE_PERMISSION_MODE_ALIASES[mode] ?? null;","return null;"]
+    ]
+  },
   "87": {
     "reason": "Inherit the interactive sandbox setting",
     "edits": [
@@ -17,16 +47,89 @@
       ["packages/native-runtime-helper/src/claudePlanGuard.ts","return !isClaudeInternalPlanFile(toolName, input, claudeHome);","return false;"]
     ]
   },
+  "91": {
+    "reason": "Keep a synthetic plan prompt over the detailed plan",
+    "edits": [
+      ["apps/desktop/src/components/workspace/workspaceNativeAttention.ts","if (isDetailedPlanExitPrompt(prompt.prompt)) {","if (false) {"]
+    ]
+  },
+  "93": {
+    "reason": "Wait for the React commit to update a cold session selection",
+    "edits": [
+      ["apps/desktop/src/components/workspace/workspaceLiveSessions.ts","liveSessionsRef.current = next;",""]
+    ]
+  },
+  "102": {
+    "reason": "Accept only the first clipboard image",
+    "edits": [
+      ["apps/desktop/src/components/use-prompt-area-events.ts","return files\n  }\n\n  return Array.from(clipboardItems)","return files.slice(0, 1)\n  }\n\n  return Array.from(clipboardItems)"]
+    ]
+  },
+  "106": {
+    "reason": "Exclude desktop-launched interactive sessions from notifications",
+    "edits": [
+      ["apps/desktop/src/lib/petNotifications.ts","return sessions\n    .map((session) => {","return sessions.filter(isNativeSession)\n    .map((session) => {"]
+    ]
+  },
+  "112": {
+    "reason": "Require a language tag for block code",
+    "edits": [
+      ["apps/desktop/src/components/history/markdownCodeBlocks.ts","return Boolean(codeClassName) || /[\\r\\n]/.test(rawCodeString);","return Boolean(codeClassName);"]
+    ]
+  },
   "113": {
     "reason": "Treat selected skill envelopes as text only",
     "edits": [
       ["packages/native-runtime-helper/src/promptContent.ts","if (promptImages.length === 0) {","if (promptImages.length === 0 || trimmedText.startsWith('<selected_skills>')) {"]
     ]
   },
+  "137": {
+    "reason": "Use Sunday week boundaries in the chart",
+    "edits": [
+      ["apps/desktop/src/lib/analyticsTimeBuckets.ts","(new Date(jan1Utc).getUTCDay() + 6) % 7","new Date(jan1Utc).getUTCDay()"]
+    ]
+  },
   "142": {
     "reason": "Ignore the Windows profile when HOME is absent",
     "edits": [
       ["packages/core/src/utils.ts","process.env.HOME || process.env.USERPROFILE || os.homedir()","process.env.HOME || os.homedir()"]
+    ]
+  },
+  "153": {
+    "reason": "Keep the old selection when its subagent disappears",
+    "edits": [
+      ["apps/desktop/src/components/workspace/workspaceSubagents.ts","return subagents[0].agentId;","return selectedAgentId;"]
+    ]
+  },
+  "169": {
+    "reason": "Send unified-only sessions to legacy close",
+    "edits": [
+      ["apps/desktop/src/components/sessions/sessionCloseActions.ts","return 'closeUnifiedInteractive';","return 'closeLegacyInteractive';"]
+    ]
+  },
+  "170": {
+    "reason": "Drop launches with no explicit working directory",
+    "edits": [
+      ["apps/desktop/src/components/sessions/sessionLaunchAction.ts","await input.onLaunch(client);",""]
+    ]
+  },
+  "171": {
+    "reason": "Disable focus for existing iTerm windows",
+    "edits": [
+      ["apps/desktop/src/components/sessions/sessionTerminalActions.ts","new Set(['iterm2', 'terminalapp'])","new Set(['terminalapp'])"]
+    ]
+  },
+  "172": {
+    "reason": "Consume directory launch errors and report success",
+    "edits": [
+      ["apps/desktop/src/components/sessions/sessionLaunchAction.ts","await input.onLaunchWithDir(input.selectedWorkingDir, client);","await input.onLaunchWithDir(input.selectedWorkingDir, client).catch(() => {});"]
+    ],
+    "title": "rejects when onLaunchWithDir rejects"
+  },
+  "194": {
+    "reason": "Read only the transient object URL when rendering image previews",
+    "edits": [
+      ["apps/desktop/src/components/workspace/composerAttachments.ts","if (base64Data) {","if (false) {"]
     ]
   },
   "197": {
@@ -40,6 +143,12 @@
     "reason": "Forget to remove a completed image attachment",
     "edits": [
       ["packages/native-runtime-helper/src/imageInputs.ts","fs.unlinkSync(file);",""]
+    ]
+  },
+  "219": {
+    "reason": "Report duplicate launch attempts as successful",
+    "edits": [
+      ["apps/desktop/src/components/sessions/sessionLaunchAction.ts","throw new LaunchAlreadyInProgressError(key);","return;"]
     ]
   },
   "223": {
@@ -58,6 +167,42 @@
     "reason": "Close the retained query immediately on idle",
     "edits": [
       ["packages/native-runtime-helper/src/index.ts","const ttlMs = resolveClaudeIdleTtlMs();","const ttlMs = 1;"]
+    ]
+  },
+  "265": {
+    "reason": "Put new sessions below the retained rows",
+    "edits": [
+      ["apps/desktop/src/components/workspace/workspaceProjectTreeModel.ts","[...freshSessions, ...middle, ...backfilledSessions]","[...middle, ...freshSessions, ...backfilledSessions]"]
+    ]
+  },
+  "303": {
+    "reason": "Suppress incomplete-response errors when a session ends",
+    "edits": [
+      ["apps/desktop/src/components/workspace/workspaceEventTranscript.ts","if (!event.payload.reason.includes('Stopped from desktop workspace')) {","if (false) {"]
+    ]
+  },
+  "310": {
+    "reason": "Lose the created session identity when opening a terminal fails",
+    "edits": [
+      ["apps/desktop/src/lib/interactiveSessionLaunch.ts","throw new InteractiveSessionTerminalOpenError(session, error);","throw error;"]
+    ]
+  },
+  "311": {
+    "reason": "Drop session-list sync diagnostics after the terminal opens",
+    "edits": [
+      ["apps/desktop/src/lib/interactiveSessionLaunch.ts","onSessionSyncError?.(error);",""]
+    ]
+  },
+  "312": {
+    "reason": "Conflate launch failures and partial success",
+    "edits": [
+      ["apps/desktop/src/lib/interactiveSessionLaunch.ts","terminalOpenFailures.push(error);","launchFailures.push({ workingDir, error });"]
+    ]
+  },
+  "315": {
+    "reason": "Let an over-limit annotation batch through",
+    "edits": [
+      ["apps/desktop/src/components/workspace/workspaceAnnotationModel.ts","!Array.isArray(value) || value.length > MAX_WORKSPACE_ANNOTATIONS","!Array.isArray(value)"]
     ]
   },
   "340": {
@@ -84,10 +229,34 @@
       ["packages/native-runtime-helper/src/index.ts","    emitEvent({\n      type: 'lifecycle',\n      stage: 'turn_completed',\n      detail: observation?.detail ?? '',\n      query_generation: claudeQueryGeneration,\n      command_id: commandId,\n      user_message_uuid: commandId,\n      ...(claudeLastAssistantMessageUuid\n        ? { assistant_message_uuid: claudeLastAssistantMessageUuid }\n        : {}),\n    });","    emitEvent({\n      type: 'lifecycle',\n      stage: 'turn_completed',\n      detail: observation?.detail ?? '',\n      query_generation: claudeQueryGeneration,\n      command_id: commandId,\n      user_message_uuid: commandId,\n    });"]
     ]
   },
+  "427": {
+    "reason": "Treat a proven unloaded seam as missing history",
+    "edits": [
+      ["apps/desktop/src/components/workspace/workspaceEventTranscript.ts","&& !suppressGapBeforeSeqs?.has(event.seq)",""]
+    ]
+  },
+  "439": {
+    "reason": "Divide AppKit point coordinates by the Retina scale",
+    "edits": [
+      ["apps/desktop/src/components/workspace/composerFileDrop.ts","/Mac/i.test(platform) ? appZoom : devicePixelRatio","devicePixelRatio"]
+    ]
+  },
   "501": {
     "reason": "Include the time before the first delta in per-response generation time",
     "edits": [
       ["packages/native-runtime-helper/src/inputOperation.ts","this.generationMs += this.responseLastDeltaAt - this.responseFirstDeltaAt;","this.generationMs += this.responseLastDeltaAt - this.startedAt;"]
+    ]
+  },
+  "512": {
+    "reason": "Rebuild the session tree when only invisible fields changed",
+    "edits": [
+      ["apps/desktop/src/components/workspace/workspaceSidebarSessions.ts","if (sameAliases && sameActive) {\n    return previous;","if (sameAliases && sameActive) {\n    return next;"]
+    ]
+  },
+  "521": {
+    "reason": "Replace the selection set even when membership is unchanged",
+    "edits": [
+      ["apps/desktop/src/components/workspace/workspaceSplitView.ts","  return previous;\n}","  return next;\n}"]
     ]
   },
   "535": {
@@ -109,10 +278,34 @@
       ["apps/cli/src/usage.ts","return `${date.getFullYear()}-${month}-${day}`;","return date.toISOString().slice(0, 10);"]
     ]
   },
+  "576": {
+    "reason": "Leave older running teams embedded in the transcript",
+    "edits": [
+      ["apps/desktop/src/components/team/teamPlacement.ts","index === 0 || isTeamOpen(team)","index === 0"]
+    ]
+  },
   "581": {
     "reason": "Surface a generic abort instead of the configured timeout",
     "edits": [
       ["apps/cli/src/desktopControl.ts","`the control request timed out after ${details.timeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS}ms`","'The operation was aborted'"]
+    ]
+  },
+  "582": {
+    "reason": "Replace stable history session arrays on refresh",
+    "edits": [
+      ["apps/desktop/src/components/workspace/workspaceSidebarSessions.ts","return hasChanged ? retainedSessions : previousSessions;","return retainedSessions;"]
+    ]
+  },
+  "583": {
+    "reason": "Reorder the existing project rows when a project appears",
+    "edits": [
+      ["apps/desktop/src/components/workspace/workspaceProjectTreeModel.ts","return [...retained, ...appended];","return projectsByPreferredAppendOrder;"]
+    ]
+  },
+  "584": {
+    "reason": "Let stale todo snapshots replace the latest one",
+    "edits": [
+      ["apps/desktop/src/components/workspace/workspaceTodos.ts","event.seq > latest.event.seq","event.seq < latest.event.seq"]
     ]
   },
   "593": {
