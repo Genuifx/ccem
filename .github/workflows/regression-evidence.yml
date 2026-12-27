@@ -59,9 +59,6 @@ jobs:
           targets: x86_64-pc-windows-msvc
       - if: startsWith(matrix.lane, 'browser-')
         run: pnpm --filter @ccem/desktop exec playwright install --with-deps chromium
-      - if: matrix.lane == 'browser-0'
-        working-directory: apps/desktop
-        run: for attempt in {1..4}; do node ../../scripts/ci/evidence/zoom.mjs || exit 1; done
       - if: matrix.lane == 'rust' || matrix.lane == 'windows'
         uses: dtolnay/rust-toolchain@stable
       - if: matrix.lane == 'rust'

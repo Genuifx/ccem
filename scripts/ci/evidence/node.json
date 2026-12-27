@@ -65,11 +65,25 @@
       ["apps/desktop/src/components/workspace/workspaceLiveSessions.ts","liveSessionsRef.current = next;",""]
     ]
   },
+  "99": {
+    "reason": "Reject a chip when the image trigger is the empty string",
+    "edits": [
+      ["apps/desktop/src/components/dom-helpers.ts","if (trigger === undefined || value === undefined || !displayText) {","if (!trigger || !value || !displayText) {"]
+    ],
+    "title": "triggerless image chips are valid prompt-area chips",
+    "file": "apps/desktop/test/prompt-area-chip.test.mjs"
+  },
   "100": {
     "reason": "Keep a settled consume loop instead of starting the next query",
     "edits": [
       ["packages/native-runtime-helper/src/index.ts","if (!claudeConsumeLoop || !claudeInputQueue) {","if (!claudeConsumeLoop) {"],
       ["packages/native-runtime-helper/src/index.ts","claudeConsumeLoop = null;\n      void replayPendingClaudePromptIfNeeded()","void replayPendingClaudePromptIfNeeded()"]
+    ]
+  },
+  "101": {
+    "reason": "Use the stale React segments captured before the last edit when submitting an image",
+    "edits": [
+      ["apps/desktop/src/components/workspace/WorkspaceSessionComposer.tsx","const submittedSegments = promptAreaRef.current?.getSegments() ?? composerSegments;","const submittedSegments = composerSegments;"]
     ]
   },
   "102": {
@@ -390,9 +404,9 @@
     ]
   },
   "472": {
-    "reason": "Disable editing account settings while the gateway is offline",
+    "reason": "Require the online gateway schema to render the existing account editor",
     "edits": [
-      ["apps/desktop/src/components/chat-app/hermes/HermesPanel.tsx","disabled={disabled || Boolean(busyActions[`account:${detailConnection.accountRef}`])} run={run}","disabled={disabled || status?.gateway.state !== 'running' || Boolean(busyActions[`account:${detailConnection.accountRef}`])} run={run}"]
+      ["apps/desktop/src/components/chat-app/hermes/HermesPanel.tsx","{editPlatform ? <HermesChannelForm","{detailPlatform ? <HermesChannelForm"]
     ]
   },
   "483": {

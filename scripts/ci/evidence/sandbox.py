@@ -119,7 +119,7 @@ def vitest(output, pattern):
     return results
 
 
-def evaluate(src, file, title):
+def evaluate(src, file, title, report_title=None):
     pkg = "." if file.startswith("scripts/ci/") else next(p for p in PACKAGES if file.startswith(p + "/"))
     rel = file if pkg == "." else file[len(pkg) + 1:]
     pattern = "^" + ".+?".join(map(re.escape, re.split(r"\$\{[^}]*\}", title))) + "$"
@@ -137,6 +137,8 @@ def evaluate(src, file, title):
                 "--test-timeout=20000", "--test-name-pattern=" + pattern, rel]
     zone = "Asia/Shanghai" if "local midnight" in title else "UTC"
     status, output = isolated(src, args, pkg, setup, zone)
+    if report_title:
+        pattern = re.escape(report_title)
     scores = (vitest if file.endswith(".ts") else tap)(output, pattern)
     if status and "ERR_TEST_FAILURE" in scores.values():
         print("INCOMPATIBLE", file, failure_type(output))

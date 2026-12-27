@@ -3,6 +3,8 @@ from evidence import LANE, finish
 if LANE.startswith("pair-"):
     from pairs import run
     run()
+elif LANE == "node-fixtures":
+    import js_test_pairs
 elif LANE == "clippy":
     import excerpts
 elif LANE == "windows":

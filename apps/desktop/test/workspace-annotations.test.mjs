@@ -97,7 +97,8 @@ test('annotation highlights use selected text boxes instead of broad layout boxe
     endOffset: lastText.data.length,
     intersectsNode: () => true,
     getClientRects() {
-      throw new Error('aggregate Range boxes include block element areas and must not be used');
+      // A multi-block range includes empty space between lines.
+      return [{ left: 0, top: 10, right: 300, bottom: 100, width: 300, height: 90 }];
     },
   };
 

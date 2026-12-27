@@ -1228,6 +1228,8 @@ test('independent acceptance: ACK does not leave visible image chips with no cor
   const mounted = harness.mountFailure(container, true);
   t.after(() => { mounted.unmount(); restore(); });
   await mounted.pasteImage('submitted-A.png');
+  assert.equal(container.querySelectorAll('button[aria-label="workspace.composerRemoveAttachment"]').length, 1,
+    'the pasted image must be ready before submitting');
   await mounted.submit();
   const originalImage = mounted.state.payloads[0].attachments[0];
   mounted.appendText(' follow-up B about this image');
@@ -1315,6 +1317,10 @@ test('same-tick structured submission recovers its image chip and exact appended
   await mounted.pasteImage('A.png');
   await mounted.appendAndSubmitSameTick('EXACT_SAME_TICK');
   const first = mounted.state.payloads[0];
+  assert.ok(first, 'a pasted image and fresh input submit together');
+  assert.match(first.text, /EXACT_SAME_TICK/);
+  assert.equal(first.attachments.length, 1);
+  assert.ok(first.text.includes(first.attachments[0].placeholder));
   mounted.typeText('NEW B');
   await mounted.reject();
   mounted.recover();

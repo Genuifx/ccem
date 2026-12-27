@@ -1307,12 +1307,15 @@ for (const offline of [false, true]) test(`editing one account preserves its dra
     ? snapshot({ connections: [connection({ ...one, accountRef: 'rotated-account-one' }), two] }) : structuredClone(current);
   await mount();
   await click(button('hermes.editConnection', await openDetails(one.accountRef)));
+  assert.ok(document.getElementById('hermes-field-DYNAMIC_ACCOUNT'), 'saved fields remain editable without discovery');
   assert.equal(document.getElementById('hermes-field-DYNAMIC_SECRET').type, 'password');
   assert.equal(document.getElementById('hermes-field-DYNAMIC_SECRET').placeholder, 'hermes.alreadyConfigured');
   assert.equal(button('hermes.saveChannel').disabled, true);
+  assert.equal(document.getElementById('hermes-field-DYNAMIC_ACCOUNT').disabled, false);
   await input('hermes-field-DYNAMIC_ACCOUNT', 'edited-account');
   await poll();
   assert.equal(document.getElementById('hermes-field-DYNAMIC_ACCOUNT').value, 'edited-account');
+  assert.equal(button('hermes.saveChannel').disabled, false);
   await click(button('hermes.saveChannel'));
   assert.deepEqual(actions('configureChannel')[0].args.payload, { accountRef: one.accountRef, platform: platform.id, label: one.label, fields: { DYNAMIC_ACCOUNT: 'edited-account' } });
   assert.ok(card(one.accountRef) === null);

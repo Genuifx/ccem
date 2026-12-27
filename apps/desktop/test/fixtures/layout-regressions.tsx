@@ -116,7 +116,9 @@ function Composer() {
   return <>
     <output style={{ flex: 1, minHeight: 0, overflow: 'hidden' }}>{sent}</output>
     <WorkspaceSessionComposer value={value} onValueChange={setValue}
-      onSubmit={() => { setSent(value); setValue(''); return true; }}
+      // The composer owns draft clearing after admission. A parent clearing
+      // its value here would hide stale content in the editable DOM.
+      onSubmit={() => { setSent(value); return true; }}
       placeholder="Message" canSubmit={Boolean(value.trim())} submitLabel="Send"
       provider="claude" workingDir={session.project} compact={query.has('compact')}
       codexInstalled onLaunchNewSession={() => {}}
@@ -141,7 +143,11 @@ function message(content: string, i: number): ConversationMessageData {
 }
 const messages = query.has('history')
   ? Array.from({ length: 90 }, (_, i) => message('Round ' + i + ' **bold words** and *more text*.', i))
-  : [message(markdown, 0)];
+  : query.has('paragraphs')
+    ? [message('**First paragraph**\n\n*Second paragraph*', 0)]
+    : query.has('reflow')
+      ? [message('An introduction that wraps when this pane gets narrow. **Selected words**.', 0)]
+      : [message(markdown, 0)];
 
 function ThinkingStream() {
   const [lines, setLines] = useState(40);

@@ -33,6 +33,9 @@ def run():
     for i, case in CASES.items():
         file = case["path"]
         title = case["check_or_reason"].split(" [jobs ")[0]
+        if i == 304:
+            # Compare the wrapping bug without relying on a process timeout.
+            title = "wraps a wider-than-terminal rule without losing the end of the command"
         if i in ALTERNATES:
             stem, title = ALTERNATES[i]
             file = "apps/desktop/test/" + stem + ".test.mjs"

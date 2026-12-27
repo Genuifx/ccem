@@ -67,6 +67,12 @@
       ["apps/desktop/src-tauri/tauri.conf.json","\"y\": 26","\"y\": 27"]
     ]
   },
+  "133": {
+    "reason": "Restore paint containment with no inline clearance",
+    "edits": [
+      ["apps/desktop/src/index.css",".workspace-msg-virtualized {\n  margin-inline: -8px;\n  padding-inline: 8px;\n}",""]
+    ]
+  },
   "134": {
     "reason": "Reproduce the former decorum inset of 24pt in current overlay coordinates (24/2 + 4 + 8)",
     "edits": [
@@ -230,6 +236,13 @@
       ["apps/desktop/src/components/workspace/ContextWindowIndicator.tsx","if (next) {\n      setOpen(true);","if (next) {\n      return;"]
     ]
   },
+  "350": {
+    "reason": "Read the displayed selection with its synthetic paragraph boundary instead of the raw DOM quote",
+    "edits": [
+      ["apps/desktop/src/components/workspace/WorkspaceAnnotations.tsx","normalizeWorkspaceSelection(domTextBetween(root, anchor) ?? '')","normalizeWorkspaceSelection(rawText)"]
+    ],
+    "title": "a selection across paragraphs saves the DOM quote and leaves the top line uncovered"
+  },
   "415": {
     "reason": "Clip the nested effort menu in the parent popup",
     "edits": [
@@ -241,6 +254,13 @@
     "edits": [
       ["apps/desktop/src/components/workspace/WorkspaceNativeSessionView.tsx","const isCollapsed = isPlanExitPrompt && collapsedPromptIds.has(promptOccurrenceId);","const isCollapsed = false;"]
     ]
+  },
+  "434": {
+    "reason": "Stop refreshing the candidate rectangle from the selection range after reflow",
+    "edits": [
+      ["apps/desktop/src/components/workspace/WorkspaceAnnotations.tsx","candidateRangeRef.current = range.cloneRange();","",2]
+    ],
+    "title": "an unsaved annotation follows its words when a pane narrows"
   },
   "479": {
     "reason": "Restore the scrollable attention wrapper around a separately scrolling list",
@@ -255,6 +275,14 @@
       ["apps/desktop/src/components/workspace/WorkspaceSessionComposer.tsx","flex max-h-[min(45vh,400px)] flex-col gap-1","max-h-[min(35vh,280px)] space-y-1 overflow-hidden overscroll-contain"],
       ["apps/desktop/src/components/workspace/WorkspaceSessionComposer.tsx","workspace-attention-scroll min-h-0 flex-1 overflow-y-auto overscroll-contain","workspace-attention-scroll max-h-[min(35vh,280px)] overflow-y-auto overscroll-contain"]
     ]
+  },
+  "494": {
+    "reason": "Use the original above-selection clamping when no room remains above the line",
+    "edits": [
+      ["apps/desktop/src/components/workspace/WorkspaceAnnotations.tsx","colorTop: colorPosition.top,","colorTop: Math.max(12, firstRect.top - 44),",2],
+      ["apps/desktop/src/components/workspace/WorkspaceAnnotations.tsx","colorLeft: colorPosition.left,","colorLeft: Math.max(70, Math.min(window.innerWidth - 70, firstRect.left + firstRect.width / 2)) - 65,",2]
+    ],
+    "title": "a selection across paragraphs saves the DOM quote and leaves the top line uncovered"
   },
   "495": {
     "reason": "Use global text offsets where a node index is required for a multi-node quote",

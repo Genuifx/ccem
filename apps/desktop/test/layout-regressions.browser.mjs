@@ -257,9 +257,11 @@ test('the composer grows, wraps long input, keeps a new line and clears after se
   await paint(page);
   const layout = await editor.evaluate(el => ({
     height: el.clientHeight, width: el.clientWidth, fullWidth: el.scrollWidth, text: el.innerText,
+    horizontal: getComputedStyle(el).overflowX,
   }));
   assert.ok(layout.height > empty.height + 20);
   assert.ok(layout.fullWidth <= layout.width + 1, 'unbroken words wrap inside the editor');
+  assert.match(layout.horizontal, /^(hidden|clip)$/, 'a vertical draft never acquires a horizontal scrollbar');
   assert.match(layout.text, /\nfinal line/);
   await editor.press('Enter');
   await page.getByRole('status').getByText(/final line/).waitFor();
@@ -580,7 +582,12 @@ test('zoomed Markdown fits the transcript and wide code or tables scroll locally
   const item = page.getByRole('listitem').nth(9);
   await item.waitFor();
   await page.waitForFunction(() => document.documentElement.style.getPropertyValue('--ccem-app-zoom') === '1');
-  const initial = await item.evaluate(el => parseFloat(getComputedStyle(el).fontSize));
+  const typography = () => item.evaluate(el => ({
+    item: parseFloat(getComputedStyle(el).fontSize),
+    root: parseFloat(getComputedStyle(document.documentElement).fontSize),
+  }));
+  await page.evaluate(() => document.fonts.ready);
+  const initial = await typography();
   await page.keyboard.press('Control+Alt+Equal');
   await paint(page);
   const zoom = () => page.evaluate(() => Number(document.documentElement.style.getPropertyValue('--ccem-app-zoom')));
@@ -592,8 +599,14 @@ test('zoomed Markdown fits the transcript and wide code or tables scroll locally
     const after = await zoom();
     assert.ok(after > before, `each shortcut advances zoom, got ${before} to ${after}`);
   }
+  await page.waitForFunction(() => !document.documentElement.hasAttribute('data-zoom-transitioning'));
   await page.evaluate(() => document.fonts.ready);
   await paint(page);
+  const scaled = await typography();
+  const factor = await zoom();
+  assert.ok(factor > 1.25 && Math.abs(scaled.item / initial.item - factor) < 0.02
+    && Math.abs(scaled.root / initial.root - factor) < 0.02,
+  'zoom shortcut scales text through the production stylesheet ' + JSON.stringify({ initial, scaled, factor }));
   const zoomed = await item.evaluate(el => {
     const style = getComputedStyle(el);
     const context = document.createElement('canvas').getContext('2d');
@@ -608,11 +621,10 @@ test('zoomed Markdown fits the transcript and wide code or tables scroll locally
       }
     }
     return {
-      fontSize: parseFloat(style.fontSize), markerWidth: context.measureText('10. ').width,
+      markerWidth: context.measureText('10. ').width,
       gutter: left - clipLeft, numbered: style.listStyleType !== 'none',
     };
   });
-  assert.ok(zoomed.fontSize > initial * 1.25, 'zoom shortcut scales text through the production stylesheet');
   assert.ok(zoomed.numbered && zoomed.gutter >= zoomed.markerWidth, JSON.stringify(zoomed));
   assert.ok(await log.evaluate(el => el.scrollWidth <= el.clientWidth + 1), 'no transcript-wide scroll');
   for (const local of [page.locator('pre'), page.getByRole('table').locator('..')]) {
@@ -621,9 +633,19 @@ test('zoomed Markdown fits the transcript and wide code or tables scroll locally
   }
   const prose = page.getByRole('paragraph').last();
   assert.ok(await prose.evaluate(el => el.scrollWidth <= el.clientWidth + 1), 'unbroken text wraps');
+  const edge = await prose.evaluate(el => {
+    for (let box = el.parentElement; box; box = box.parentElement) {
+      if (!getComputedStyle(box).contain.includes('paint')) continue;
+      const clip = box.getBoundingClientRect();
+      const body = box.firstElementChild.getBoundingClientRect();
+      return Math.min(body.left - clip.left, clip.right - body.right);
+    }
+    return null;
+  });
+  assert.ok(edge === null || edge >= 2, 'paint containment must leave room for glyph overhang on both edges');
   await page.keyboard.press('ControlOrMeta+Digit0');
   await page.waitForFunction(({ el, initial }) => parseFloat(getComputedStyle(el).fontSize) === initial,
-    { el: await item.elementHandle(), initial });
+    { el: await item.elementHandle(), initial: initial.item });
   assert.equal(await page.evaluate(() => localStorage.getItem('ccem-zoom-level')), null);
 });
 
@@ -671,18 +693,64 @@ test('hover exposes the actions for one message and keeps them reachable', async
   }
 });
 
-test('a multi-node annotation keeps the selection clear and tracks its text while scrolling', async t => {
-  const page = await browser.open(t, 'layout-regressions?history', 650, 560);
-  const line = page.getByText('Round 86 ', { exact: false });
-  const start = await reachable(line.locator('strong'));
-  const end = await reachable(line.locator('em'));
+async function selectWords(page, first, last) {
+  const start = await reachable(first);
+  const end = await reachable(last);
   await page.mouse.move(start.x + 1, start.y + start.height / 2);
   await page.mouse.down();
   await page.mouse.move(end.x + end.width - 1, end.y + end.height / 2, { steps: 8 });
   await page.mouse.up();
   await paint(page);
+  return { start, end };
+}
+
+test('a selection across paragraphs saves the DOM quote and leaves the top line uncovered', async t => {
+  const page = await browser.open(t, 'layout-regressions?paragraphs', 600, 560);
+  const { start } = await selectWords(page, page.locator('strong'), page.locator('em'));
+  const selection = await page.evaluate(() => {
+    const selected = window.getSelection();
+    return { dom: selected.getRangeAt(0).toString(), display: selected.toString() };
+  });
+  assert.match(selection.dom, /First paragraph[\s\S]*Second paragraph/);
+  assert.notEqual(selection.display, selection.dom, 'the browser inserts paragraph boundaries');
+  const colors = await reachable(page.locator('[data-workspace-annotation-color-bubble]'));
+  assert.ok(colors.y >= start.y + start.height || colors.y + colors.height <= start.y
+    || colors.x + colors.width <= start.x || colors.x >= start.x + start.width,
+  'palette must not overlap a selection next to the top of the viewport');
+  await button(page, en.workspace.selectionAddToTask).click();
+  const quote = page.locator('[data-workspace-selection-action] p').first();
+  assert.equal(await quote.textContent(), selection.dom.trim(), 'the quote uses offsets in the DOM text');
+  await page.getByRole('textbox').fill('Crosses a paragraph boundary');
+  await page.getByRole('textbox').press('ControlOrMeta+Enter');
+  await paint(page);
+  assert.ok(await page.locator('[data-workspace-selection-highlight="saved"]').count() >= 2,
+    'both lines remain highlighted after saving');
+});
+
+test('an unsaved annotation follows its words when a pane narrows', async t => {
+  const page = await browser.open(t, 'layout-regressions?reflow', 680, 560);
+  const words = page.getByText('Selected words', { exact: true });
+  const { start } = await selectWords(page, words, words);
+  const highlight = page.locator('[data-workspace-selection-highlight="candidate"]').first();
+  await highlight.waitFor();
+  await page.setViewportSize({ width: 370, height: 560 });
+  await paint(page);
+  await paint(page);
+  const line = await words.boundingBox();
+  assert.ok(line.y > start.y + 12, 'the selected text wraps onto the next line');
+  const mark = await highlight.boundingBox();
+  assert.ok(mark && Math.abs(mark.x - line.x) < 5 && Math.abs(mark.y - line.y) < 6,
+    'candidate highlight follows reflowed text ' + JSON.stringify({ line, mark }));
+});
+
+test('a multi-node annotation keeps the selection clear and tracks its text while scrolling', async t => {
+  const page = await browser.open(t, 'layout-regressions?history', 650, 560);
+  const line = page.getByText('Round 86 ', { exact: false });
+  const { start, end } = await selectWords(page, line.locator('strong'), line.locator('em'));
   assert.equal(await page.locator('[data-workspace-annotation-color-bubble]').count(), 1,
     'the multi-node selection must produce one annotation palette');
+  assert.equal(await line.locator('strong').evaluate(el => getComputedStyle(el, '::selection').backgroundColor),
+    'rgba(0, 0, 0, 0)', 'the custom highlight suppresses the native selection background');
   const colors = await reachable(page.locator('[data-workspace-annotation-color-bubble]'));
   assert.ok(colors.y >= start.y + start.height || colors.y + colors.height <= start.y
     || colors.x + colors.width <= start.x || colors.x >= end.x + end.width,
@@ -692,6 +760,8 @@ test('a multi-node annotation keeps the selection clear and tracks its text whil
   const note = page.getByRole('textbox');
   await note.fill('Remember this');
   assert.ok(await note.evaluate(el => el.scrollHeight <= el.clientHeight + 1), 'short note has no scroll overflow');
+  assert.match(await note.evaluate(el => getComputedStyle(el).overflowX), /^(hidden|clip)$/,
+    'note editing keeps the horizontal scrollbar off even with fractional font metrics');
   await note.press('ControlOrMeta+Enter');
   const mark = page.locator('[data-workspace-selection-highlight="saved"]').first();
   await mark.waitFor();
