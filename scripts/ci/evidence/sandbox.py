@@ -120,6 +120,12 @@ def evaluate(src, file, title):
     else:
         args = ["node", "--test", "--test-reporter=tap", "--test-concurrency=1",
                 "--test-timeout=20000", "--test-name-pattern=" + pattern, rel]
+    status, output = isolated(src, args, pkg, setup)
+    scores = (vitest if file.endswith(".ts") else tap)(output, pattern)
+    return status, scores, failure_type(output) if not scores else "matched"
+
+
+def isolated(src, args, pkg=".", setup='set -eu; mkdir -p "$HOME"; cd "/repo/$1"; shift; '):
     name = "evidence-" + os.urandom(10).hex()
     mounts = [part for dep in DEPS if (ROOT / dep).is_dir()
               for part in ("-v", f"{ROOT / dep}:/repo/{dep}:ro")]
@@ -136,13 +142,12 @@ def evaluate(src, file, title):
             status = sp.run(cmd, timeout=45, stdout=fp, stderr=sp.STDOUT).returncode
         except sp.TimeoutExpired:
             sp.run(["docker", "rm", "-f", name], capture_output=True, timeout=15)
-            return 124, {}, "timeout"
+            return 124, "timeout"
         fp.seek(0)
         output = fp.read(2_000_000).decode(errors="replace")
     if status == 125:
         raise RuntimeError(output[:300])
-    scores = (vitest if file.endswith(".ts") else tap)(output, pattern)
-    return status, scores, failure_type(output) if not scores else "matched"
+    return status, output
 
 
 def compare(src, file, title, damage):

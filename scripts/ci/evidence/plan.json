@@ -1,6 +1,5 @@
 [
   {
-    "lane": "rust",
-    "os": "macos-latest"
+    "lane": "release"
   }
 ]

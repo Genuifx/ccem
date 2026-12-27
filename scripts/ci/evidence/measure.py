@@ -8,6 +8,8 @@ elif LANE == "clippy":
 elif LANE == "rust":
     from rust import run
     run()
+elif LANE == "release":
+    import releases
 else:
     raise ValueError(LANE)
 

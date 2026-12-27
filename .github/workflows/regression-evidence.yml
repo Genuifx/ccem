@@ -49,7 +49,7 @@ jobs:
         run: |
           pnpm install --frozen-lockfile
           pnpm --filter @ccem/core build
-      - if: startsWith(matrix.lane, 'pair-') || startsWith(matrix.lane, 'node-')
+      - if: startsWith(matrix.lane, 'pair-') || startsWith(matrix.lane, 'node-') || matrix.lane == 'release'
         run: docker pull node:22-bookworm
       - if: matrix.lane == 'clippy'
         uses: dtolnay/rust-toolchain@stable
