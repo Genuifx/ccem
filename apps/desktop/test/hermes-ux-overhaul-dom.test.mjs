@@ -145,10 +145,15 @@ test.before(async () => {
         builder.onResolve({ filter: /^@tauri-apps\/api\/core$/ }, () => ({ path: 'ipc', namespace: 'overhaul-stub' }));
         builder.onResolve({ filter: /^@tauri-apps\/plugin-shell$/ }, () => ({ path: 'shell', namespace: 'overhaul-stub' }));
         builder.onResolve({ filter: /^@\/lib\/nativeSurfaceOcclusion$/ }, () => ({ path: 'occlusion', namespace: 'overhaul-stub' }));
+        // The transcript and brand icons need a real browser; neither is under test here.
+        builder.onResolve({ filter: /^@\/components\/(workspace\/WorkspaceConversationDetail|history\/ModelIcon)$/ }, () => ({ path: 'transcript', namespace: 'overhaul-stub' }));
         builder.onResolve({ filter: /^@\/locales$/ }, () => ({ path: 'locale', namespace: 'overhaul-stub' }));
         builder.onLoad({ filter: /.*/, namespace: 'overhaul-stub' }, (args) => {
           if (args.path === 'ipc') {
             return { contents: 'export const invoke=(name,args)=>globalThis.__overhaulInvoke(name,args);', loader: 'js' };
+          }
+          if (args.path === 'transcript') {
+            return { contents: 'export const WorkspaceConversationDetail=()=>null; export const ModelIcon=()=>null;', loader: 'js' };
           }
           if (args.path === 'shell') {
             return { contents: 'export const open=async(url)=>globalThis.__overhaulOpenShell?.(url);', loader: 'js' };
@@ -373,17 +378,13 @@ test('paired userName, local folder picker, revision-preserving route update, an
   root = harness.mountPanel(mountPoint);
   await flush();
 
-  // Card summary displays paired userName and conversation model envName
-  const card = mountPoint.querySelector(`[data-hermes-connection="${source.accountRef}"]`);
-  assert.match(card.textContent, /王志腾/);
-  assert.match(card.textContent, /deepseek/);
-
-  // Open connection details drawer
+  // Connection details display the paired userName and the conversation model
   await click(mountPoint.querySelector(`[data-hermes-open="${source.accountRef}"]`));
   const drawer = document.querySelector(`[data-hermes-connection-details="${source.accountRef}"]`);
   assert.ok(drawer);
   assert.match(drawer.textContent, /权限已在其他位置更新/, 'raw snake_case error is localized');
   assert.match(drawer.textContent, /王志腾/);
+  assert.match(drawer.textContent, /deepseek/);
 
   // Edit active route workspace access using local folder picker while keeping generation=1
   const editAccessBtn = [...drawer.querySelectorAll('button')].find((b) => b.textContent.includes('设置工作区权限'));
@@ -632,17 +633,15 @@ test('bot identity surfaces real avatar, bot name, handle, 1-click chat entry li
   root = harness.mountPanel(mountPoint);
   await flush();
 
-  // List card shows hydrated bot name, raster avatar, and handle instead of generic platform label
+  // List card shows hydrated bot name, and raster avatar instead of generic platform label
   const feishuCard = mountPoint.querySelector(`[data-hermes-connection="${source.accountRef}"]`);
   assert.equal(feishuCard.querySelector('h4').textContent, '飞书产研值班管家');
   assert.equal(feishuCard.querySelector('[data-hermes-bot-avatar="feishu"] img.hermes-bot-avatar-img').getAttribute('src'), avatarPng);
-  assert.equal(feishuCard.querySelector('[data-hermes-bot-handle]').textContent, 'cli_a6b7c8d9e0');
 
-  // WeCom card rejects SVG data URL, falls back to platform icon, and shows real Bot ID
+  // WeCom card rejects SVG data URL, and falls back to the platform icon
   const wecomCard = mountPoint.querySelector('[data-hermes-connection="wecom-bot-account-02"]');
   assert.equal(wecomCard.querySelector('[data-hermes-bot-avatar]'), null);
   assert.ok(wecomCard.querySelector('[data-platform-icon="wecom"]'));
-  assert.equal(wecomCard.querySelector('[data-hermes-bot-handle]').textContent, 'aib_wecom_prod_88');
 
   // Open Feishu bot drawer: verify 1-click Open Bot button & inline rename
   await click(mountPoint.querySelector(`[data-hermes-open="${source.accountRef}"]`));

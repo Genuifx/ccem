@@ -1,4 +1,5 @@
 import { invoke } from '@tauri-apps/api/core';
+import type { ConversationMessageData } from '@/features/conversations/types';
 
 export interface CronHermesNotification {
   routeId: string;
@@ -100,6 +101,8 @@ export interface HermesConnection {
   platform: string;
   label: string;
   botProfile?: HermesBotProfile | null;
+  /** True when the avatar was chosen here instead of read from the platform. */
+  customAvatar?: boolean;
   configuredFields: string[];
   enabled: boolean;
   conversationModel?: { envName: string; model: string } | null;
@@ -182,6 +185,7 @@ export interface HermesActionPayloads {
   cancelInstall: undefined;
   removeRuntime: undefined;
   configureChannel: { platform: string; fields: Record<string, string>; accountRef?: string; label?: string };
+  setBotAvatar: { accountRef: string; avatarDataUrl: string | null };
   renameChannel: { accountRef: string; label: string };
   configureConversation: { accountRef: string; modelEnv: string };
   configureTools: { accountRef: string; toolsMode: 'native' | 'ccem' };
@@ -212,6 +216,50 @@ export function performHermesAction<A extends HermesAction>(
   payload?: HermesActionPayloads[A],
 ): Promise<HermesStatus> {
   return invoke<HermesStatus>('hermes_action', { action, ...(payload ? { payload } : {}) });
+}
+
+interface HermesSessionBase {
+  id: string;
+  accountRef: string;
+  title: string | null;
+  updatedAt: number;
+}
+
+/** A conversation held with the bot inside the chat app. */
+export interface HermesChatSession extends HermesSessionBase {
+  kind: 'chat';
+  routeId: string;
+  generation: number;
+  preview: string | null;
+  model: string | null;
+  messageCount: number;
+  userName?: string | null;
+  userId: string;
+  chatType: string;
+}
+
+/** A CCEM session the bot was handed (`bound`) or has sent instructions to. */
+export interface HermesTaskSession extends HermesSessionBase {
+  kind: 'task';
+  bound: boolean;
+  /** False once CCEM no longer has the session. */
+  available: boolean;
+  status: string | null;
+  provider: 'claude' | 'codex' | 'agy' | null;
+  providerSessionId: string | null;
+  codexIsolated: boolean | null;
+  projectDir: string | null;
+  envName: string | null;
+}
+
+export type HermesBotSession = HermesChatSession | HermesTaskSession;
+
+export function getHermesSessions(): Promise<HermesBotSession[]> {
+  return invoke('hermes_sessions');
+}
+
+export function getHermesChatMessages(routeId: string, generation: number, sessionId: string): Promise<ConversationMessageData[]> {
+  return invoke('hermes_chat_messages', { routeId, generation, sessionId });
 }
 
 export function openDirectoryDialog(): Promise<string | null> {
