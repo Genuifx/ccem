@@ -1,11 +1,10 @@
 [
   {
-    "lane": "node-0",
-    "ids": "75,161,246,275,294,483,536,590"
+    "lane": "windows",
+    "os": "windows-latest"
   },
   {
-    "lane": "node-1",
-    "ids": "160,235,256,287,472,527,571"
+    "lane": "clippy"
   },
   {
     "lane": "browser-0",

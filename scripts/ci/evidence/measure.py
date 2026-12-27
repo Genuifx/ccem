@@ -5,6 +5,8 @@ if LANE.startswith("pair-"):
     run()
 elif LANE == "clippy":
     import excerpts
+elif LANE == "windows":
+    import windows
 elif LANE == "rust":
     from rust import run
     run()

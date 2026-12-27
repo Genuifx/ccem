@@ -61,8 +61,8 @@ jobs:
         run: pnpm --filter @ccem/desktop exec playwright install --with-deps chromium
       - if: matrix.lane == 'browser-0'
         working-directory: apps/desktop
-        run: node ../../scripts/ci/evidence/zoom.mjs
-      - if: matrix.lane == 'rust'
+        run: for attempt in {1..4}; do node ../../scripts/ci/evidence/zoom.mjs || exit 1; done
+      - if: matrix.lane == 'rust' || matrix.lane == 'windows'
         uses: dtolnay/rust-toolchain@stable
       - if: matrix.lane == 'rust'
         uses: Swatinem/rust-cache@v2
@@ -77,7 +77,7 @@ jobs:
       - name: Run paired checks
         env:
           GITHUB_TOKEN: ${{ matrix.lane == 'audit' && github.token || '' }}
-        run: python3 -B scripts/ci/evidence/measure.py
+        run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} -X utf8 -B scripts/ci/evidence/measure.py
       - name: Save comparisons
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v4

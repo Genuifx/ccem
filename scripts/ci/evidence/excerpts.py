@@ -1,11 +1,12 @@
 """Apply the same small compiler harness to the actual two revisions of each Rust fragment."""
 import json
+import os
 import re
 from subprocess import run
-from evidence import BY_HASH, CASES, OUT, git, record, digest
+from evidence import BY_HASH, CASES, OUT, ROOT, git, record, digest
 
 
-def pair(commit, file, extract, pattern, why, windows=False):
+def pair(commit, file, extract, pattern, why, windows=False, extra=()):
     i = BY_HASH[commit]
     path = "apps/desktop/src-tauri/src/" + file + ".rs"
     repo_rev = CASES[i]["commit"]
@@ -18,8 +19,9 @@ def pair(commit, file, extract, pattern, why, windows=False):
         hashes.append(digest(source.read_bytes()))
         result = run(["clippy-driver", "--edition=2021", "--crate-name", "probe",
                       "--crate-type", "lib", "--emit=metadata", "--out-dir", str(OUT),
-                      "-D", "warnings", "--error-format=json", *flags, str(source)],
-                     capture_output=True, text=True, timeout=30)
+                      "-D", "warnings", "--error-format=json", *flags, *extra, str(source)],
+                     capture_output=True, text=True, timeout=30,
+                     env={**os.environ, "CLIPPY_CONF_DIR": str(ROOT / "apps/desktop/src-tauri")} if extra else None)
         messages = [json.loads(line) for line in result.stderr.splitlines() if line.startswith("{")]
         diagnostics.append([(msg.get("code") or {}).get("code", "") for msg in messages
                             if msg.get("level") == "error" and msg.get("code")])
@@ -72,3 +74,57 @@ def flags(s):
     enum='mod cef{pub mod sys{#[allow(non_camel_case_types)]'+line(bindings,'pub struct cef_event_flags_t(')+'impl cef_event_flags_t {\n'+line(bindings,'pub const EVENTFLAG_SHIFT_DOWN:')+' }}}'
     return enum+'\n'+line(s,'const MODIFIER_SHIFT:')+'\nfn assert_abi(){\n'+grab(s,r'assert_eq!\(\s*MODIFIER_SHIFT,\s*cef::sys::cef_event_flags_t::EVENTFLAG_SHIFT_DOWN.0.*?\);')+'\n}'
 pair('98560856','browser/login/cef/surface/host_shortcut',flags,'E0308','mismatched CEF Windows modifier ABI type',True)
+
+
+def unix_test(s):
+    test = grab(s, r'^    (?:#\[cfg\(unix\)\]\n    )?#\[test\]\n    fn install_key_unix_permissions_are_restricted.*?^    \}')
+    # Only the platform gate and import are relevant. Omit all key handling.
+    prefix = test.split("let dir =")[0].replace("#[test]", "")
+    return prefix + line(test, "use std::os::unix::fs::PermissionsExt;") + "\n}"
+
+
+pair('aa7a13d4', 'crypto', unix_test, 'E0433', 'Unix-only PermissionsExt import in a Windows test', True)
+
+# Exercise production clippy.toml against the real URL-read expression. Supply
+# just the Rust path and type signature needed to resolve the disallowed method.
+tauri = OUT / "libtauri.rlib"
+run(["rustc", "--crate-name", "tauri", "--crate-type=rlib", "-o", str(tauri), "-"],
+    input=b"pub struct Webview; impl Webview {pub fn url(&self)->Result<String,String>{unimplemented!()}}",
+    check=True, timeout=30)
+pair("2eeff9a2", "browser", lambda s: """
+struct Session { current_url: Option<String> }
+fn before(webview: &tauri::Webview, session: &Session) -> Option<String> {
+    let _ = (webview, session);
+""" + line(s, "let before_url =") + "\n std::hint::black_box(before_url)\n}",
+     "clippy::disallowed_methods", "synchronous Tauri webview URL read",
+     extra=["--extern", f"tauri={tauri}"])
+
+
+def shell_exit():
+    # Exercise the historical test with an actual bash exit 126 from a non-executable command.
+    i = 326
+    target = OUT / "ccem-missing-session-client"
+    target.write_text("#!/bin/sh\n")
+    target.chmod(0o600)
+    code = run(["bash", "--noprofile", "--norc", "-c", '"$1"', "bash", target],
+               capture_output=True, timeout=5).returncode
+    assert code == 126
+    path = "apps/desktop/src-tauri/src/tmux.rs"
+    statuses, signals, bodies = [], [], []
+    for parent in (False, True):
+        rev = CASES[i]["commit"] + ("^" if parent else "")
+        src = git("show", rev + ":" + path).decode()
+        assertion = grab(src, r'assert!\(\s*error\.contains\("exit code 12[67]"\).*?"unexpected error: \{error\}"\s*\);')
+        sample = '#[test] fn shell_exit() { let error = "session_command_exited: exit code %d";\n%s\n}' % (code, assertion)
+        bodies.append(digest(sample.encode()))
+        exe = OUT / "shell-test"
+        run(["rustc", "--edition=2021", "--test", "-o", exe, "-"], input=sample.encode(), check=True, timeout=30)
+        result = run([exe], capture_output=True, timeout=10, text=True)
+        statuses.append(result.returncode)
+        signals.append("unexpected error: session_command_exited: exit code 126" in result.stdout
+                       if parent else "test shell_exit ... ok" in result.stdout)
+    record(i, "shell-test-revision", "shell_exit", *statuses, all(signals) and bodies[0] != bodies[1],
+           path=path, body=bodies, shell_code=code, tested=signals[0], assertion=signals[1])
+
+
+shell_exit()
