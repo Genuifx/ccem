@@ -1,0 +1,68 @@
+name: Regression evidence
+
+on:
+  push:
+    branches: ['codex/ci-regression-guards']
+    paths:
+      - 'scripts/ci/evidence/**'
+      - '.github/workflows/regression-evidence.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  plan:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      jobs: ${{ steps.plan.outputs.jobs }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - id: plan
+        run: echo "jobs=$(jq -c . scripts/ci/evidence/plan.json)" >> "$GITHUB_OUTPUT"
+
+  measure:
+    name: Measure ${{ matrix.lane }}
+    needs: plan
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.jobs) }}
+    runs-on: ${{ matrix.os || 'ubuntu-24.04' }}
+    timeout-minutes: 75
+    env:
+      LANE: ${{ matrix.lane }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+      - if: matrix.lane != 'clippy'
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm --filter @ccem/core build
+      - if: startsWith(matrix.lane, 'pair-') || startsWith(matrix.lane, 'node-')
+        run: docker pull node:22-bookworm
+      - if: matrix.lane == 'clippy'
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+          targets: x86_64-pc-windows-msvc
+      - name: Run paired checks
+        run: python3 -B scripts/ci/evidence/measure.py
+      - name: Save comparisons
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: regression-${{ matrix.lane }}-${{ github.run_attempt }}
+          path: evidence-output/
+          if-no-files-found: error
+          retention-days: 60

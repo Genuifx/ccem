@@ -3,6 +3,11 @@ name: CI
 on:
   push:
     branches: [main, refactor, 'codex/**']
+    # The isolated evidence workflow has its own runners. Do not rebuild
+    # all three installers on every audit-only experiment. PRs still run CI.
+    paths-ignore:
+      - 'scripts/ci/evidence/**'
+      - '.github/workflows/regression-evidence.yml'
   pull_request:
     branches: [main]
 
