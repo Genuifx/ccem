@@ -48,7 +48,7 @@ def replay(commit, reason, callback, error, kind="release-input"):
     rev = CASES[i]["commit"]
     statuses, hashes, notes = [], [], []
     for ref in (rev, rev + "^"):
-        with tempfile.TemporaryDirectory(dir=root) as work:
+        with tempfile.TemporaryDirectory(dir=root / "apps/desktop" if i == 384 else root) as work:
             dest = Path(work)
             cmd, env = callback(dest, ref)
             probe = dest / (cmd[-1] if "--test" in cmd else cmd[1])
@@ -171,9 +171,29 @@ def desktop_script(dest,rev,script,pattern):
 for commit,script,pattern,error,why in [
 ('a20e78e9','cef-macos-bundle-staging','both Cargo build-dir',r'expected exactly one|found 0','nested Cargo 1.100 OUT_DIR missed during release staging'),
 ('1f15cacc','dev-host-config','supports Cargo 1.100',r'OUT_DIR|Could not find.*cef|missing.*[Cc][Ee][Ff]','nested Cargo 1.100 OUT_DIR missed by dev launcher'),
-('a3475d97','updater-replacement-smoke-platform-runner','canonicalizes the exact',r'not protected','ACL owner and SYSTEM SID order changed'),
-('1b3c3b3f','legacy-unsigned-release-inventory','native Tauri updater before cleanup',r'not a regular file|ENOENT.*updater|updater.*not exist|updater.*missing','temporary updater deleted before inspection')]:
+('a3475d97','updater-replacement-smoke-platform-runner','canonicalizes the exact',r'not protected','ACL owner and SYSTEM SID order changed')]:
     replay(commit,script+': '+why,lambda d,r:desktop_script(d,r,script,pattern),error)
+
+
+def updater_lifetime(dest, rev):
+    """Use the current deterministic lifetime assertion and both original return statements."""
+    file = "apps/desktop/scripts/verify-legacy-release-inventory.mjs"
+    check = "apps/desktop/test/legacy-unsigned-release-inventory.test.mjs"
+    archive(dest, "HEAD", "apps/desktop/scripts", "apps/desktop/package.json",
+            "apps/desktop/src-tauri/tauri.conf.json", "apps/desktop/third-party/cef", check)
+    if rev.endswith("^"):
+        diff = git("diff", "-U0", rev, rev[:-1], "--", file).decode().splitlines()
+        old, new = ([line[1:] for line in diff if line.startswith(sign + " ")] for sign in "-+")
+        assert old == ["    return inspectLegacyMacApp("] * 2
+        assert new == ["    return await inspectLegacyMacApp("] * 2
+        source = (dest / file).read_text()
+        assert source.count(new[0]) == 2
+        place(dest / file, source.replace(new[0], old[0]))
+    return test(check, "native Tauri updater before cleanup"), {}
+
+
+replay("1b3c3b3f", "Inspect the native macOS updater before cleanup", updater_lifetime,
+       "updater cleanup started before signature verification", "release-reverse")
 
 def schemas(dest, rev):
     script = "apps/desktop/test/tauri-ipc-isolation.test.mjs"

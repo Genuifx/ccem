@@ -9,7 +9,7 @@ at('4acce471',gui,t,'resolve_ccem_path','return Some("ccem".into());')
 expr('bab931dd',gui,t,'if stdout.is_empty() { &stderr } else { &stdout }','&stdout')
 at('932085d5',config,'lib','resolve_effective_perm_mode','return perm_mode.unwrap_or_else(|| "dev".into());')
 at('3c30ff81',config,'config','get_default_working_dir','return None;')
-at('b6e2c84a',config,'config','inject_ai_env','return;')
+remove('b6e2c84a',config,'skills','config::inject_ai_env(&mut cmd);')
 edit('4dc1ccd2','iterm_arrangement_accepts_wire_layouts_and_sends_named_move_arguments',t,'    let output = Command::new("osascript")\n        .arg("-e")\n        .arg(&script)\n        .output()\n        .map_err(|e| format!("Failed to arrange iTerm2 sessions: {}", e))?;',
      '''    let script = if #FAULT# { script.replace("session: ", "").replace("destination: ", "").replace("vertical: true", "vertical=True").replace("before: false", "before=False") } else { script };
     let output = Command::new("osascript")
@@ -50,8 +50,14 @@ expr('8c98dec1','target_parsing_uses_window_index_not_renamable_window_name',m,'
 expr('c0096f9a',gui,m,"line.split('|')","line.split('\\t')")
 
 edit('7ee28575',config,'config','let raw: RawCcemConfig = serde_json::from_value(original_value.clone())',
-     '''if #FAULT# && original_value.get("registries").is_none() {
-        return Err("Failed to parse config: missing field registries".into());
+     '''if #FAULT# {
+        #[derive(serde::Deserialize)]
+        struct RequiredRegistries {
+            #[serde(rename = "registries")]
+            _registries: HashMap<String, RawEnvConfig>,
+        }
+        serde_json::from_value::<RequiredRegistries>(original_value.clone())
+            .map_err(|error| error.to_string())?;
     }
     let raw: RawCcemConfig = serde_json::from_value(original_value.clone())''')
 quoted='test_working_dir_shell_metacharacters_are_quoted_inert_across_builders'
@@ -116,7 +122,8 @@ edit(*case(152), 'format!(\n        r#"你是企业微信机器人普通用户�
      'let policy = if #FAULT# { "" } else { policy }; format!(\n        r#"你是企业微信机器人普通用户准入审核器')
 edit(*case(155), 'if pending_handoff_terminal.is_some()\n                    && self.current_record',
      'if !#FAULT# && pending_handoff_terminal.is_some()\n                    && self.current_record')
-expr(*case(159), 'version.parsed > best_version.parsed', 'index < *best_index')
+expr(*case(159, test="highest_versioned_binary_compares_prerelease_components"),
+     'version.parsed > best_version.parsed', 'index < *best_index')
 at(*case(168, test="launch_healthcheck_captures_exited_pane_and_cleans_session"),
    'verify_target_survived_launch', 'return self.inspect_target(target);')
 # The original scanner had neither a visited-directory nor a file identity check.

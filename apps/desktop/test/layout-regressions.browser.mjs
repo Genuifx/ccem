@@ -141,6 +141,119 @@ test('the desktop pet keeps its visual size and only its body starts a drag', as
   assert.deepEqual(await actions(), ['drag'], 'pressing the body starts one native drag');
 });
 
+test('each session shows its own permission mode independently of the global default', async t => {
+  const page = await browser.open(t, 'management-layout?sessions', 1280, 680);
+  const rows = page.getByTestId('session-card');
+  await rows.first().waitFor();
+  for (const mode of ['readonly', 'safe']) {
+    const row = rows.filter({ hasText: mode + '-repo' });
+    assert.ok(await row.getByText(mode, { exact: true }).isVisible(), 'missing session mode ' + mode);
+  }
+});
+
+test('the session close confirmation adapts to light glass and cancel leaves the session running', async t => {
+  const page = await browser.open(t, 'management-layout?sessions', 1280, 680);
+  const rows = page.getByTestId('session-card');
+  await rows.first().getByRole('button').last().click();
+  const terminate = button(page, zh.sessions.terminate);
+  await reachable(terminate);
+  // Light glass uses less red overlay than dark glass. Measure the rendered
+  // color rather than depending on a particular CSS class or palette.
+  const alpha = () => terminate.evaluate(async el => {
+    await Promise.all(el.getAnimations().map(animation => animation.finished));
+    const ctx = document.createElement('canvas').getContext('2d');
+    ctx.fillStyle = getComputedStyle(el).backgroundColor;
+    ctx.fillRect(0, 0, 1, 1);
+    return ctx.getImageData(0, 0, 1, 1).data[3];
+  });
+  const dark = await alpha();
+  await page.evaluate(() => document.documentElement.classList.add('light'));
+  await paint(page);
+  const light = await alpha();
+  assert.ok(light > 0 && light < dark, 'confirmation background must adapt to light mode');
+  await button(page, zh.common.cancel).click();
+  await terminate.waitFor({ state: 'hidden' });
+  assert.equal(await page.locator('output').innerText(), '0 launches, closed none');
+});
+
+test('the sessions toolbar keeps single launch available when narrowing the window', async t => {
+  const page = await browser.open(t, 'management-layout?sessions', 1440, 680);
+  const multiple = button(page, zh.sessions.multiLaunch);
+  await reachable(multiple);
+  await page.setViewportSize({ width: 880, height: 680 });
+  await paint(page);
+  assert.equal(await multiple.isVisible(), false, 'multi-launch must yield to the main action at 880px');
+  const launch = page.getByTitle(zh.sessions.newSession, { exact: true });
+  await reachable(launch);
+  await launch.click();
+  assert.equal(await page.locator('output').innerText(), '1 launches, closed none');
+});
+
+test('cron tasks and recent runs share a wide window and stack on a narrow one', async t => {
+  const page = await browser.open(t, 'management-layout', 1440, 820);
+  const task = page.getByRole('button').filter({ hasText: 'Daily report' });
+  const runs = page.getByRole('heading', { name: zh.cron.recentRuns });
+  const main = await reachable(task);
+  const aside = await reachable(runs);
+  assert.ok(aside.x >= main.x + main.width && aside.y < main.y + main.height,
+    'on large screens recent runs belong beside the task list');
+  await page.setViewportSize({ width: 720, height: 820 });
+  await paint(page);
+  const stacked = await reachable(task);
+  assert.ok((await reachable(runs)).y >= stacked.y + stacked.height);
+  await task.click();
+  const prompt = page.getByText('Summarize this week', { exact: true });
+  await waitForPopup(page, prompt);
+  await reachable(prompt);
+  assert.equal(await task.getAttribute('aria-expanded'), 'true');
+});
+
+test('a completed run updates cron history without fading the existing task again', async t => {
+  const page = await browser.open(t, 'management-layout', 1440, 820);
+  const task = page.getByRole('button').filter({ hasText: 'Daily report' });
+  await reachable(task);
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await paint(page);
+  // Record even a short first frame of a second entrance animation.
+  await task.evaluate(button => {
+    const card = button.parentElement;
+    const observer = new MutationObserver(changes => {
+      for (const change of changes) {
+        if ([change.oldValue, card.style.cssText].some(value => /opacity:\s*0\./.test(value))) {
+          window.faded = true;
+        }
+      }
+    });
+    observer.observe(card, { attributes: true, attributeFilter: ['style'], attributeOldValue: true });
+    window.finishReport();
+  });
+  await task.getByText(zh.cron.statusSuccess, { exact: true }).waitFor();
+  await paint(page);
+  assert.equal(await page.evaluate(() => Boolean(window.faded)), false, 'refresh must keep existing tasks opaque');
+  await reachable(task);
+});
+
+test('router profiles sit beside default bindings on wide windows and remain editable after resize', async t => {
+  const page = await browser.open(t, 'management-layout?router', 1440, 900);
+  const defaults = page.getByText(zh.settings.routerDefaultBindingsDesc, { exact: true });
+  const profiles = page.getByText(zh.settings.routerProfilesHint, { exact: true });
+  const left = await reachable(defaults);
+  const right = await reachable(profiles);
+  assert.ok(right.x >= left.x + left.width && Math.abs(right.y - left.y) < 24,
+    'saved profiles and the current bindings should both be visible at the top');
+  await page.setViewportSize({ width: 720, height: 900 });
+  await paint(page);
+  assert.ok((await profiles.boundingBox()).y > (await defaults.boundingBox()).y + left.height);
+  const create = button(page, zh.environments.routerFromTemplate);
+  await create.scrollIntoViewIfNeeded();
+  await reachable(create);
+  await create.click();
+  await page.getByRole('dialog', { name: zh.router.templateTitle }).waitFor();
+  await page.keyboard.press('Escape');
+  await page.getByRole('dialog').waitFor({ state: 'hidden' });
+  await reachable(create);
+});
+
 test('active temporary tasks scroll with the other project rows and remain selectable', async t => {
   const page = await browser.open(t, 'project-tree-collapse?temporary', 940, 390);
   const list = page.locator(viewport).filter({ hasText: 'Project 0' });
@@ -581,6 +694,11 @@ test('external actions stay open across the hover gap and dismiss on exit or Esc
   const handoff = menu.getByRole('menuitem', { name: zh.workspace.hermesHandoffTitle });
   const point = await reachable(trigger);
   const launcher = await trigger.elementHandle();
+  const hover = await launcher.evaluateHandle(el => {
+    const state = { interrupted: false };
+    el.addEventListener('pointerleave', () => { state.interrupted = true; }, { once: true });
+    return state;
+  });
   // A locator hover can retry when opening the menu itself intercepts the
   // pointer. Move once, as a user would, and observe the resulting hit target.
   await page.mouse.move(point.x + point.width / 2, point.y + point.height / 2);
@@ -590,6 +708,8 @@ test('external actions stay open across the hover gap and dismiss on exit or Esc
   await page.clock.fastForward(1000);
   await paint(page);
   assert.ok(await handoff.isVisible(), 'hover must not dismiss the menu under the pointer');
+  assert.equal((await hover.jsonValue()).interrupted, false, 'opening the menu must not interrupt hover');
+  assert.equal(await trigger.count(), 1, 'hover must leave the launcher in the accessibility tree');
   assert.ok(await launcher.evaluate(el => {
     const { x, y, width, height } = el.getBoundingClientRect();
     return el.contains(document.elementFromPoint(x + width / 2, y + height / 2));
@@ -607,6 +727,10 @@ test('external actions stay open across the hover gap and dismiss on exit or Esc
   await trigger.hover();
   await handoff.waitFor();
   await page.keyboard.press('Escape');
+  await paint(page);
+  await page.clock.fastForward(1000);
+  await paint(page);
+  assert.equal(await launcher.getAttribute('aria-expanded'), 'false', 'Escape must keep the menu closed');
   await menu.waitFor({ state: 'hidden' });
 });
 

@@ -10,7 +10,7 @@ from aggregate import ATTEMPT, CASES, MINIMUM, RUN, SHA, collect, credited, dete
 SAMPLE = dict(id=55, commit=CASES[55]["commit"], parent="b" * 40, lane="pair-0",
               head=SHA, run=RUN, attempt=ATTEMPT, method="parent", check="behavior",
               control=0, negative=1, caught=True, base=CASES[55]["commit"], paths=["impl.ts"],
-              head_control=0, head_tests={"behavior": "pass"}, head_test_sha256="d" * 64,
+              head_control=0, head_tests={"behavior": "pass"}, head_test_sha256="d" * 64, detector="head-call",
               test_sha256="c" * 64, positive={"behavior": "pass"}, diagnostic={"behavior": "assert:ok"})
 
 
@@ -36,6 +36,7 @@ class HistoricalRateTests(unittest.TestCase):
                        dict(positive={"behavior": "SKIP"}), dict(diagnostic={"behavior": "TypeError"}),
                        dict(diagnostic={"other": "assert:ok"}), dict(paths=[]), dict(test_sha256=""),
                        dict(base=SAMPLE["parent"]), dict(caught=False), dict(head_control=1),
+                       dict(detector=None), dict(detector="head-file"),
                        dict(head_tests={}), dict(head_tests={"other": "pass"})):
             with self.subTest(change=change):
                 self.assertFalse(detected({**SAMPLE, **change}))
@@ -54,6 +55,14 @@ class HistoricalRateTests(unittest.TestCase):
         self.assertTrue(detected(excerpt))
         self.assertFalse(detected(dict(excerpt, diagnostics=[[], ["unrelated"]])))
         self.assertFalse(detected(dict(excerpt, body=["e" * 64] * 2)))
+
+    def test_an_unrelated_advisory_in_the_same_package_is_not_the_historical_failure(self):
+        old = dict(versions={"fast-uri": ["3.1.2"]}, blocked=[["fast-uri", "GHSA-V2HH-GCRM-F6HX"]])
+        new = dict(versions={"fast-uri": ["3.1.7"]}, blocked=[])
+        row = dict(SAMPLE, id=305, method="dependency-audit", base=SHA, fixed=new, parent_audit=old)
+        self.assertTrue(detected(row))
+        old["blocked"] = [["fast-uri", "GHSA-5JGF-P345-68V8"]]
+        self.assertFalse(detected(row))
 
     def test_require_one_result_from_this_attempt_per_case(self):
         history = (SAMPLE["commit"] + " " + SAMPLE["parent"]).encode()

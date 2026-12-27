@@ -1,8 +1,9 @@
 """A fixed test on a post-fix tree and on the same tree with production blobs from the parent."""
 from pathlib import Path
 import os
+import subprocess
 import tempfile
-from evidence import CASES, SHA, digest, record
+from evidence import CASES, HERE, ROOT, SHA, digest, record
 from sandbox import DEPS, tree, export, production, compare, evaluate
 
 
@@ -29,6 +30,17 @@ def materialize(root, files):
     for dep in DEPS:
         (root / dep).mkdir(parents=True, exist_ok=True)
     return root
+
+
+def install_detector(src, file, title):
+    head = (ROOT / file).read_bytes()
+    target = src / file
+    if target.read_bytes() != head:
+        candidate = subprocess.check_output([
+            "node", "--max-old-space-size=256", HERE / "current-test.mjs", ROOT / file, target, title
+        ], timeout=20)
+        target.write_bytes(candidate)
+    return target.read_bytes(), digest(head)
 
 
 def run():
@@ -59,19 +71,23 @@ def run():
                 broken.pop(path, None)
         with tempfile.TemporaryDirectory() as tmp:
             src = materialize(Path(tmp) / "fixed", sources)
-            good, bad, hit, details = compare(src, file, title,
-                lambda: materialize(Path(tmp) / "parent", broken))
-            # A historical assertion may have moved or been deleted. It also
-            # has to run successfully on this head to count as a live guard.
+            detector, checksum = install_detector(src, file, title)
+
+            def negative():
+                dest = materialize(Path(tmp) / "parent", broken)
+                (dest / file).write_bytes(detector)
+                return dest
+
+            good, bad, hit, details = compare(src, file, title, negative)
+            # The same assertion must also run successfully on this head.
             if base == SHA:
                 code, live = good, details["positive"]
-                checksum = details["test_sha256"]
             else:
                 head = materialize(Path(tmp) / "head", current)
-                checksum = digest((head / file).read_bytes())
                 code, live, _ = evaluate(head, file, title)
             hit = hit and code == 0 and any(
                 value.startswith("assert:") and live.get(name) == "pass"
                 for name, value in details["diagnostic"].items())
-            details.update(head_control=code, head_test_sha256=checksum, head_tests=live)
+            details.update(head_control=code, head_test_sha256=checksum, head_tests=live,
+                           detector="head-file" if checksum == digest(detector) else "head-call")
         record(i, method, title, good, bad, hit, base=base, path=file, paths=changed, **details)

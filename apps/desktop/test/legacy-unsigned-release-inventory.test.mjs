@@ -452,6 +452,19 @@ test('legacy macOS verifier inspects the native Tauri updater before cleanup', {
   ], { encoding: 'utf8' });
   assert.equal(archived.status, 0, archived.stderr);
   const verifiedApps = [];
+  // A missing await races recursive removal against the first file read.
+  // Observe the order directly. On a premature request defer actual removal
+  // until teardown so the assertion is independent of filesystem scheduling.
+  const remove = fsp.rm;
+  let premature = false;
+  t.mock.method(fsp, 'rm', async (dir, options) => {
+    if (path.basename(dir).startsWith('ccem-legacy-updater-') && verifiedApps.length < 2) {
+      premature = true;
+      t.after(() => remove(dir, options));
+      return;
+    }
+    return remove(dir, options);
+  });
   await assert.doesNotReject(() => inspectLegacyMacRelease(options, {
     ...operations,
     inspectUpdater: undefined,
@@ -460,6 +473,7 @@ test('legacy macOS verifier inspects the native Tauri updater before cleanup', {
       return { verification: LEGACY_MAC_SIGNATURE_VERIFICATION };
     },
   }));
+  assert.equal(premature, false, 'updater cleanup started before signature verification');
   assert.equal(verifiedApps.length, 2);
   assert.notEqual(verifiedApps[0], verifiedApps[1]);
   await assert.rejects(fsp.stat(verifiedApps[1]), { code: 'ENOENT' });

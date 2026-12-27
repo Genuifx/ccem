@@ -1,4 +1,14 @@
 {
+  "13": {
+    "reason": "Read the global permission mode in every session row as the list did before the audit",
+    "edits": [
+      ["apps/desktop/src/components/sessions/SessionList.tsx","import type { Session } from '@/store';","import { useAppStore, type Session } from '@/store';"],
+      ["apps/desktop/src/components/sessions/SessionList.tsx","const { t } = useLocale();","const { t } = useLocale();\n  const { permissionMode } = useAppStore();"],
+      ["apps/desktop/src/components/sessions/SessionList.tsx","{session.permMode}","{permissionMode}",2]
+    ],
+    "title": "each session shows its own permission mode independently of the global default",
+    "file": "apps/desktop/test/layout-regressions.browser.mjs"
+  },
   "19": {
     "reason": "Drop the Tailwind chart palette",
     "edits": [
@@ -112,6 +122,14 @@
       ["apps/desktop/src/components/trigger-popover.tsx","const path = kind === 'skill' ? getSuggestionPath(suggestion) : null","const path = null"]
     ]
   },
+  "173": {
+    "reason": "Leave multi-launch visible at the 880px minimum window width",
+    "edits": [
+      ["apps/desktop/src/components/sessions/SessionsPageActions.tsx","hidden xl:flex rounded-full border","flex rounded-full border"]
+    ],
+    "title": "the sessions toolbar keeps single launch available when narrowing the window",
+    "file": "apps/desktop/test/layout-regressions.browser.mjs"
+  },
   "174": {
     "reason": "Restore intrinsic minimum width and remove the overflow region on the status row",
     "edits": [
@@ -214,6 +232,14 @@
       ["apps/desktop/tailwind.config.js","plugins: [tailwindcssAnimate],","plugins: [],"]
     ]
   },
+  "276": {
+    "reason": "Replay the entrance transition on all existing tasks when new runs arrive",
+    "edits": [
+      ["apps/desktop/src/pages/CronTasks.tsx","return !seenCronMotionTargetsRef.current.has(key);","return true;"]
+    ],
+    "title": "a completed run updates cron history without fading the existing task again",
+    "file": "apps/desktop/test/layout-regressions.browser.mjs"
+  },
   "280": {
     "reason": "Restore the always-visible enable switch on grid cards",
     "edits": [
@@ -231,6 +257,14 @@
     "edits": [
       ["apps/desktop/src/components/workspace/WorkspaceReviewPopover.tsx","onInteractOutside={handleInteractOutside}",""]
     ]
+  },
+  "291": {
+    "reason": "Keep the single column cron timeline at desktop widths",
+    "edits": [
+      ["apps/desktop/src/pages/CronTasks.tsx","grid-cols-1 lg:grid-cols-[minmax(0,1.45fr)_minmax(280px,0.95fr)] xl:grid-cols-[minmax(0,1.55fr)_minmax(300px,0.9fr)] 2xl:grid-cols-[minmax(0,1.65fr)_minmax(320px,0.85fr)]","grid-cols-1"]
+    ],
+    "title": "cron tasks and recent runs share a wide window and stack on a narrow one",
+    "file": "apps/desktop/test/layout-regressions.browser.mjs"
   },
   "299": {
     "reason": "Restore the auto-growing editor's 70dvh fallback instead of honoring maxHeight",
@@ -272,6 +306,14 @@
     "edits": [
       ["apps/desktop/src/components/workspace/ContextWindowIndicator.tsx","if (next) {\n      setOpen(true);","if (next) {\n      return;"]
     ]
+  },
+  "338": {
+    "reason": "Place saved routing profiles below bindings even on a wide display",
+    "edits": [
+      ["apps/desktop/src/components/EnvironmentsRouterRules.tsx","grid items-start gap-x-6 gap-y-5 xl:grid-cols-[minmax(0,2fr)_minmax(320px,1fr)]","space-y-5"]
+    ],
+    "title": "router profiles sit beside default bindings on wide windows and remain editable after resize",
+    "file": "apps/desktop/test/layout-regressions.browser.mjs"
   },
   "350": {
     "reason": "Read the displayed selection with its synthetic paragraph boundary instead of the raw DOM quote",
@@ -417,6 +459,14 @@
     "edits": [
       ["apps/desktop/src/components/workspace/WorkspaceStatusStrip.tsx","h-full pr-4 overflow-x-auto","h-full overflow-x-auto"]
     ]
+  },
+  "578": {
+    "reason": "Remove the two light button color rules added for the session confirmation",
+    "edits": [
+      ["apps/desktop/src/index.css",".light .glass-btn-destructive {\n  background: hsl(var(--destructive) / 0.75);\n}\n.light .glass-btn-destructive:hover {\n  background: hsl(var(--destructive) / 0.85);\n}",""]
+    ],
+    "title": "the session close confirmation adapts to light glass and cancel leaves the session running",
+    "file": "apps/desktop/test/layout-regressions.browser.mjs"
   },
   "587": {
     "reason": "Offer dismissal for running tasks as well as completed tasks",

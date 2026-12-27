@@ -234,6 +234,11 @@ jobs:
         with:
           python-version: '3.11'
 
+      - name: Validate the historical ledger and scoring rules without replay
+        env:
+          LANE: plan
+        run: python3 -B scripts/ci/evidence/test_aggregate.py
+
       - name: Types, lint, IPC, translations, release and bundled CLI contracts
         run: pnpm check:regressions
 

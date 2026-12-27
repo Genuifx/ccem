@@ -118,6 +118,14 @@
       ["packages/native-runtime-helper/src/promptContent.ts","if (promptImages.length === 0) {","if (promptImages.length === 0 || trimmedText.startsWith('<selected_skills>')) {"]
     ]
   },
+  "128": {
+    "reason": "Read the same session preview on every pet refresh even when no event has arrived",
+    "edits": [
+      ["apps/desktop/src/lib/petInteraction.ts","  const cached = displayCache.get(cacheKey);\n  if (cached?.signature === signature) {\n    return {\n      ...session,\n      title: cached.title,\n      latestModelOutput: cached.latestModelOutput,\n    };\n  }",""]
+    ],
+    "title": "pet refresh reuses an unchanged preview and reads the next event once",
+    "file": "apps/desktop/test/pet-interaction.test.mjs"
+  },
   "136": {
     "reason": "Close the active SDK query on interrupt instead of interrupting only the foreground turn",
     "edits": [
@@ -483,12 +491,6 @@
       ["packages/native-runtime-helper/src/agyRuntime.ts","function isFullConfigOptionsSnapshot(options: AcpConfigOption[]): boolean {\n  return options.some(\n    (option) =>\n      (option.category === 'model' || getConfigOptionId(option) === 'model')\n      && Array.isArray(option.options)\n      && option.options.length > 0,\n  );\n}","function isFullConfigOptionsSnapshot(options: AcpConfigOption[]): boolean {\n  if (options.length > 1) {\n    return true;\n  }\n  return options.some(\n    (option) => Array.isArray(option.options) || Boolean(readString(option.category)),\n  );\n}"]
     ],
     "title": "agy acp dynamic model and effort switching clamps initial effort, hot-swaps models without respawn, and rejects invalid standalone updates"
-  },
-  "536": {
-    "reason": "Report an unfinished run as failure at the end of a bounded polling window",
-    "edits": [
-      ["scripts/ci/wait-workflow-run.mjs","exitCode: EXIT_IN_PROGRESS,","exitCode: EXIT_FAILED,"]
-    ]
   },
   "547": {
     "reason": "Retain arrival order instead of sequence order",

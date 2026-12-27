@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import re
+import advisories
 from evidence import ATTEMPT, CASES, HERE, OUT, RUN, SHA, digest, git
 
 LEDGER_BLOB = "2e164980bf14534a83fe4687c2fc3cee5e355d10"
@@ -13,7 +14,7 @@ FIXTURES = "Historical test revisions and test-only fixtures (supplemental)"
 GROUPS = {
     "Production files from the fixing commit and its parent": {"parent"},
     "Original parent files applied to the current tree": {"parent-transplant"},
-    "Reversed surviving production hunks": {"browser-reverse", "node-reverse"},
+    "Reversed surviving production hunks": {"browser-reverse", "node-reverse", "release-reverse"},
     "Historical excerpts, manifests, lockfiles and release inputs": {
         "tool-parent", "rust-excerpt", "windows-parent", "sqlite-parent",
         "release-input", "git-index", "locked-versions", "dependency-audit",
@@ -38,7 +39,7 @@ METHODS = {
     "rust": {"rust-fault", "rust-test-revision", "rust-excerpt"},
     "audit": {"dependency-audit"},
     "release": {"release-input", "workflow-fault", "git-index", "locked-versions"},
-    "mac-release": {"release-input"},
+    "mac-release": {"release-reverse"},
 }
 
 
@@ -86,16 +87,17 @@ def detected(row):
             or type(row["negative"]) is not int or row["negative"] not in (1, 2, 101)):
         return False
     if kind == "dependency-audit":
-        old, new = row["parent_audit"], row["fixed"]
-        return not new["blocked"] and any(
-            advisory and old["versions"][name] != new["versions"][name] for name, advisory in old["blocked"])
-    if kind in METHODS["release"]:
+        return (row["base"] == advisories.control_revision(row["id"]) and
+                advisories.matched(row["id"], row["fixed"], row["parent_audit"]))
+    if kind in METHODS["release"] | METHODS["mac-release"]:
         return (hashed(row["test_sha256"]) and row["expected"]
                 and row["diagnostic"] == ["pass", "expected rejection"])
     if kind in METHODS["pair"]:
         base = row["commit"] if kind == "parent" else SHA
         return (row["base"] == base and row["paths"] and hashed(row["test_sha256"]) and same_test(row)
                 and row["head_control"] == 0 and hashed(row["head_test_sha256"])
+                and (row.get("detector") == "head-call" or
+                     (row.get("detector") == "head-file" and row["test_sha256"] == row["head_test_sha256"]))
                 and any(value.startswith("assert:") and row["head_tests"].get(name) == "pass"
                         for name, value in row["diagnostic"].items()))
     if kind in METHODS["node"] | METHODS["browser"]:
@@ -167,7 +169,7 @@ def signal(row):
     if row.get("diagnostics"):
         return ", ".join(row["diagnostics"][1])
     if row.get("parent_audit"):
-        return ", ".join(sorted({code for _, code in row["parent_audit"]["blocked"]}))
+        return ", ".join(sorted(advisories.FINDINGS[row["id"]].values()))
     if row.get("missing_node_types"):
         return "missing Node declarations"
     if row.get("matched"):
@@ -179,6 +181,8 @@ def signal(row):
     diagnostic = row.get("diagnostic", "")
     if isinstance(diagnostic, dict):
         return ", ".join(sorted({d for d in diagnostic.values() if d.startswith("assert:")}))
+    if row.get("line"):
+        return f"{diagnostic} at {row['path']}:{row['line']}"
     return diagnostic
 
 
@@ -204,13 +208,18 @@ def report(rows):
         summary.append("Scheduled cases without a valid rejection: " + ", ".join(map(str, missed)))
     with (OUT / "measurements.tsv").open("w", encoding="utf8", newline="") as f:
         write = csv.writer(f, delimiter="\t", lineterminator="\n").writerow
-        write(["id", "repair", "result", "lane", "method", "control", "fault", "check", "signal", "subject"])
+        write(["id", "repair", "result", "lane", "method", "control", "fault", "check", "signal", "details", "subject"])
         for i, case in sorted(CASES.items()):
             row = rows.get(i, {})
             status = ("caught" if i in caught else "supplemental" if i in observed
                       else "miss" if i in rows else "unverified")
+            details = row.get("reason") or row.get("detector", "")
+            if row.get("method") == "rust-fault":
+                details = ", ".join(row.get("paths", []))
+            if row.get("method") == "dependency-audit":
+                details = "fixed tree " + row["base"]
             write([i, case["commit"], status, *(row.get(k, "") for k in
-                  ("lane", "method", "control", "negative", "check")), signal(row), case["subject"]])
+                  ("lane", "method", "control", "negative", "check")), signal(row), details, case["subject"]])
     with (OUT / "comparisons.jsonl").open("w", encoding="utf8") as f:
         for _, row in sorted(rows.items()):
             print(json.dumps(dict(row, credited=credited(row)), ensure_ascii=False, separators=(",", ":")), file=f)

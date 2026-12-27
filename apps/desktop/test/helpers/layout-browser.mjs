@@ -50,7 +50,7 @@ export async function layoutBrowser() {
   const root = path.resolve(import.meta.dirname, '../..');
   const fixtures = [
     'attention-layout', 'composer-scroll', 'project-tree-collapse', 'layout-regressions',
-    'settings-profile', 'session-reference-composer',
+    'settings-profile', 'session-reference-composer', 'management-layout',
   ];
   const assets = await compile(root, fixtures);
   const browser = await chromium.launch({ channel: process.env.PLAYWRIGHT_CHANNEL });

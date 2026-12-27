@@ -162,9 +162,15 @@ fn gui_environment_selection_roundtrips_through_disk_and_child_launch() {
             Some("test")
         );
 
-        let mut child = Command::new("/bin/sh");
-        child.args(["-c", r#"printf '%s' "$ANTHROPIC_AUTH_TOKEN""#]);
-        config::inject_ai_env(&mut child);
+        let tool = home.join("bin/claude");
+        script(&tool, r#"printf '%s' "${ANTHROPIC_AUTH_TOKEN:-}""#);
+        let mut child = crate::skills::configured_skill_search_command(
+            tool.to_str().unwrap(),
+            &Default::default(),
+            "/usr/bin:/bin",
+            "find a skill",
+        );
+        assert_eq!(child.get_current_dir(), Some(working_dir.as_path()));
         assert_eq!(child.output().unwrap().stdout, token.as_bytes());
 
         let error = tauri::async_runtime::block_on(crate::launch_claude_code(

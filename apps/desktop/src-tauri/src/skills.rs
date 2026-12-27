@@ -1474,6 +1474,24 @@ fn skill_search_command(
     cmd
 }
 
+pub(crate) fn configured_skill_search_command(
+    binary: &str,
+    runtime_env: &HashMap<String, String>,
+    user_path: &str,
+    prompt: &str,
+) -> Command {
+    let mut cmd = skill_search_command(binary, runtime_env, user_path, prompt);
+    if let Some(dir) = config::get_default_working_dir() {
+        cmd.current_dir(&dir);
+    } else if let Some(home) = dirs::home_dir() {
+        cmd.current_dir(home);
+    }
+    // Apply the application profile before its selected model connection.
+    crate::agent_profile::configure_command("claude", &mut cmd);
+    config::inject_ai_env(&mut cmd);
+    cmd
+}
+
 /// Stream skill search results via Claude CLI subprocess.
 /// Emits "skill-search-stream" events for each line, then "skill-search-done".
 #[tauri::command]
@@ -1505,20 +1523,8 @@ pub fn search_skills_stream(app: AppHandle, query: String) {
                 return;
             }
         };
-        let mut cmd = skill_search_command(&claude_binary, &runtime_env, user_path, &prompt);
-
-        // Set working directory to avoid running in `/`
-        if let Some(dir) = config::get_default_working_dir() {
-            cmd.current_dir(&dir);
-        } else if let Some(home) = dirs::home_dir() {
-            cmd.current_dir(home);
-        }
-
-        // Apply the application profile before its selected model connection.
-        crate::agent_profile::configure_command("claude", &mut cmd);
-        config::inject_ai_env(&mut cmd);
-
-        let child = cmd.spawn();
+        let child = configured_skill_search_command(&claude_binary, &runtime_env, user_path, &prompt)
+            .spawn();
 
         match child {
             Ok(mut process) => {
