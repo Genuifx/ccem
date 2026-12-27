@@ -146,6 +146,8 @@ function installDom({ canvas = false } = {}) {
   const dom = new JSDOM('<!doctype html><html><body><div id="root"></div></body></html>', {
     url: 'http://localhost/',
   });
+  // Someone who has used the app before sees the word, not the introduction.
+  dom.window.localStorage.setItem('ccem-onboarding', 'done');
   // jsdom has no canvas. The stub never runs an animation frame, like a hidden WebView.
   dom.window.HTMLCanvasElement.prototype.getContext = function getContext() {
     if (!canvas) return null;
@@ -215,12 +217,30 @@ test('the farewell ends on a timer even when animation frames are suspended', as
     clock.restore();
     restore();
   });
+  const leaving = () => container.querySelector('.startup-splash').dataset.leaving;
+  await clock.advance(40, harness.act);
   mounted.exit();
+  // A fast start lets the word finish instead of cutting it off.
+  await clock.advance(439, harness.act);
+  assert.equal(leaving(), undefined);
+  await clock.advance(1, harness.act);
+  // From here on the app under the farewell is usable.
+  assert.equal(leaving(), 'true');
   assert.equal(mounted.exitCalls(), 0);
-  // The app under the farewell is already usable.
-  assert.equal(container.querySelector('.startup-splash').dataset.leaving, 'true');
   await clock.advance(500, harness.act);
   assert.equal(mounted.exitCalls(), 1);
+});
+
+test('a slow start never waits for the word', async (t) => {
+  const { container, restore } = installDom({ canvas: true });
+  const harness = await (importedHarnessPromise ??= importHarness());
+  const clock = virtualClock();
+  const mounted = harness.mount(container);
+  t.after(() => { mounted.unmount(); clock.restore(); restore(); });
+  await clock.advance(2000, harness.act);
+  mounted.exit();
+  await clock.advance(0, harness.act);
+  assert.equal(container.querySelector('.startup-splash').dataset.leaving, 'true');
 });
 
 function virtualClock() {
