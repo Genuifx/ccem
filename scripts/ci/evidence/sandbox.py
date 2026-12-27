@@ -61,6 +61,12 @@ def export(files, root):
 
 
 def failure_type(output):
+    for pattern in (r"Cannot find (?:module|package) '([\w@./+-]+)'", r'Could not resolve "([\w@./+-]+)"',
+                    r'No matching export .*? for import "([\w@./+-]+)"',
+                    r"([A-Za-z]+Error: [\w.$]+ is not a function)", r"(ENOENT|EROFS|EACCES)[^\n]*?(/repo/[\w@./+-]+)"):
+        detail = re.search(pattern, output)
+        if detail:
+            return "missing/incompatible: " + detail[detail.lastindex][:120]
     for word in ("ERR_MODULE_NOT_FOUND", "ERR_TEST_FAILURE", "SyntaxError", "ReferenceError",
                  "TypeError", "ENOENT", "AssertionError", "Error:", "failed to load", "SKIP",
                  "timeout", "ERR_ASSERTION", "FATAL ERROR"):
@@ -116,12 +122,15 @@ def evaluate(src, file, title):
                   '--target=node20 --outfile=dist/native-runtime-helper.mjs; ')
     if file.endswith(".ts"):
         args = ["node", "node_modules/vitest/vitest.mjs", "run", rel, "--maxWorkers=1",
+                "--configLoader=runner", "--no-cache",
                 "--reporter=json", "-t", pattern[1:]]
     else:
         args = ["node", "--test", "--test-reporter=tap", "--test-concurrency=1",
                 "--test-timeout=20000", "--test-name-pattern=" + pattern, rel]
     status, output = isolated(src, args, pkg, setup)
     scores = (vitest if file.endswith(".ts") else tap)(output, pattern)
+    if status and "ERR_TEST_FAILURE" in scores.values():
+        print("INCOMPATIBLE", file, failure_type(output))
     return status, scores, failure_type(output) if not scores else "matched"
 
 

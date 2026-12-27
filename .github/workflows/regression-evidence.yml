@@ -35,6 +35,7 @@ jobs:
     timeout-minutes: 75
     env:
       LANE: ${{ matrix.lane }}
+      CASE_IDS: ${{ matrix.ids }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -69,6 +70,8 @@ jobs:
           brew install tmux
           pnpm --filter @ccem/desktop build
       - name: Run paired checks
+        env:
+          GITHUB_TOKEN: ${{ matrix.lane == 'audit' && github.token || '' }}
         run: python3 -B scripts/ci/evidence/measure.py
       - name: Save comparisons
         if: ${{ !cancelled() }}

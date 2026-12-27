@@ -10,6 +10,9 @@ elif LANE == "rust":
     run()
 elif LANE == "release":
     import releases
+elif LANE == "audit":
+    from advisories import run
+    run()
 else:
     raise ValueError(LANE)
 

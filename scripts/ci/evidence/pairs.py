@@ -1,5 +1,6 @@
 """A fixed test on a post-fix tree and on the same tree with production blobs from the parent."""
 from pathlib import Path
+import os
 import tempfile
 from evidence import CASES, LANE, SHA, git, record
 from sandbox import DEPS, tree, export, production, compare
@@ -14,9 +15,10 @@ def materialize(root, files):
 
 def run():
     current = tree(SHA)
+    selected = {int(s) for s in os.environ.get("CASE_IDS", "").split(",") if s}
     for i, case in CASES.items():
         file = case["path"]
-        if (i % 4 != int(LANE[-1]) or not file.endswith((".test.ts", ".test.mjs"))
+        if ((i not in selected if selected else i % 4 != int(LANE[-1])) or not file.endswith((".test.ts", ".test.mjs"))
                 or not file.startswith(("apps/", "packages/", "server/"))
                 or i in {384, 387, 397, 459, 471, 530, 534}):
             continue
@@ -31,9 +33,14 @@ def run():
         candidates = [(SHA, current, "parent-transplant")]
         if file in fixed and title[:24] in git("show", rev + ":" + file).decode():
             candidates.insert(0, (rev, fixed, "parent"))
+        if selected and file in fixed:
+            candidates.append((rev, fixed, "parent-files"))
         for base, sources, method in candidates:
             broken = sources.copy()
-            for path in changed:
+            paths = [p for p in changed if method != "parent-files" or (p in fixed and p in parent)]
+            if not paths:
+                continue
+            for path in paths:
                 if path in parent:
                     broken[path] = parent[path]
                 else:
@@ -42,6 +49,9 @@ def run():
                 src = materialize(Path(tmp) / "fixed", sources)
                 good, bad, hit, details = compare(src, file, title,
                     lambda: materialize(Path(tmp) / "parent", broken))
+            if method != "parent-files" or hit:
+                receipt = (method, base, paths, good, bad, hit, details)
             if hit:
                 break
-        record(i, method, title, good, bad, hit, base=base, paths=changed, **details)
+        method, base, paths, good, bad, hit, details = receipt
+        record(i, method, title, good, bad, hit, base=base, paths=paths, **details)
