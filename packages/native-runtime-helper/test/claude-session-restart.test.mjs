@@ -1248,6 +1248,22 @@ function waitForOutput(outputs, predicate, stderrRef, description) {
   });
 }
 
+// Observe the next reply (or an explicit SDK failure). Filtering by the
+// expected text alone hides wrong models and dropped commands as timeouts.
+async function expectReply(outputs, start, stderrRef, text) {
+  const result = await waitForOutput(
+    outputs,
+    (output, index) => index >= start && (
+      (output.type === 'event' && output.payload?.type === 'assistant_chunk')
+      || (output.type === 'status' && output.status === 'error')
+    ),
+    stderrRef,
+    'next Claude response',
+  );
+  assert.equal(result.type, 'event', result.detail);
+  assert.equal(result.payload.text, text);
+}
+
 function waitForStderr(stderrRef, pattern, description) {
   const timeoutMs = 1_500;
   const startedAt = Date.now();
@@ -1922,14 +1938,7 @@ test('restarts Claude query and marks each desktop prompt as human-originated', 
     initial_prompt: 'first',
   })}\n`);
 
-  await waitForOutput(
-    outputs,
-    (output) => output.type === 'event'
-      && output.payload?.type === 'assistant_chunk'
-      && output.payload.text === 'mock response 1',
-    stderrRef,
-    'first Claude response',
-  );
+  await expectReply(outputs, 0, stderrRef, 'mock response 1');
 
   await waitForOutput(
     outputs,
@@ -1940,19 +1949,13 @@ test('restarts Claude query and marks each desktop prompt as human-originated', 
     'ready status after the first Claude turn',
   );
 
+  const nextTurn = outputs.length;
   helper.stdin.write(`${JSON.stringify({
     type: 'prompt',
     text: 'second',
   })}\n`);
 
-  await waitForOutput(
-    outputs,
-    (output) => output.type === 'event'
-      && output.payload?.type === 'assistant_chunk'
-      && output.payload.text === 'mock response 2',
-    stderrRef,
-    'second Claude response',
-  );
+  await expectReply(outputs, nextTurn, stderrRef, 'mock response 2');
 
   const chunks = outputs
     .filter((output) => output.type === 'event' && output.payload?.type === 'assistant_chunk')
@@ -2095,20 +2098,13 @@ test('keeps an idle Claude query open for the next prompt instead of closing bac
     'ready status after the first persistent Claude turn',
   );
 
+  const nextTurn = outputs.length;
   helper.stdin.write(`${JSON.stringify({
     type: 'prompt',
     text: 'second',
   })}\n`);
 
-  await waitForOutput(
-    outputs,
-    (output) => output.type === 'event'
-      && output.payload?.type === 'assistant_chunk'
-      && output.payload.text === 'mock response 2',
-    stderrRef,
-    'second Claude response on the same persistent query',
-  );
-
+  await expectReply(outputs, nextTurn, stderrRef, 'mock response 2');
   assert.doesNotMatch(stderrRef.value, /__MOCK_CLAUDE_CLOSE__/);
 });
 
@@ -3019,6 +3015,7 @@ test('restarts an idle retained Claude query before sending with updated environ
     'first Claude response with original environment model',
   );
 
+  const nextTurn = outputs.length;
   helper.stdin.write(`${JSON.stringify({
     type: 'update_settings',
     request_id: 'settings-idle',
@@ -3056,14 +3053,7 @@ test('restarts an idle retained Claude query before sending with updated environ
     'idle retained query close after environment update',
   );
 
-  await waitForOutput(
-    outputs,
-    (output) => output.type === 'event'
-      && output.payload?.type === 'assistant_chunk'
-      && output.payload.text === 'model=new-model;setModel=false',
-    stderrRef,
-    'second Claude response with updated environment model',
-  );
+  await expectReply(outputs, nextTurn, stderrRef, 'model=new-model;setModel=false');
 });
 
 test('defers retained-query settings until the SDK reports real idle after Result', async (t) => {
@@ -3196,16 +3186,16 @@ test('force-restarts a completed retained Claude query without waiting for SDK i
   })}\n`);
   helper.stdin.write(`${JSON.stringify({ type: 'prompt', text: 'second' })}\n`);
 
-  await waitForOutput(
+  const ack = await waitForOutput(
     outputs,
     (output) => output.type === 'event'
       && output.payload?.type === 'runtime_settings_changed'
-      && output.payload.state === 'applied'
-      && output.payload.request_id === 'force-settings-after-result'
-      && output.payload.env_name === 'updated',
+      && output.payload.request_id === 'force-settings-after-result',
     stderrRef,
     'forced settings acknowledgement without SDK idle',
   );
+  assert.equal(ack.payload.state, 'applied');
+  assert.equal(ack.payload.env_name, 'updated');
   await waitForStderr(
     stderrRef,
     /__MOCK_CLAUDE_CLOSE__/,
@@ -3585,14 +3575,7 @@ test('passes Claude runtime model at query startup without setModel control requ
     initial_prompt: 'first',
   })}\n`);
 
-  await waitForOutput(
-    outputs,
-    (output) => output.type === 'event'
-      && output.payload?.type === 'assistant_chunk'
-      && output.payload.text === 'model=opus;setModel=false',
-    stderrRef,
-    'Claude query model without setModel',
-  );
+  await expectReply(outputs, 0, stderrRef, 'model=opus;setModel=false');
 });
 
 test('marks Claude helper ready after a non-success result so the workspace can continue', async (t) => {

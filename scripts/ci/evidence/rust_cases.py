@@ -109,6 +109,8 @@ edit(*case(155), 'if pending_handoff_terminal.is_some()\n                    && 
 expr(*case(159), 'version.parsed > best_version.parsed', 'index < *best_index')
 at(*case(168, test="launch_healthcheck_captures_exited_pane_and_cleans_session"),
    'verify_target_survived_launch', 'return self.inspect_target(target);')
+# The original scanner had neither a visited-directory nor a file identity check.
+expr(*case(185), 'normalized_existing_or_raw(dir)', 'dir.to_path_buf()')
 expr(*case(185), 'normalized_existing_or_raw(&skill_file)', 'skill_file')
 at(*case(186), 'resolve_cron_env_name', 'return config::read_config().ok().and_then(|cfg| cfg.current);')
 at(*case(196, 'bot_binding'), 'claim_native_relay', 'return true;')

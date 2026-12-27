@@ -265,6 +265,9 @@ test('limited replay suppresses only backend-proven unloaded seams, not real hol
       provider: 'claude',
       source: 'claude-file-checkpoint',
     }),
+    // A checkpoint alone renders no bubble. Keep the two gaps separated on
+    // screen so coalescing adjacent gap chips cannot hide a false positive.
+    ev(8, { type: 'user_prompt', text: 'review the checkpoint' }),
     ev(8170, { type: 'assistant_chunk', text: 'recent tail' }),
   ];
   const gapStarts = mod.eventSequenceGapStarts?.(sparseReplay) ?? [];

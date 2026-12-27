@@ -41,6 +41,8 @@ def tar_git(dest,rev):
 
 def replay(commit, reason, callback, error, kind="release-input"):
     i = BY_HASH[commit]
+    if os.getenv("CASE_IDS") and str(i) not in os.environ["CASE_IDS"].split(","):
+        return
     rev = CASES[i]["commit"]
     statuses, hashes, notes = [], [], []
     for ref in (rev, rev + "^"):
@@ -83,6 +85,18 @@ def workspace(dest,rev,pattern):
         if name=='package.json' or name.endswith('/package.json'): history(dest,rev,name)
     archive(dest,rev,'.github/workflows')
     return test(script,pattern),{'npm_config_manage_package_manager_versions':'false'}
+def tracked_files(dest, rev):
+    # read-tree populates only the temporary index. No historical credential
+    # blob is read or written to the checkout, logs or receipts.
+    script = "server/validate-config.test.mjs"
+    current(dest, script)
+    return test(script, "git does not track real"), tar_git(dest, rev)
+
+
+replay("f1609efa", "Prevent tracking remote configuration credentials", tracked_files,
+       "must not be tracked by git", "git-index")
+replay("21313ca2", "Include the remote config server in recursive CI",
+       lambda d, r: workspace(d, r, "remote config server participates"), "remote config server missing")
 replay('ea8d7c10','release-workspace: clean CLI minor bump rejected public ccem-server depending on skipped @ccem/relay-protocol',lambda d,r:workspace(d,r,'minor bump'),r'ccem-server.*skipped')
 replay('7755ed8b','release-workspace: pnpm/action-setup pinned a second version besides packageManager',lambda d,r:workspace(d,r,'pnpm setup'),r'must inherit pnpm')
 replay('89774239','release-workspace: pnpm scope resolved CLI tests before required @ccem/core build',lambda d,r:workspace(d,r,'CLI publication builds'),r'prior core build')

@@ -9,6 +9,11 @@ import { loadExpectedWorkspacePaths } from './prod-audit-workspaces.mjs';
 
 const root = path.resolve(import.meta.dirname, '../..');
 
+test('the remote config server participates in recursive tests and production audit', async () => {
+  const workspaces = await loadExpectedWorkspacePaths(root);
+  assert.ok(workspaces.has('server'), 'remote config server missing from the pnpm workspace');
+});
+
 // Build a fresh copy of the actual dependency graph. A new public workspace
 // depending on a skipped private package can make every version bump fail.
 test('a CLI minor bump updates every release manifest in a clean workspace', async (t) => {

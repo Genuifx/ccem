@@ -307,6 +307,18 @@ describe('path utilities', () => {
       process.env.USERPROFILE = userProfile;
       expect(getHomeDir()).toBe(userProfile);
     });
+
+    it('uses the OS home when both profile variables are absent', () => {
+      delete process.env.HOME;
+      delete process.env.USERPROFILE;
+      const fallback = path.join(tempDir, 'os-home');
+      const home = vi.spyOn(os, 'homedir').mockReturnValue(fallback);
+      try {
+        expect(getHomeDir()).toBe(fallback);
+      } finally {
+        home.mockRestore();
+      }
+    });
   });
 
   describe('getGlobalClaudeConfigPath', () => {

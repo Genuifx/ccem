@@ -123,16 +123,11 @@ test('environments.example.json has no real-looking token values', () => {
 });
 
 test('git does not track real keys.json or environments.json', () => {
-  let tracked;
-  try {
-    const out = execSync('git ls-files server/keys.json server/environments.json', {
-      cwd: ROOT,
-      encoding: 'utf-8'
-    }).trim();
-    tracked = out ? out.split('\n') : [];
-  } catch {
-    tracked = [];
-  }
+  const out = execSync('git ls-files server/keys.json server/environments.json', {
+    cwd: ROOT,
+    encoding: 'utf-8'
+  }).trim();
+  const tracked = out ? out.split('\n') : [];
   assert.deepEqual(
     tracked,
     [],
@@ -141,16 +136,11 @@ test('git does not track real keys.json or environments.json', () => {
 });
 
 test('git tracks the example files', () => {
-  let tracked;
-  try {
-    const out = execSync('git ls-files server/keys.example.json server/environments.example.json', {
-      cwd: ROOT,
-      encoding: 'utf-8'
-    }).trim();
-    tracked = out ? out.split('\n').filter(Boolean) : [];
-  } catch {
-    tracked = [];
-  }
+  const out = execSync('git ls-files server/keys.example.json server/environments.example.json', {
+    cwd: ROOT,
+    encoding: 'utf-8'
+  }).trim();
+  const tracked = out.split('\n').filter(Boolean);
   assert.ok(
     tracked.includes('server/keys.example.json'),
     'server/keys.example.json must be tracked'

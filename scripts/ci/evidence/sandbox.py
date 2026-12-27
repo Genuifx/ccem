@@ -108,7 +108,9 @@ def vitest(output, pattern):
                 elif row["status"] == "failed":
                     msg = "\n".join(row["failureMessages"])
                     results[name] = ("assert:AssertionError" if "AssertionError:" in msg
-                                     or re.match(r"^(expected|Expected) ", msg) else failure_type(msg))
+                                     or re.match(r"^(expected|Expected) ", msg)
+                                     or re.search(r"promise resolved .*instead of rejecting", msg, re.S)
+                                     else failure_type(msg))
     return results
 
 

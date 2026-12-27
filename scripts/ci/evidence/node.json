@@ -59,6 +59,13 @@
       ["apps/desktop/src/components/workspace/workspaceLiveSessions.ts","liveSessionsRef.current = next;",""]
     ]
   },
+  "100": {
+    "reason": "Keep a settled consume loop instead of starting the next query",
+    "edits": [
+      ["packages/native-runtime-helper/src/index.ts","if (!claudeConsumeLoop || !claudeInputQueue) {","if (!claudeConsumeLoop) {"],
+      ["packages/native-runtime-helper/src/index.ts","claudeConsumeLoop = null;\n      void replayPendingClaudePromptIfNeeded()","void replayPendingClaudePromptIfNeeded()"]
+    ]
+  },
   "102": {
     "reason": "Accept only the first clipboard image",
     "edits": [
@@ -89,11 +96,18 @@
       ["apps/desktop/src/lib/analyticsTimeBuckets.ts","(new Date(jan1Utc).getUTCDay() + 6) % 7","new Date(jan1Utc).getUTCDay()"]
     ]
   },
-  "142": {
-    "reason": "Ignore the Windows profile when HOME is absent",
+  "138": {
+    "reason": "Drop the startup model selection from SDK options",
     "edits": [
-      ["packages/core/src/utils.ts","process.env.HOME || process.env.USERPROFILE || os.homedir()","process.env.HOME || os.homedir()"]
+      ["packages/native-runtime-helper/src/index.ts","    ...(model ? { model } : {}),",""]
     ]
+  },
+  "142": {
+    "reason": "Drop the OS fallback when no profile variables exist",
+    "edits": [
+      ["packages/core/src/utils.ts","process.env.HOME || process.env.USERPROFILE || os.homedir() || ''","process.env.HOME || process.env.USERPROFILE || ''"]
+    ],
+    "title": "uses the OS home when both profile variables are absent"
   },
   "153": {
     "reason": "Keep the old selection when its subagent disappears",
@@ -139,6 +153,12 @@
     ],
     "title": "resolves credentials from argv (--secret + --key)"
   },
+  "199": {
+    "reason": "Lose the unlisten callback if unmounted before setup resolves",
+    "edits": [
+      ["apps/desktop/src/hooks/useTauriEvents.ts","        if (!mounted) {\n          cleanup();\n          return;\n        }\n",""]
+    ]
+  },
   "200": {
     "reason": "Forget to remove a completed image attachment",
     "edits": [
@@ -175,6 +195,12 @@
       ["apps/desktop/src/components/workspace/workspaceProjectTreeModel.ts","[...freshSessions, ...middle, ...backfilledSessions]","[...middle, ...freshSessions, ...backfilledSessions]"]
     ]
   },
+  "301": {
+    "reason": "Apply the new environment label without replacing the active variables",
+    "edits": [
+      ["packages/native-runtime-helper/src/index.ts","if (settings.envVars !== undefined) initCommand.env_vars = settings.envVars;",""]
+    ]
+  },
   "303": {
     "reason": "Suppress incomplete-response errors when a session ends",
     "edits": [
@@ -205,6 +231,12 @@
       ["apps/desktop/src/components/workspace/workspaceAnnotationModel.ts","!Array.isArray(value) || value.length > MAX_WORKSPACE_ANNOTATIONS","!Array.isArray(value)"]
     ]
   },
+  "321": {
+    "reason": "Omit the SDK human origin on a foreground prompt",
+    "edits": [
+      ["packages/native-runtime-helper/src/index.ts","    origin: { kind: 'human' },\n    message:","    message:"]
+    ]
+  },
   "340": {
     "reason": "Skip termination of the owned group when the host closes stdin",
     "edits": [
@@ -215,6 +247,12 @@
     "reason": "Settle on the error event before stdio and child close",
     "edits": [
       ["apps/cli/src/dsh/launcher.ts","child.on('error', (err: NodeJS.ErrnoException) => {","child.on('error', (err: NodeJS.ErrnoException) => { finishOnce();"]
+    ]
+  },
+  "370": {
+    "reason": "Require SDK idle for a forced switch even after the foreground result",
+    "edits": [
+      ["packages/native-runtime-helper/src/index.ts","      forceRestart\n      || claudeLastSessionState === 'idle'\n      || claudeAuthoritativeTerminalCommandId !== null","      claudeLastSessionState === 'idle'"]
     ]
   },
   "417": {
