@@ -237,6 +237,32 @@ test('focus projects are offered from favorites and recent folders, once each', 
   assert.deepEqual(followersOf('/work/api', others), []);
 });
 
+test('focus projects take Windows paths, and leave a backslash alone elsewhere', async () => {
+  const { projectPath, projectKey, projectLabel, projectCandidates, followersOf } = await loadLeadModule('leadProjects');
+  assert.equal(projectPath(' C:\\work\\shop\\ '), 'C:\\work\\shop');
+  assert.equal(projectPath('C:\\'), 'C:\\', 'a drive root stays absolute');
+  assert.equal(projectPath('D:\\\\'), 'D:\\');
+  assert.equal(projectPath('\\\\nas\\team\\'), '\\\\nas\\team');
+  assert.equal(projectPath('/work/a\\'), '/work/a\\');
+  assert.equal(projectKey('c:/Work/shop/'), projectKey('C:\\work\\shop'));
+  assert.notEqual(projectKey('/work/Shop'), projectKey('/work/shop'));
+
+  const names = new Map([[projectKey('C:\\work\\blog'), 'My blog']]);
+  assert.deepEqual(projectLabel('C:\\Users\\me\\code\\shop', names), { name: 'shop', parent: '~\\code' });
+  assert.deepEqual(projectLabel('c:/work/Blog', names), { name: 'My blog', parent: 'c:/work' });
+  assert.deepEqual(projectLabel('C:\\data', names), { name: 'data', parent: 'C:\\' });
+  assert.deepEqual(projectLabel('C:\\', names), { name: 'C:\\', parent: 'C:\\' });
+  assert.deepEqual(projectLabel('\\\\nas\\team', names), { name: 'team', parent: '\\\\nas' });
+  assert.deepEqual(projectLabel('/work/a\\b', names), { name: 'a\\b', parent: '/work' });
+
+  const favorites = [{ path: 'C:\\work\\shop' }];
+  const recent = [{ path: 'c:/work/shop/' }, { path: 'C:\\work\\blog' }, { path: 'work\\api' }, { path: 'C:work' }];
+  assert.deepEqual(projectCandidates(favorites, recent, []), ['C:\\work\\shop', 'C:\\work\\blog']);
+  assert.deepEqual(projectCandidates(favorites, recent, ['C:/Work/Shop']), ['C:\\work\\blog']);
+  const others = [{ id: 'fox', name: 'Fox', avatar: 'fox', projects: ['C:\\work\\shop'] }];
+  assert.deepEqual(followersOf('c:/work/shop', others).map((lead) => lead.id), ['fox']);
+});
+
 test('a model added to a role is one the role does not list yet, Codex first', async () => {
   const { nextChoice, choiceKey, MAX_ROLE_MODELS } = await loadLeadModel();
   assert.equal(MAX_ROLE_MODELS, 4, 'matches MAX_ROLE_MODELS in lead/settings.rs');

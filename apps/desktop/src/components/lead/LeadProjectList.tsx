@@ -7,6 +7,7 @@ import {
   followersOf,
   MAX_LEAD_PROJECTS,
   projectCandidates,
+  projectKey,
   projectLabel,
   projectPath,
   type ProjectFollower,
@@ -69,7 +70,7 @@ export function LeadProjectList({ projects, onChange, others, disabled }: LeadPr
     shallow,
   );
   const names = useMemo(
-    () => new Map(favorites.map((favorite) => [projectPath(favorite.path), favorite.name])),
+    () => new Map(favorites.map((favorite) => [projectKey(favorite.path), favorite.name])),
     [favorites],
   );
   const candidates = useMemo(() => projectCandidates(favorites, recent, projects), [favorites, recent, projects]);
@@ -77,7 +78,7 @@ export function LeadProjectList({ projects, onChange, others, disabled }: LeadPr
 
   const add = (path: string) => {
     const folder = projectPath(path);
-    if (folder && !projects.some((project) => projectPath(project) === folder)) onChange([...projects, folder]);
+    if (folder && !projects.some((project) => projectKey(project) === projectKey(folder))) onChange([...projects, folder]);
   };
 
   const browse = async () => {
