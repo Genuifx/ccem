@@ -120,6 +120,7 @@ final class Pet: NSObject, NSWindowDelegate {
 
     func show(host: NSWindow?) {
         self.host = host
+        cat.become(Look.named(UserDefaults.standard.string(forKey: Pet.lookKey)))
         prepare()
         guard !shown else { return }
         shown = true
@@ -215,7 +216,7 @@ final class Pet: NSObject, NSWindowDelegate {
 
         stack.show(next.notices, dismissLabel: next.english ? "Dismiss" : "关闭") { [weak self] in self?.act($0) }
         layoutBubbles()
-        catView.setAccessibilityLabel(next.english ? "Desktop cat" : "桌面猫")
+        catView.setAccessibilityLabel(cat.look.name(english: next.english))
 
         cat.setMood(next.mood)
         guard let before else { return }
@@ -361,9 +362,9 @@ final class Pet: NSObject, NSWindowDelegate {
         (screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.intValue ?? 0
     }
 
-    private static func clamped(_ feet: CGPoint, to screen: NSScreen) -> CGPoint {
+    private func clamped(_ feet: CGPoint, to screen: NSScreen) -> CGPoint {
         let area = screen.frame, top = screen.visibleFrame.maxY
-        return CGPoint(x: clamp(feet.x, area.minX + 44, area.maxX - 48), y: clamp(feet.y, area.minY + 4, top - 104))
+        return CGPoint(x: clamp(feet.x, area.minX + 44, area.maxX - 48), y: clamp(feet.y, area.minY + 4, top - cat.look.height))
     }
 
     /// Where the user put the cat, or the bottom right corner above the Dock on
@@ -372,7 +373,7 @@ final class Pet: NSObject, NSWindowDelegate {
         if let place = UserDefaults.standard.dictionary(forKey: Pet.placeKey) as? [String: Double],
            let screen = NSScreen.screens.first(where: { Double(Pet.number($0)) == place["screen"] }),
            let right = place["right"], let bottom = place["bottom"] {
-            feet = Pet.clamped(CGPoint(x: screen.frame.maxX - right, y: screen.frame.minY + bottom), to: screen)
+            feet = clamped(CGPoint(x: screen.frame.maxX - right, y: screen.frame.minY + bottom), to: screen)
             return
         }
         guard let screen = host?.screen ?? NSScreen.main else { return }
@@ -387,7 +388,7 @@ final class Pet: NSObject, NSWindowDelegate {
         let dropped = feet
         guard let screen = NSScreen.screens.first(where: { $0.frame.contains(dropped) }) ?? panel.screen ?? NSScreen.main
         else { return }
-        let rest = Pet.clamped(dropped, to: screen)
+        let rest = clamped(dropped, to: screen)
         UserDefaults.standard.set([
             "screen": Double(Pet.number(screen)),
             "right": Double(screen.frame.maxX - rest.x),
@@ -423,9 +424,9 @@ final class Pet: NSObject, NSWindowDelegate {
         guard shown, let state, !state.notices.isEmpty else { return }
         let feet = feet
         let area = (panel.screen ?? NSScreen.main)?.frame ?? .zero
-        let reach = 48 + BubbleView.size.width
+        let gap = cat.look.girth, reach = gap + BubbleView.size.width
         let left = feet.x - reach - 6 >= area.minX
-        let edge = left ? feet.x - reach : feet.x + 52
+        let edge = left ? feet.x - reach : feet.x + gap + 4
         let origin = CGPoint(
             x: edge - BubbleStack.margin,
             y: clamp(feet.y - BubbleStack.margin, area.minY - BubbleStack.margin, area.maxY - BubbleStack.size.height)
@@ -445,6 +446,10 @@ final class Pet: NSObject, NSWindowDelegate {
     // ---------------------------------------------------------------- menu
 
     func showMenu(_ event: NSEvent, in view: NSView) {
+        NSMenu.popUpContextMenu(menu(), with: event, for: view)
+    }
+
+    func menu() -> NSMenu {
         let english = state?.english == true
         let menu = NSMenu()
         menu.autoenablesItems = false
@@ -457,12 +462,49 @@ final class Pet: NSObject, NSWindowDelegate {
         add(english ? "Open CCEM" : "打开 CCEM", #selector(openApp))
         add(english ? "Back to the Corner" : "回到右下角", #selector(goHome), enabled: placed)
         menu.addItem(.separator())
-        add(english ? "Hide Desktop Cat" : "隐藏桌面猫", #selector(dismissCat))
-        NSMenu.popUpContextMenu(menu, with: event, for: view)
+        let looks = NSMenu()
+        for look in Look.all {
+            let item = NSMenuItem(title: look.name(english: english), action: #selector(pickLook), keyEquivalent: "")
+            item.target = self
+            item.representedObject = look.id
+            item.state = look.id == cat.look.id ? .on : .off
+            item.image = Pet.portrait(look)
+            looks.addItem(item)
+        }
+        let change = NSMenuItem(title: english ? "Change Pet" : "换个宠物", action: nil, keyEquivalent: "")
+        change.submenu = looks
+        menu.addItem(change)
+        menu.addItem(.separator())
+        add(english ? "Hide Desktop Pet" : "隐藏桌面宠物", #selector(dismissCat))
+        return menu
     }
 
     @objc private func openApp() { act(PetAction(type: "app")) }
     @objc private func dismissCat() { act(PetAction(type: "hide")) }
+
+    private static let lookKey = "CCEMPetLook"
+
+    @objc private func pickLook(_ item: NSMenuItem) {
+        guard let id = item.representedObject as? String else { return }
+        UserDefaults.standard.set(id, forKey: Pet.lookKey)
+        cat.become(Look.named(id))
+        layoutBubbles()
+        catView.setAccessibilityLabel(cat.look.name(english: state?.english == true))
+    }
+
+    /// Head and shoulders for the menu, drawn when the menu asks for it.
+    private static func portrait(_ look: Look) -> NSImage {
+        let size = NSSize(width: 30, height: 30)
+        return NSImage(size: size, flipped: false) { _ in
+            guard let context = NSGraphicsContext.current?.cgContext else { return false }
+            // The whale girl is as tall as her spout.
+            let tall: CGFloat = look.whale ? 120 : 98, scale = size.height / tall
+            context.translateBy(x: size.width / 2, y: 1 - (tall - size.height / scale) * scale)
+            context.scaleBy(x: scale, y: scale)
+            Rig(look).root.render(in: context)
+            return true
+        }
+    }
 
     @objc private func goHome() {
         UserDefaults.standard.removeObject(forKey: Pet.placeKey)

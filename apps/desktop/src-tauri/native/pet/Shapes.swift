@@ -180,14 +180,14 @@ enum Art {
     private static let middle: CGFloat = 305.5
 
     /// Adds the right half of a shape whose left half ends on the middle line.
-    private static func mirrored(_ left: [CGPoint]) -> [CGPoint] {
+    static func symmetric(_ left: [CGPoint]) -> [CGPoint] {
         left + left.dropLast().reversed().map { CGPoint(x: 2 * middle - $0.x, y: $0.y) }
     }
 
     private static func p(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: x, y: y) }
 
     /// Head without ears, from the middle of the chin up the left cheek.
-    static let headLine = Contour(mirrored([
+    static let headLine = Contour(symmetric([
         p(305.5, 324), p(268, 324), p(232, 316), p(205, 301),
         p(176, 284), p(158.5, 256), p(158.5, 222),
         p(158.5, 198), p(166, 175), p(181, 154),
@@ -213,7 +213,7 @@ enum Art {
         p(181, 158), p(177, 128), p(181, 92), p(190, 76),
         p(196, 65), p(208, 66), p(217, 69),
         p(232, 75), p(243, 85), p(254, 98),
-        p(262, 122), p(232, 160), p(181, 158),
+        p(236, 118), p(210, 140), p(181, 158),
     ])
     static let earDown = ear([
         p(181, 167), p(174, 155), p(163, 143), p(166, 132),
@@ -233,7 +233,7 @@ enum Art {
     ], samples: 20)
 
     /// Torso and legs. The corners by the feet need close samples.
-    static let body = Contour(mirrored([
+    static let body = Contour(symmetric([
         p(305.5, 421.5), p(301, 421.5), p(296, 421.5), p(291.5, 421.5),
         p(290.5, 434), p(282, 441), p(262, 441),
         p(244, 441), p(233, 438), p(232.5, 424),

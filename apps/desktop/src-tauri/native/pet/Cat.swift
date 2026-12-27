@@ -13,7 +13,7 @@ final class Cat {
     /// Told when the cat falls asleep or wakes, since only an awake cat looks around.
     var sleepChanged: () -> Void = {}
 
-    private let rig = Rig()
+    private var rig = Rig()
     private let ground = CALayer(), breath = CALayer(), effects = CALayer()
     private(set) var mood = Mood.idle
     private var still = false
@@ -43,6 +43,29 @@ final class Cat {
         breath.addSublayer(rig.root)
         layer.addSublayer(effects)
         tune()
+    }
+
+    var look: Look { rig.look }
+
+    /// Turns into another character with a hop and a puff.
+    func become(_ look: Look) {
+        guard look.id != rig.look.id else { return }
+        let before = rig
+        rig = Rig(look, after: before)
+        rig.setScale(effects.contentsScale)
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        breath.replaceSublayer(before.root, with: rig.root)
+        CATransaction.commit()
+        stayAwake()
+        guard hold == .none, !still, !paused else { return }
+        rig.kick(.squash, -5)
+        rig.kick(.earLeft, 5)
+        rig.kick(.earRight, -5)
+        rig.kick(.tailTip, -3)
+        climb = 130
+        burst()
+        move()
     }
 
     private func tune() {
@@ -643,7 +666,7 @@ final class Cat {
             let path = CGMutablePath()
             path.move(to: .zero)
             path.addLine(to: along * 6.5)
-            for (color, width) in [(Ink.line, CGFloat(4.6)), (Ink.spark, 2.8)] {
+            for (color, width) in [(rig.look.line, CGFloat(4.6)), (Ink.spark, 2.8)] {
                 let shape = CAShapeLayer()
                 shape.path = path
                 shape.strokeColor = color
@@ -666,8 +689,8 @@ final class Cat {
             let angle = CGFloat(index) / 8 * 2 * .pi + .random(in: -0.2...0.2)
             let shape = CAShapeLayer()
             shape.path = CGPath(ellipseIn: CGRect(x: -2.6, y: -2.6, width: 5.2, height: 5.2), transform: nil)
-            shape.fillColor = [Ink.spark, Ink.orange, Ink.heart][index % 3]
-            shape.strokeColor = Ink.line
+            shape.fillColor = rig.look.confetti[index % 3]
+            shape.strokeColor = rig.look.line
             shape.lineWidth = 1.1
             let start = CGPoint(x: cos(angle) * 30, y: 72 + sin(angle) * 26)
             let end = CGPoint(x: cos(angle) * 58, y: 76 + sin(angle) * 48)
@@ -683,7 +706,7 @@ final class Cat {
         let shape = CAShapeLayer()
         shape.path = Art.heart
         shape.fillColor = Ink.heart
-        shape.strokeColor = Ink.line
+        shape.strokeColor = rig.look.line
         shape.lineWidth = 1.4
         shape.lineJoin = .round
         let start = CGPoint(x: .random(in: -26...26), y: 100), drift = CGFloat.random(in: -7...7)
@@ -696,7 +719,7 @@ final class Cat {
 
     private func snore() {
         for index in 0..<2 {
-            for (color, width) in [(Ink.white, CGFloat(4.4)), (Ink.line, 2)] {
+            for (color, width) in [(Ink.white, CGFloat(4.4)), (rig.look.line, 2)] {
                 let shape = CAShapeLayer()
                 shape.path = Art.snore
                 shape.strokeColor = color
