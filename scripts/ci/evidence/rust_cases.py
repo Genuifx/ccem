@@ -50,3 +50,106 @@ edit('51382d2e','skill_search_uses_login_path_and_removes_nested_session_marker'
      '.env("PATH", user_path)\n        .env_remove("CLAUDECODE")',
      '; if !#FAULT# { cmd.env("PATH", user_path).env_remove("CLAUDECODE"); } cmd')
 at('c560dfad','native_event_log_replays_events_after_reopen','native_event_log','append','return Ok(());')
+
+# Bind later examples directly to the index. No lookups by line number.
+from evidence import CASES
+
+
+def case(i, file=None, test=None):
+    row = CASES[i]
+    path = file or row["path"].split("src-tauri/src/")[-1].removesuffix(".rs")
+    name = test or row["check_or_reason"].split(" [jobs ")[0].split("::")[-1]
+    return row["commit"][:8], name, path
+
+
+# Hourly totals used to include all providers. The old week buckets began on Sunday.
+remove(*case(45), '''if source_filter.is_some_and(|filter| bucket.source != filter) {
+            continue;
+        }''', 2)
+expr(*case(122), 'jan1.weekday().num_days_from_monday()', 'jan1.weekday().num_days_from_sunday()')
+remove(*case(59), r'owned_steps.push(("\t".to_string(), Duration::from_millis(120)));')
+edit(*case(63), 'if record.status == "error" && !is_native_terminal_status(&next_status) {',
+     'if !#FAULT# && record.status == "error" && !is_native_terminal_status(&next_status) {')
+edit(*case(65), 'strip_internal_tips_from_user_content(&mut content);',
+     'if #FAULT# && content.is_string() { continue; } strip_internal_tips_from_user_content(&mut content);')
+
+expr(*case(68), 'dedupe_provenance_alias_history_sessions(sessions, records)', 'sessions')
+edit(*case(69), 'fn helper_output_reports_initialization_failure(line: &str) -> bool {',
+     '''fn skip_initial_images(images: &Option<&[PromptImage]>) -> bool {
+        #FAULT# || images.is_none()
+    }
+    fn helper_output_reports_initialization_failure(line: &str) -> bool {''')
+edit(*case(69), '''#[serde(skip_serializing_if = "Option::is_none")]
+        initial_images: Option<&'a [PromptImage]>,''',
+     '''#[serde(skip_serializing_if = "skip_initial_images")]
+        initial_images: Option<&'a [PromptImage]>,''')
+# Progress and other JSONL records are not conversation turns.
+edit(*case(77), 'if msg_type == "file-history-snapshot" || msg_type == "progress" {',
+     'if #FAULT# && msg_type == "progress" { break; } if msg_type == "file-history-snapshot" || msg_type == "progress" {')
+at(*case(79), 'append_interactive_prompt_response_event', 'return Ok(());')
+at(*case(110), 'is_context_usage_probe_error', 'return false;')
+edit(*case(116), 'if !is_current {\n            if errors.is_empty() {',
+     'if !#FAULT# && !is_current {\n            if errors.is_empty() {')
+at(*case(118), 'is_recoverable_native_helper_error', 'return false;')
+at(*case(139), 'should_skip_claude_conversation_message', 'return false;')
+
+# Native launch, handoff and history. Use the surviving path, including fake terminal captures.
+edit(*case(150, test="pending_handoff_gates_query_mutations_until_session_meta_completes_it"),
+     'if record.provider_session_id.is_some() {\n            drop(_reconnect_guard);',
+     '''if #FAULT# && record.provider_session_id.is_none() {
+         return Err("Session id is not ready for terminal handoff yet".into());
+     }
+     if record.provider_session_id.is_some() {
+            drop(_reconnect_guard);''')
+at(*case(151), 'enrich_subagent_records', 'return;')
+edit(*case(152), 'format!(\n        r#"你是企业微信机器人普通用户准入审核器',
+     'let policy = if #FAULT# { "" } else { policy }; format!(\n        r#"你是企业微信机器人普通用户准入审核器')
+edit(*case(155), 'if pending_handoff_terminal.is_some()\n                    && self.current_record',
+     'if !#FAULT# && pending_handoff_terminal.is_some()\n                    && self.current_record')
+expr(*case(159), 'version.parsed > best_version.parsed', 'index < *best_index')
+at(*case(168, test="launch_healthcheck_captures_exited_pane_and_cleans_session"),
+   'verify_target_survived_launch', 'return self.inspect_target(target);')
+expr(*case(185), 'normalized_existing_or_raw(&skill_file)', 'skill_file')
+at(*case(186), 'resolve_cron_env_name', 'return config::read_config().ok().and_then(|cfg| cfg.current);')
+at(*case(196, 'bot_binding'), 'claim_native_relay', 'return true;')
+at(*case(203), 'resolve_workspace_path', 'return Ok(std::path::Path::new(working_dir).join(file_path));')
+at(*case(209), 'redact_sse_stream', 'return text.to_string();')
+at(*case(212), 'should_publish_control_descriptor_for_env', 'return true;')
+at(*case(220), 'build_tmux_environment_loader', 'return String::new();')
+expr(*case(225), 'runtime_perm_mode.unwrap_or(perm_mode)', 'perm_mode')
+expr(*case(244), 'handle.terminal_env_vars.clone()', 'HashMap::new()')
+expr(*case(245), 'quote_posix_shell_word(working_dir)',
+     r'''format!("\"{}\"", working_dir.replace('\\', "\\\\").replace('"', "\\\""))''', 4)
+edit(*case(253, 'bot_binding/formatting'), 'let route_id = bot_binding_route_id(info);\n    let project = info',
+     '''let route_id = if #FAULT# { info.task_id.clone() } else { bot_binding_route_id(info) };
+    let project = info''')
+expr(*case(322), 'launch_error_pane_tail(&pane_output)', 'String::new()')
+
+# Use only the isolated synthetic payloads and temporary directories in the named tests.
+edit(*case(224), '.map(|k| crypto::decrypt_local_secret("local auth token", k))',
+     '.map(|k| if #FAULT# { crypto::decrypt_local_secret("local auth token", k).or_else(|_: String| Ok::<String,String>(k.into())) } else { crypto::decrypt_local_secret("local auth token", k) })')
+edit(*case(228), '''crate::secure_fs::ensure_private_dir(key_dir)
+        .map_err(|e| format!("Failed to create config directory for install key: {}", e))?;''',
+     '''if !#FAULT# { crate::secure_fs::ensure_private_dir(key_dir)
+        .map_err(|e| format!("Failed to create config directory for install key: {}", e))?; }''')
+edit(*case(228), 'let encoded = hex::encode(new_key);',
+     'if #FAULT# && !key_dir.is_dir() { return Ok(new_key); } let encoded = hex::encode(new_key);')
+edit(*case(230), 'if let Err(error) = self.save_to_disk_result() {\n            let mut sessions = self.lock_sessions();',
+     'if #FAULT# { return Ok(()); } if let Err(error) = self.save_to_disk_result() {\n            let mut sessions = self.lock_sessions();')
+at(*case(236), 'encrypt_weixin_settings', 'return Ok(settings);')
+edit(*case(239), '.create_new(true)\n        .mode(0o600)',
+     '.create_new(!#FAULT#)\n        .create(#FAULT#)\n        .mode(0o600)')
+at(*case(241), 'redact_telegram_token', 'return value.to_string();')
+edit(*case(242), 'let mut result = Vec::new();\n    for part in field.split(\',\') {',
+     '''let mut result = Vec::new();
+    for part in field.split(',') {
+        if #FAULT# && part.parse::<u32>().is_err() { continue; }''')
+edit(*case(252), 'match file.try_lock_exclusive() {',
+     'match if #FAULT# { Ok(()) } else { file.try_lock_exclusive() } {')
+edit(*case(258), '"headers": { "req_id": req_id },\n        "body": {\n            "chatid": chatid,\n            "msgtype": "stream",',
+     '''"headers": { "req_id": if #FAULT# { uuid::Uuid::new_v4().to_string() } else { req_id.to_string() } },
+        "body": {
+            "chatid": chatid,
+            "msgtype": "stream",''')
+
+at(*case(316), 'apply_enabled_environments_update', '*settings = DesktopSettings::default(); settings.enabled_environments = names; return;')

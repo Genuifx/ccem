@@ -14,7 +14,7 @@ texts, variants = {}, {}
 
 def edit(commit, test, file, old, new, count=1):
     i = BY_HASH[commit]
-    assert "#FAULT#" in new and old and new != old
+    assert ("#FAULT#" in new or i in variants) and old and new != old
     assert not file.endswith(("_tests", "/tests"))
     if file not in texts:
         texts[file] = (SOURCE / (file + ".rs")).read_text()
@@ -86,7 +86,7 @@ def exercise(exe, test, root, selected):
     locations = []
     for file, line in re.findall(r"panicked at (src/[\w./-]+\.rs):(\d+):\d+", log):
         source = (CRATE / file).read_text().splitlines()[int(line) - 1].strip()
-        kind = re.search(r"\b(assert(?:_eq|_ne)?!|expect\(|unwrap(?:_err)?\(|panic!)", source)
+        kind = re.search(r"\b(assert(?:_eq|_ne)?!|expect(?:_err)?\(|unwrap(?:_err)?\(|panic!)", source)
         locations.append([file, int(line), kind[1] if kind else "custom"])
     reached = signal.is_file() and signal.read_text() == str(selected)
     clean = "test result: ok. 1 passed;" in log and test + " ... ok" in log
@@ -107,7 +107,18 @@ def run():
             test = matches[0]
             good, passed, _ = exercise(binary, test, root, 0)
             bad, active, locations = exercise(binary, test, root, i)
-            detected = passed and active and bad == 101 and any(loc[2].startswith("assert") for loc in locations)
+            # Rust tests also use Result::expect_err to assert rejection. Only
+            # accept an expected success at a specifically reviewed call site.
+            def assertion(loc):
+                file, line, kind = loc
+                if kind.startswith("assert") or kind == "expect_err(":
+                    return True
+                expected = {
+                    150: '.expect("queue pending handoff")',
+                    230: '.expect("sessions file")',
+                }.get(i)
+                return expected and expected in (CRATE / file).read_text().splitlines()[line - 1]
+            detected = passed and active and bad == 101 and any(assertion(loc) for loc in locations)
             record(i, "rust-fault", test, good, bad, detected, passed=passed, active=active,
                    failures=locations, patch=digest(json.dumps(patches).encode()),
                    paths=sorted(set(p[0] + ".rs" for p in patches)))

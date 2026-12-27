@@ -23,7 +23,8 @@ def included(path):
         return False
     return path.endswith((".ts", ".tsx", ".mts", ".jsx", ".js", ".mjs", ".cjs", ".css", ".toml",
                           ".json", ".md", ".mdx", ".svg", ".sh", ".ps1", ".yaml", ".yml", ".html",
-                          ".bat", ".txt", ".jsonl", ".rs"))
+                          ".bat", ".txt", ".jsonl", ".rs", ".webp", ".png", ".jpg", ".jpeg",
+                          ".woff", ".woff2", ".ttf"))
 
 
 def production(path):
