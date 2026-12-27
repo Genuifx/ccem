@@ -436,9 +436,9 @@ Costs come from the usage records ccem can read and known model prices. Where a 
 
 ![Tray Cockpit](./screenshots/tray-cockpit.webp)
 
-A native macOS menu-bar panel for the three things you check most. Type a line to message a Lead or start a session in a project, see which sessions are working or waiting for you (and answer a Lead's question on the spot), and read today's cost with an hourly or daily trend. The icon shows a dot when something needs you. Right-click it to switch the environment or permission mode.
+A panel in the menu bar (macOS) or the taskbar tray (Windows) for the three things you check most. Type a line to message a Lead or start a session in a project, see which sessions are working or waiting for you (and answer a Lead's question on the spot), and read today's cost with an hourly or daily trend. The icon shows a dot when something needs you. Right-click it to switch the environment or permission mode.
 
-The native panel needs macOS 14 or later. Windows and older macOS versions keep the earlier dashboard panel.
+On macOS 14 or later the panel is fully native, with Liquid Glass on macOS 26. On Windows it is an acrylic flyout that rises from the taskbar.
 
 ## Also in the Box
 

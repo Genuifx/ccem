@@ -83,6 +83,8 @@ mod tmux;
 mod tray;
 #[cfg(target_os = "macos")]
 mod tray_native;
+mod tray_panel;
+mod tray_window;
 mod unified_runtime;
 mod unified_session;
 mod user_prompt_display;
@@ -185,7 +187,8 @@ use terminal::{
     ArrangeLayout, ArrangeSessionInfo, TerminalInfo, TerminalType, TmuxAttachTerminalInfo,
     TmuxAttachTerminalType,
 };
-use tray::{create_tray, TRAY_COCKPIT_LABEL};
+use tray::create_tray;
+use tray_window::TRAY_COCKPIT_LABEL;
 
 #[derive(Debug, serde::Serialize, serde::Deserialize, Clone)]
 struct LoadedEnv {
@@ -1719,7 +1722,6 @@ fn reject_native_browser_activation(
 }
 
 /// `send_native_session_input` for in-app callers with plain text (the tray).
-#[cfg(target_os = "macos")]
 pub(crate) fn send_user_input(app: &tauri::AppHandle, runtime_id: &str, text: &str) -> Result<(), String> {
     let native_state = app.state::<Arc<NativeRuntimeManager>>();
     {
@@ -6452,9 +6454,9 @@ pub fn run_desktop_app() -> i32 {
             browser::login::surface_commands::ipc::browser_surface_navigation_action,
             browser::login::surface_commands::ipc::browser_surface_control,
             browser::login::surface_commands::ipc::browser_surface_close_popup,
-            tray::open_tray_cockpit,
-            tray::get_tray_runtime_snapshot,
-            tray::resize_tray_cockpit,
+            tray_window::open_tray_cockpit,
+            tray_window::resize_tray_cockpit,
+            tray_panel::tray_panel_action,
             app_updates::get_app_version,
             app_updates::check_app_update,
             app_updates::install_app_update,
@@ -6712,12 +6714,10 @@ pub fn run_desktop_app() -> i32 {
                 match event {
                     WindowEvent::CloseRequested { api, .. } => {
                         api.prevent_close();
-                        if let Err(error) = tray::hide_tray_cockpit(window.app_handle()) {
-                            eprintln!("Tray cockpit close warning: {}", error);
-                        }
+                        tray_window::close(window.app_handle());
                     }
                     WindowEvent::Focused(false) => {
-                        tray::hide_tray_cockpit_on_blur(window.app_handle());
+                        tray_window::close_on_blur(window.app_handle());
                     }
                     _ => {}
                 }

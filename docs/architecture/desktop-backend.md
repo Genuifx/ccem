@@ -24,8 +24,10 @@ Source: `apps/desktop/src-tauri/src/`
 | `skills.rs` | ~820 | Streaming skill search, GitHub install/uninstall |
 | `jsonl_watcher.rs` | ~760 | File watcher for live JSONL log updates |
 | `session.rs` | ~520 | `SessionManager` — terminal-backed session persistence |
-| `tray.rs` | ~1130 | Tray icon, its right-click environment/permission menus, and the web panel used on Windows and macOS 13 or older |
-| `tray_native.rs`, `../native/tray/` | ~720 | Native menu bar panel (macOS 14+): Rust builds JSON snapshots and handles actions, SwiftUI draws them. `build.rs` compiles the Swift files with `swiftc`. Lead avatars come from `scripts/generate-tray-avatars.mjs`; rerun it after changing `LeadAvatar.tsx` |
+| `tray.rs` | ~610 | Tray icon with its attention dot, and the right-click environment/permission menus |
+| `tray_panel.rs` | ~700 | What the tray panel shows and what its buttons do, on every platform: JSON messages out, `Action`s in |
+| `tray_native.rs`, `../native/tray/` | ~90 | The macOS 14+ panel: bridge to SwiftUI, compiled by `build.rs` with `swiftc`. Lead avatars come from `scripts/generate-tray-avatars.mjs`; rerun it after changing `LeadAvatar.tsx` |
+| `tray_window.rs` | ~390 | The web panel's window on Windows (acrylic) and macOS 13 or older; content is `src/pages/TrayPanel.tsx`. On a newer Mac, `CCEM_DESKTOP_DEV_WEB_TRAY=1 pnpm tauri:dev` shows it |
 | `unified_runtime.rs` | — | `UnifiedSessionManager` — facade over headless + interactive |
 | `unified_session.rs` | — | `UnifiedSessionInfo`, `RuntimeInput`, debug types |
 | `event_bus.rs` | — | `ReplayBatch` — sequential event buffering for frontend polling |

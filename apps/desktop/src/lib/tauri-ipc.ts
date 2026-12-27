@@ -22,6 +22,7 @@ import type {
   BrowserSurfaceSyncRequest,
   BrowserSurfaceSnapshotMutationResponse,
 } from '@/lib/browserSurfaceIpc';
+import type { TrayAction } from '@/lib/trayPanel';
 import type { UsageStats as AnalyticsUsageStats } from '@/types/analytics';
 import type {
   RouterConfig,
@@ -102,7 +103,7 @@ export interface TauriCommands extends RelayCommands {
   mark_pet_notification_read: [{ notificationId: string }, PetNotificationReadState];
   open_pet_notification: [{ request: PetOpenSessionRequest }, void];
   open_tray_cockpit: [{ x?: number | null; y?: number | null }, void];
-  get_tray_runtime_snapshot: [void, TrayRuntimeSnapshot];
+  tray_panel_action: [{ action: TrayAction }, void];
   get_tray_usage_stats: [void, AnalyticsUsageStats | null];
   resize_tray_cockpit: [{ panelHeight: number }, void];
   get_telegram_settings: [void, TelegramSettings];
@@ -1827,34 +1828,6 @@ export interface CronWecomNotification {
   botId?: string | null;
   peerId?: string | null;
   enabled?: boolean | null;
-}
-
-export interface TrayNativeSession {
-  runtimeId: string;
-  provider: string;
-  providerSessionId?: string | null;
-  title?: string | null;
-  projectDir: string;
-  status: string;
-  updatedAt: string;
-}
-
-export interface TrayRuntimeSnapshot {
-  currentEnv: string;
-  permissionMode: string;
-  nativeSessions: TrayNativeSession[];
-  cronNextRuns: Record<string, string>;
-  theme: string;
-  sessions: Array<{
-    id: string;
-    client: string;
-    env_name: string;
-    perm_mode: string;
-    working_dir: string;
-    status: string;
-    start_time: string;
-  }>;
-  cronTasks: CronTask[];
 }
 
 export interface CronTaskRun {
