@@ -5,6 +5,7 @@ from pathlib import Path
 import re
 import subprocess as sp
 import tempfile
+import rust_test_pairs
 from evidence import BY_HASH, CASES, ROOT, digest, record
 
 CRATE = ROOT / "apps/desktop/src-tauri"
@@ -49,6 +50,7 @@ def build(root):
     import rust_cases  # register the reviewed changes
     for file, src in texts.items():
         (SOURCE / (file + ".rs")).write_text(src)
+    rust_test_pairs.prepare(SOURCE)
     bridge = SOURCE / BRIDGE
     close = "self.closed.store(true, Ordering::Release);"
     src = bridge.read_text()
@@ -77,13 +79,14 @@ fn evidence_variant(id: u32) -> bool {
     return binaries[0]
 
 
-def exercise(exe, test, root, selected):
+def exercise(exe, test, root, selected, extra_env=None):
     (root / "selected").write_text(str(selected))
     signal = root / "reached"
     signal.unlink(missing_ok=True)
     with tempfile.TemporaryDirectory() as home:
         env = {k: os.environ[k] for k in ("PATH", "LANG", "TMPDIR", "TZ", "USER") if k in os.environ}
         env.update(HOME=home, CCEM_REQUIRE_TMUX_TESTS="1", SHELL="/bin/sh")
+        env.update(extra_env or {})
         try:
             result = sp.run([exe, "--exact", test, "--nocapture"], cwd=CRATE, env=env,
                             stdout=sp.PIPE, stderr=sp.STDOUT, timeout=35, text=True, errors="replace")
@@ -106,6 +109,7 @@ def run():
         binary = build(root)
         names = [r[:-6] for r in sp.check_output([binary, "--list"], cwd=CRATE, text=True).splitlines()
                  if r.endswith(": test")]
+        rust_test_pairs.run(binary, names, root, SOURCE, exercise)
         observer, = [name for name in names if name.endswith(
             "::closing_an_observer_unblocks_its_exact_reader_while_the_sender_is_retained")]
         for _ in range(12):

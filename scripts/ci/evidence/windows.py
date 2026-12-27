@@ -147,7 +147,7 @@ def root_check(s):
     let dir = std::env::current_dir().unwrap();
     for root in [dir.clone(),fs::canonicalize(&dir).unwrap()] {
         let result = validate_no_symlinks(&root.join("new-profile").join("profiles.json"));
-        assert!(result.is_ok(), "{result:?}");
+        assert_eq!(result, Ok(()));
         assert!(validate_no_symlinks(&root.join("invalid\0component")).is_err());
     }
 }"""

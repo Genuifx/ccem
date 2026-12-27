@@ -6,6 +6,20 @@ from evidence import CASES, LANE, SHA, git, record
 from sandbox import DEPS, tree, export, production, compare
 
 
+# Several runtime fixes also repaired cache / transcript bugs. Use those
+# deterministic checks instead of trying to force a particular thread schedule.
+ALTERNATES = {
+    543: ("workspace-event-subset-fold",
+          "subset fold rebuilds todos when mergeWorkspaceReplayEvents replaces same-count events from sqlite"),
+    544: ("workspace-event-subset-fold",
+          "subset fold appends in O(appended) without rescanning 5000 historical events"),
+    545: ("workspace-event-subset-fold",
+          "prefix pruning via pruneRawEventTail preserves completed background tasks across fold and subsequent appends"),
+    546: ("workspace-split-skill-caches",
+          "late context-A active skills result arriving after focus moves to context B never overwrites pane B cache"),
+}
+
+
 def materialize(root, files):
     export(files, root)
     for dep in DEPS:
@@ -18,11 +32,14 @@ def run():
     selected = {int(s) for s in os.environ.get("CASE_IDS", "").split(",") if s}
     for i, case in CASES.items():
         file = case["path"]
+        title = case["check_or_reason"].split(" [jobs ")[0]
+        if i in ALTERNATES:
+            stem, title = ALTERNATES[i]
+            file = "apps/desktop/test/" + stem + ".test.mjs"
         if ((i not in selected if selected else i % 4 != int(LANE[-1])) or not file.endswith((".test.ts", ".test.mjs"))
                 or not file.startswith(("apps/", "packages/", "server/"))
                 or i in {384, 387, 397, 459, 471, 530, 534}):
             continue
-        title = case["check_or_reason"].split(" [jobs ")[0]
         rev = case["commit"]
         fixed, parent = tree(rev), tree(rev + "^")
         changed = sorted(path for path in fixed.keys() | parent.keys()
@@ -54,4 +71,4 @@ def run():
             if hit:
                 break
         method, base, paths, good, bad, hit, details = receipt
-        record(i, method, title, good, bad, hit, base=base, paths=paths, **details)
+        record(i, method, title, good, bad, hit, base=base, path=file, paths=paths, **details)

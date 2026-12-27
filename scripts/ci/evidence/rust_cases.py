@@ -339,3 +339,7 @@ remove(*case(595), '''if prefix == THINKING && (inner.trim_start().starts_with("
         || inner.trim_start().starts_with("已连续收到 ")) {
         return None;
     }''')
+
+at(*case(432, "native_runtime/terminal_handoff",
+         "handoff_reservation_fences_reconnect_while_the_output_pump_remains_available"),
+   "reject_reconnect_during_handoff", "return Ok(());")

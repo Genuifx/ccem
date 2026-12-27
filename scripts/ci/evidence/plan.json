@@ -1,13 +1,14 @@
 [
   {
+    "lane": "rust",
+    "os": "macos-latest"
+  },
+  {
     "lane": "windows",
     "os": "windows-latest"
   },
   {
-    "lane": "clippy"
-  },
-  {
-    "lane": "browser-0",
-    "ids": "109,538,540"
+    "lane": "pair-0",
+    "ids": "543,544,545,546"
   }
 ]
