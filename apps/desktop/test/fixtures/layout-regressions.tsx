@@ -33,7 +33,10 @@ const session: HistorySessionItem = {
 };
 if (query.has('fullscreen')) Object.defineProperty(navigator, 'platform', { value: 'MacIntel' });
 mockWindows('main');
-mockIPC(async command => {
+const windowActions: unknown[] = [];
+Object.assign(window, { windowActions });
+mockIPC(async (command, args) => {
+  if (command === 'window_control') windowActions.push(args);
   if (command === 'plugin:window|is_fullscreen') return query.has('fullscreen');
   if (command === 'get_settings') return { language: 'en' };
   if (command === 'list_workspace_session_references') return [];

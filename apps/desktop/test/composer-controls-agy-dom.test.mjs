@@ -254,7 +254,7 @@ test('ComposerControls renders dynamic Antigravity models and per-model effort l
     });
     assert.match(trigger.textContent, /Orchestrator \(Neon\)/);
     assert.doesNotMatch(trigger.textContent, /High/);
-    assert.equal(container.querySelector('[role="slider"]'), null);
+    assert.ok(container.querySelector('[role="slider"]') === null);
 
     // 4. Live ACP configOptions override static catalog
     await act(async () => {

@@ -6,6 +6,7 @@ import tauri from '../src-tauri/tauri.conf.json' with { type: 'json' };
 import en from '../src/locales/en.json' with { type: 'json' };
 import zh from '../src/locales/zh.json' with { type: 'json' };
 import { layoutBrowser } from './helpers/layout-browser.mjs';
+import { exerciseComposerFileDrop } from './helpers/composer-file-drop.mjs';
 
 let browser;
 before(async () => { browser = await layoutBrowser(); });
@@ -137,6 +138,11 @@ test('the composer grows, wraps long input, keeps a new line and clears after se
   await page.waitForFunction(el => el.innerText === '', await editor.elementHandle());
   await paint(page);
   assert.ok(Math.abs((await editor.boundingBox()).height - empty.height) <= 1, 'submission restores the empty height');
+});
+
+test('webview drops preserve the draft and submit deduplicated attachments at double pixel density', async t => {
+  const page = await browser.open(t, 'session-reference-composer', 1200, 900, 2);
+  await exerciseComposerFileDrop(page);
 });
 
 test('compact composer aligns both round actions with the shell corners', async t => {
@@ -303,6 +309,12 @@ test('macOS fullscreen lights and status controls share the native titlebar base
     assert.ok(Math.abs(row.y + row.height / 2 - light.y - light.height / 2) < 1, mode);
     await sidePanel.click();
   }
+  for (const label of [en.common.minimize, en.common.exitFullscreen, en.common.close]) {
+    await button(controls, label).click();
+  }
+  assert.deepEqual(await page.evaluate(() => window.windowActions), [
+    { action: 'minimize' }, { action: 'exit-fullscreen' }, { action: 'close' },
+  ]);
 });
 
 test('starting a suggested session keeps the confirmation inside an actionable button', async t => {
@@ -427,6 +439,35 @@ test('a multi-node annotation keeps the selection clear and tracks its text whil
   await reachable(edit);
   await edit.click();
   assert.equal(await note.inputValue(), 'Remember this');
+});
+
+test('model shares use the selected time buckets and display visibly distinct bars', async t => {
+  const page = await browser.open(t, 'settings-profile?analytics', 480, 360);
+  const rows = await page.locator('#root').innerText();
+  assert.match(rows, /Beta\s*30\s*75\.0%\s*Alpha\s*10\s*25\.0%/);
+  assert.doesNotMatch(rows, /Other/);
+  const bars = await page.locator('#root div[style*="width"]').evaluateAll(elements =>
+    elements.map(el => ({ width: el.clientWidth, color: getComputedStyle(el).backgroundColor })));
+  assert.equal(bars.length, 2);
+  assert.ok(Math.abs(bars[0].width - 3 * bars[1].width) < 3);
+  assert.notEqual(bars[0].color, bars[1].color);
+  for (const bar of bars) assert.notEqual(bar.color, 'rgba(0, 0, 0, 0)');
+});
+
+test('theme selection updates the visible palette and persists the selected mode', async t => {
+  const page = await browser.open(t, 'settings-profile', 1260, 760);
+  const dark = button(page, en.settings.dark);
+  await dark.waitFor();
+  const palette = () => dark.evaluate(el => getComputedStyle(el).getPropertyValue('--background'));
+  const light = await palette();
+  assert.ok(light.trim());
+  await dark.click();
+  await page.waitForFunction(() => window.profileCalls.some(c => c.args.settings?.theme === 'dark'));
+  assert.notEqual(await palette(), light);
+  await page.emulateMedia({ colorScheme: 'light' });
+  await button(page, en.settings.system).click();
+  await page.waitForFunction(() => window.profileCalls.some(c => c.args.settings?.theme === 'system'));
+  assert.equal(await palette(), light);
 });
 
 test('switching the settings language also translates an empty environment search', async t => {

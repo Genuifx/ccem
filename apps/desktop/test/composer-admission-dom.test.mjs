@@ -728,9 +728,7 @@ test('native queued prompt renders in the dock before and outside the composer c
     item.querySelector('[aria-label="workspace.composerRemoveQueued"]'),
     'pending backend-owned queue rows must expose the safe cancel action',
   );
-  assert.equal(
-    queue.querySelector('button:not([aria-label="workspace.composerRemoveQueued"])'),
-    null,
+  assert.ok(queue.querySelector('button:not([aria-label="workspace.composerRemoveQueued"])') === null,
     'backend-owned queue rows must not expose the legacy flush action',
   );
 });
@@ -746,9 +744,7 @@ test('mixed native and legacy queues expose no misleading list-wide flush action
     rows.map((row) => row.getAttribute('data-ccem-composer-queued-message')),
     ['native-first', 'legacy-second'],
   );
-  assert.equal(
-    queue.querySelector('button:not([aria-label="workspace.composerRemoveQueued"])'),
-    null,
+  assert.ok(queue.querySelector('button:not([aria-label="workspace.composerRemoveQueued"])') === null,
     'mixed queues must not expose a list-wide flush action that only flushes legacy rows',
   );
 });
@@ -1178,7 +1174,7 @@ test('accepted attention reply keeps new draft and cannot become retryable on re
   assert.equal(mounted.state.result, true);
   assert.equal(mounted.text(), 'new pending feedback');
   assert.equal(mounted.state.optimistic.length, 1);
-  assert.equal(container.querySelector('[data-composer-rejected-draft]'), null);
+  assert.ok(container.querySelector('[data-composer-rejected-draft]') === null);
   mounted.unmount();
 });
 
@@ -1286,7 +1282,7 @@ for (const limit of ['count', 'chars']) {
     mounted.state.removeAnnotation(extraId);
     mounted.recover();
     assert.equal(container.querySelectorAll('[data-composer-rejected-draft]').length, 0);
-    assert.equal(container.querySelector('[role="alert"]'), null);
+    assert.ok(container.querySelector('[role="alert"]') === null);
     assert.ok(mounted.state.annotations.pendingAnnotations.some(a => a.id === editedId && a.note.startsWith('N')));
     assert.ok(mounted.state.annotations.pendingAnnotations.some(a => a.note === (limit === 'count' ? 'original 0' : 'o'.repeat(1000))));
     assert.match(mounted.text(), /current B/);
@@ -1523,14 +1519,14 @@ test('unreadable skill read failure shows a persistent inline error strip with r
   assert.match(strip.textContent, /composerSkillReadErrorHint/);
   assert.match(strip.textContent, /qa-review/, 'failing skill identity uses the skill directory name');
   await mounted.click('[data-composer-skill-read-error] [aria-label="common.close"]');
-  assert.equal(container.querySelector('[data-composer-skill-read-error]'), null, 'dismiss removes the strip');
+  assert.ok(container.querySelector('[data-composer-skill-read-error]') === null, 'dismiss removes the strip');
 
   // Retry: the same draft resubmits, and a now-readable skill reaches admission
   // while the strip is cleared by the new submit attempt.
   globalThis.__acceptanceInvoke = () => [];
   mounted.typeText(original);
   await mounted.submit();
-  assert.equal(container.querySelector('[data-composer-skill-read-error]'), null, 'a fresh submit attempt clears the stale strip');
+  assert.ok(container.querySelector('[data-composer-skill-read-error]') === null, 'a fresh submit attempt clears the stale strip');
   assert.equal(mounted.state.calls, 1, 'retry path reaches admission once the skill reads');
   await mounted.resolve();
 });

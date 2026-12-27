@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { ComputerIcon } from '@hugeicons/core-free-icons';
+import ComputerIcon from '@hugeicons/core-free-icons/ComputerIcon';
 import type { PairingOffer } from '@ccem/relay-protocol';
 import { Header } from './components/Header';
 import { Icon } from './components/Icon';

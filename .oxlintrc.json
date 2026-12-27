@@ -25,5 +25,17 @@
     "no-unsafe-finally": "error",
     "no-unsafe-optional-chaining": "error",
     "no-unused-expressions": "error"
-  }
+  },
+  "overrides": [
+    {
+      "files": ["apps/desktop/src/**/*", "apps/mobile-web/src/**/*"],
+      "rules": {
+        "no-restricted-imports": ["error", { "paths": [
+          { "name": "@ccem/core", "message": "Use @ccem/core/browser to keep Node APIs out of the UI." },
+          { "name": "@hugeicons/core-free-icons", "message": "Import each icon from its public subpath to bound compiler memory." },
+          { "name": "@lobehub/icons", "message": "Import only the provider icon you need." }
+        ] }]
+      }
+    }
+  ]
 }

@@ -161,7 +161,7 @@ async function mountStartupRecovery() {
 test('recovered renderer acknowledges a committed startup screen before the 20s watchdog without opening the workspace', async (t) => {
   const mounted = await mountStartupRecovery();
   t.after(() => mounted.unmount());
-  assert.equal(mounted.container.querySelector('[data-workspace]'), null);
+  assert.ok(mounted.container.querySelector('[data-workspace]') === null);
   assert.equal(mounted.container.querySelector('[data-startup-progress]').textContent, 'restoringSessions');
   await mounted.advance(1000);
   const acknowledgements = () => mounted.calls.filter(call => call.command === 'webcontent_frontend_ready');
@@ -169,7 +169,7 @@ test('recovered renderer acknowledges a committed startup screen before the 20s 
   assert.equal(acknowledgements()[0].at, 1000, 'frozen paint scheduling still acknowledges before the native watchdog');
   await mounted.advance(29_000);
   assert.equal(acknowledgements().length, 1, 'polling healthy native startup does not duplicate renderer ACKs');
-  assert.equal(mounted.container.querySelector('[data-workspace]'), null, 'native startup remains the admission gate after 30s');
+  assert.ok(mounted.container.querySelector('[data-workspace]') === null, 'native startup remains the admission gate after 30s');
   assert.equal(mounted.container.querySelector('[data-startup-progress]').textContent, 'restoringSessions');
   assert.deepEqual(mounted.notices, [], 'do not claim full recovery while native startup is pending');
 
@@ -189,7 +189,7 @@ test('failed native startup remains gated even though its renderer is responsive
   t.after(() => mounted.unmount());
   mounted.setNativePhase('failed');
   await mounted.advance(30_000);
-  assert.equal(mounted.container.querySelector('[data-workspace]'), null);
+  assert.ok(mounted.container.querySelector('[data-workspace]') === null);
   assert.equal(mounted.container.querySelector('[data-startup-progress]').textContent, 'failed');
   assert.equal(mounted.calls.filter(call => call.command === 'webcontent_frontend_ready').length, 1);
   assert.deepEqual(mounted.notices, []);

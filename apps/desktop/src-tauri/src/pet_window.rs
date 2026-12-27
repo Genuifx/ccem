@@ -1,7 +1,9 @@
+#[cfg(target_os = "macos")]
+use std::sync::Arc;
 use std::{
     sync::{
         atomic::{AtomicBool, AtomicU64, Ordering},
-        Arc, Mutex, OnceLock,
+        Mutex, OnceLock,
     },
     time::{Duration, Instant},
 };
@@ -586,10 +588,11 @@ pub fn handle_page_load(webview: &Webview, event: tauri::webview::PageLoadEvent)
             policy.on_page_loaded();
         }
         if is_pet_enabled() {
+            #[cfg(target_os = "macos")]
             let epoch = current_pet_epoch();
             if let Some(window) = webview.app_handle().get_webview_window(PET_WINDOW_LABEL) {
+                #[cfg(target_os = "macos")]
                 if let Some(size) = current_pet_window_logical_size(&window) {
-                    #[cfg(target_os = "macos")]
                     let _ = sync_pet_window_macos_frame(&window, size, Some(epoch));
                 }
                 schedule_pet_window_logical_frame_refresh(&window, false);
@@ -638,8 +641,8 @@ pub fn handle_webcontent_terminated(webview: &Webview) {
                 window
                     .reload()
                     .map_err(|e| format!("reload pet window: {e}"))?;
+                #[cfg(target_os = "macos")]
                 if let Some(size) = current_pet_window_logical_size(&window) {
-                    #[cfg(target_os = "macos")]
                     sync_pet_window_macos_frame(&window, size, Some(epoch))?;
                 }
                 if !is_pet_epoch_active(Some(epoch)) {
@@ -1426,6 +1429,9 @@ fn ensure_pet_hit_test_monitor(app: &AppHandle) {
                     continue;
                 }
 
+                #[cfg(not(target_os = "macos"))]
+                let dragging = is_pet_dragging();
+                #[cfg(target_os = "macos")]
                 let mut dragging = is_pet_dragging();
                 #[cfg(target_os = "macos")]
                 if dragging {

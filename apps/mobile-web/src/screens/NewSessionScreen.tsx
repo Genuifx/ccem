@@ -1,5 +1,8 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { ArrowRight01Icon, Folder01Icon, Search01Icon, Tick02Icon } from '@hugeicons/core-free-icons';
+import ArrowRight01Icon from '@hugeicons/core-free-icons/ArrowRight01Icon';
+import Folder01Icon from '@hugeicons/core-free-icons/Folder01Icon';
+import Search01Icon from '@hugeicons/core-free-icons/Search01Icon';
+import Tick02Icon from '@hugeicons/core-free-icons/Tick02Icon';
 import { WorkspaceSessionComposer } from '@/components/workspace/WorkspaceSessionComposer';
 import { ComposerControls, providerDisplayName, type ComposerControlsProps, type EffortLevel } from '@/components/workspace/ComposerControls';
 import {

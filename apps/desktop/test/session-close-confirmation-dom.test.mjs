@@ -347,9 +347,9 @@ test('headless card requires confirmation, supports Escape, and restores trigger
     assert.equal(document.activeElement?.textContent, 'Cancel');
 
     mounted.pressEscape(document.activeElement);
-    assert.equal(container.querySelector('[data-session-confirm-actions]'), null);
+    assert.ok(container.querySelector('[data-session-confirm-actions]') === null);
     removeButton = container.querySelector('button[aria-label="Remove Task"]');
-    assert.equal(document.activeElement, removeButton);
+    assert.ok(document.activeElement === removeButton);
 
     mounted.click(removeButton);
     const terminateButton = [...container.querySelectorAll('button')]

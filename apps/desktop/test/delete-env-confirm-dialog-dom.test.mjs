@@ -353,7 +353,7 @@ test('while confirming: Escape, overlay, top-right close, and Cancel cannot dism
       await flush(); // confirming is now true
 
       assert.equal(document.querySelector('[role="dialog"]').getAttribute('aria-busy'), 'true', 'aria-busy set');
-      assert.equal(document.querySelector('[data-close]'), null, 'top-right close hidden (showCloseButton=false)');
+      assert.ok(document.querySelector('[data-close]') === null, 'top-right close hidden (showCloseButton=false)');
       assert.equal(findButtonByText(document, 'common.cancel').disabled, true, 'Cancel disabled');
 
       // Escape blocked.

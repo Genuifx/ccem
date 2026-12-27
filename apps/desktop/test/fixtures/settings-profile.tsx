@@ -2,6 +2,7 @@ import { createRoot } from 'react-dom/client';
 import { mockIPC, mockWindows } from '@tauri-apps/api/mocks';
 import { AppUpdateContext } from '@/components/app-update/appUpdateContext';
 import { initialAppUpdateState } from '@/components/app-update/appUpdateState';
+import { ModelDistribution } from '@/components/analytics/ModelDistribution';
 import { ClaudeTaskProfile } from '@/components/cron/ClaudeTaskProfile';
 import { EnvList } from '@/components/environments/EnvList';
 import { TooltipProvider } from '@/components/ui/tooltip';
@@ -15,6 +16,7 @@ Object.assign(window, { profileCalls: calls });
 mockWindows('main');
 mockIPC(async (command, args) => {
   if (command === 'get_settings') return { language: 'en', theme: 'light' };
+  if (command === 'save_settings') calls.push({ command, args });
   if (command === 'inspect_claude_task_profile' || command === 'repair_claude_task_profile') {
     calls.push({ command, args });
     return {
@@ -32,9 +34,20 @@ useAppStore.setState({
   })),
 });
 
+function usage(inputTokens: number, outputTokens: number, cacheReadTokens = 0, cacheCreationTokens = 0) {
+  return { inputTokens, outputTokens, cacheReadTokens, cacheCreationTokens, cost: 0, unpricedTokens: 0, costIncomplete: false };
+}
+
 createRoot(document.getElementById('root')!).render(
   <LocaleProvider><TooltipProvider>
-    {location.search === '?profile'
+    {location.search === '?analytics'
+      ? <ModelDistribution
+          breakdown={{
+            '2026-01-01': { Alpha: usage(7, 3), Beta: usage(2, 2, 2, 4) },
+            '2026-01-02': { Beta: usage(15, 5) },
+          }}
+          byModel={{ Other: usage(100, 100) }} />
+      : location.search === '?profile'
       ? <ClaudeTaskProfile workingDir="  /project  " />
       : <AppUpdateContext.Provider value={{
           state: initialAppUpdateState, checkForUpdate: async () => null,

@@ -375,9 +375,7 @@ test('native queued prompt renders in the dock before and outside the composer c
     item.querySelector('[aria-label="workspace.composerRemoveQueued"]'),
     'pending backend-owned queue rows must expose the safe cancel action',
   );
-  assert.equal(
-    queue.querySelector('button:not([aria-label="workspace.composerRemoveQueued"])'),
-    null,
+  assert.ok(queue.querySelector('button:not([aria-label="workspace.composerRemoveQueued"])') === null,
     'backend-owned queue rows must not expose the legacy flush action',
   );
 });
@@ -393,9 +391,7 @@ test('mixed native and legacy queues expose no misleading list-wide flush action
     rows.map((row) => row.getAttribute('data-ccem-composer-queued-message')),
     ['native-first', 'legacy-second'],
   );
-  assert.equal(
-    queue.querySelector('button:not([aria-label="workspace.composerRemoveQueued"])'),
-    null,
+  assert.ok(queue.querySelector('button:not([aria-label="workspace.composerRemoveQueued"])') === null,
     'mixed queues must not expose a list-wide flush action that only flushes legacy rows',
   );
 });
@@ -711,7 +707,7 @@ test('native file drops target only the composer card, deduplicate, remove and s
   assert.equal(container.querySelectorAll('[data-composer-attachment-chip]').length, 0);
   mounted.drag({ type: 'drop', paths, position: inside });
   assert.equal(container.querySelectorAll('[data-composer-attachment-chip]').length, 2);
-  assert.equal(document.activeElement, container.querySelector('[contenteditable="true"]'));
+  assert.ok(document.activeElement === container.querySelector('[contenteditable="true"]'));
   mounted.drag({ type: 'drop', paths, position: inside });
   assert.equal(container.querySelectorAll('[data-composer-attachment-chip]').length, 2);
   mounted.removeFile();

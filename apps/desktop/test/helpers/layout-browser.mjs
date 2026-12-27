@@ -8,7 +8,10 @@ import { build } from 'vite';
 
 export async function layoutBrowser() {
   const root = path.resolve(import.meta.dirname, '../..');
-  const fixtures = ['attention-layout', 'composer-scroll', 'project-tree-collapse', 'layout-regressions', 'settings-profile'];
+  const fixtures = [
+    'attention-layout', 'composer-scroll', 'project-tree-collapse', 'layout-regressions',
+    'settings-profile', 'session-reference-composer',
+  ];
   const result = await build({
     root,
     logLevel: 'error',
@@ -28,10 +31,10 @@ export async function layoutBrowser() {
   const browser = await chromium.launch({ channel: process.env.PLAYWRIGHT_CHANNEL });
   return {
     close: () => browser.close(),
-    async open(t, fixture, width = 960, height = 700) {
+    async open(t, fixture, width = 960, height = 700, deviceScaleFactor = 1) {
       const [name] = fixture.split('?');
       assert.ok(fixtures.includes(name), 'unknown browser fixture ' + name);
-      const page = await browser.newPage({ viewport: { width, height }, reducedMotion: 'reduce' });
+      const page = await browser.newPage({ viewport: { width, height }, reducedMotion: 'reduce', deviceScaleFactor });
       const errors = [];
       page.on('pageerror', error => errors.push(error.message));
       t.after(async () => {

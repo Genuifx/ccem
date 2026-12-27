@@ -368,7 +368,7 @@ test('restored rows appear immediately but a later new session still animates', 
   const first = historySession({ id: 'restored', timestamp: BASE_TIMESTAMP });
   mounted.render({ ...props, historySessions: [first] });
   assert.ok(rowsWithKey(container, 'claude:restored').length);
-  assert.equal(container.querySelector('[data-test-entrance]'), null);
+  assert.ok(container.querySelector('[data-test-entrance]') === null);
   const second = historySession({ id: 'new', timestamp: BASE_TIMESTAMP + 10 });
   mounted.render({ ...props, historySessions: [second, first] });
   assert.equal(rowsWithKey(container, 'claude:new')[0].dataset.testEntrance, 'true');
@@ -395,7 +395,7 @@ test('row actions open on demand without selecting a session and use the current
     await stopEsbuild();
   });
   const row = (id) => rowsWithKey(container, 'claude:' + id)[0];
-  assert.equal(document.querySelector('[role=menuitem], [role=dialog]'), null);
+  assert.ok(document.querySelector('[role=menuitem], [role=dialog]') === null);
   mounted.dispatch(row('two'), new window.MouseEvent('contextmenu', { bubbles: true, clientX: 55, clientY: 80 }));
   assert.match(document.querySelector('[role=menu]').textContent, /复制会话 ID/);
   mounted.click(document.querySelector('[role=menuitem]'));
@@ -404,7 +404,7 @@ test('row actions open on demand without selecting a session and use the current
   mounted.click(trigger);
   assert.match(document.querySelector('[role=dialog]').textContent, /保存贴纸/);
   mounted.click(trigger);
-  assert.equal(document.querySelector('[role=dialog]'), null);
+  assert.ok(document.querySelector('[role=dialog]') === null);
   assert.deepEqual(selected, []);
   mounted.click(row('one'));
   assert.deepEqual(selected, ['one']);

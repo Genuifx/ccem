@@ -248,7 +248,7 @@ test('the submit button starts at full size and animates subsequent state change
 test('background legacy channel controls are visible on first expansion without advancing the animation clock', async (t) => {
   const mounted = await mountEffect(['chat channels', 'pages/ChatApp.tsx', 'chatMotionRef'], { pageHidden: true });
   t.after(() => mounted.unmount());
-  assert.equal(mounted.container.querySelector('[data-chat-platform-panel]'), null);
+  assert.ok(mounted.container.querySelector('[data-chat-platform-panel]') === null);
   mounted.render({ count: 1, legacyOpen: true });
   assert.equal(mounted.pendingEntrances().length, 0, 'background expansion creates no suspended entrance');
   assertVisible(mounted.container.querySelector('[data-chat-platform-active]'));

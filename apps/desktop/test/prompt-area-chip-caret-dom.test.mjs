@@ -364,7 +364,7 @@ test('typing after a trailing chip becomes plain text with the caret after it', 
   promptArea.typeIntoSentinel('跑一下');
 
   assert.equal(promptArea.getPlainText(), '先看 /dev-desktop跑一下');
-  assert.equal(promptArea.editor.querySelector('[data-sentinel="true"]'), null);
+  assert.ok(promptArea.editor.querySelector('[data-sentinel="true"]') === null);
   assert.equal(promptArea.editor.lastChild.nodeType, Node.TEXT_NODE);
   assert.equal(promptArea.editor.lastChild.textContent, '跑一下');
   const selection = window.getSelection();
@@ -392,8 +392,8 @@ test('backspace from the trailing sentinel deletes the chip in one press', async
   promptArea.pressKey('Backspace');
 
   assert.equal(promptArea.getPlainText(), '先看 ');
-  assert.equal(promptArea.editor.querySelector('[data-chip-trigger]'), null);
-  assert.equal(promptArea.editor.querySelector('[data-sentinel="true"]'), null, 'no sentinel once the chip is gone');
+  assert.ok(promptArea.editor.querySelector('[data-chip-trigger]') === null);
+  assert.ok(promptArea.editor.querySelector('[data-sentinel="true"]') === null, 'no sentinel once the chip is gone');
   const selection = window.getSelection();
   assert.ok(selection.anchorNode === promptArea.editor.lastChild, 'caret returns to a drawable text position');
   assert.equal(selection.anchorOffset, '先看 '.length);
@@ -464,8 +464,8 @@ test('Cmd+Delete leaving a WebKit placeholder <br> keeps the caret on the first 
   promptArea.deleteLineLeavingPlaceholderBr();
 
   assert.equal(promptArea.getPlainText(), '', 'an emptied editor must not become a newline');
-  assert.equal(promptArea.editor.querySelector('[data-sentinel="true"]'), null, 'no second-line caret anchor');
-  assert.equal(promptArea.editor.querySelector('br'), null);
+  assert.ok(promptArea.editor.querySelector('[data-sentinel="true"]') === null, 'no second-line caret anchor');
+  assert.ok(promptArea.editor.querySelector('br') === null);
 });
 
 test('Shift+Enter in an empty editor still inserts a real newline', async (t) => {

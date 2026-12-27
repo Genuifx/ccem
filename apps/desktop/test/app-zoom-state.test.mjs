@@ -338,7 +338,7 @@ test('AppZoomHud stays hidden on mount, shows percentage on feedback, and dispat
   await React.act(async () => {
     root.render(React.createElement(hudExports.AppZoomHud));
   });
-  assert.equal(dom.window.document.querySelector('[data-testid="app-zoom-hud"]'), null);
+  assert.ok(dom.window.document.querySelector('[data-testid="app-zoom-hud"]') === null);
 
   await React.act(async () => {
     dom.window.dispatchEvent(new dom.window.CustomEvent('ccem-zoom-feedback', { detail: { zoom: 1.35 } }));

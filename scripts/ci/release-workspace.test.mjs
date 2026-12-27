@@ -44,11 +44,33 @@ test('a CLI minor bump updates every release manifest in a clean workspace', asy
 
 // Reuse the repo's workflow YAML parser. Inspect the step values, independent
 // of comments, step labels, indentation or folding.
-const jobs = JSON.parse(execFileSync('ruby', ['-ryaml', '-rjson', '-e', `
+const workflows = JSON.parse(execFileSync('ruby', ['-ryaml', '-rjson', '-e', `
   puts JSON.generate(Dir.glob('.github/workflows/*.{yaml,yml}').to_h do |file|
-    [File.basename(file), YAML.safe_load(File.read(file)).fetch('jobs')]
+    spec = YAML.safe_load(File.read(file))
+    # Psych treats the unquoted YAML 1.1 key "on" as true.
+    [File.basename(file), { jobs: spec.fetch('jobs'), on: spec['on'] || spec[true] }]
   end)
 `], { cwd: root, encoding: 'utf8' }));
+const jobs = Object.fromEntries(Object.entries(workflows).map(([name, spec]) => [name, spec.jobs]));
+
+test('desktop updates read the published manifest from the CLI repository', async () => {
+  const { repository } = JSON.parse(await readFile(path.join(root, 'apps/cli/package.json'), 'utf8'));
+  const { plugins } = JSON.parse(await readFile(path.join(root, 'apps/desktop/src-tauri/tauri.conf.json'), 'utf8'));
+  const repo = repository.url.replace(/^git\+/, '').replace(/\.git$/, '');
+  assert.deepEqual(plugins.updater.endpoints, [repo + '/releases/latest/download/latest.json']);
+});
+
+test('manual desktop releases default to draft and forward the explicit input to publication', () => {
+  const desktop = workflows['release-desktop.yml'];
+  const draft = desktop.on.workflow_dispatch.inputs.draft;
+  assert.equal(draft.default, 'true');
+  assert.deepEqual([...draft.options].sort(), ['false', 'true']);
+  const publish = Object.values(desktop.jobs).flatMap(job => job.steps ?? [])
+    .filter(step => step.run?.includes('publish-draft-github-release.mjs'));
+  assert.equal(publish.length, 1);
+  assert.equal(publish[0].env.DESIRED_DRAFT.replace(/\s+/g, ''),
+    "${{github.event_name=='workflow_dispatch'&&inputs.draft||'false'}}");
+});
 
 test('workflow pnpm setup has one version source', async () => {
   const { packageManager } = JSON.parse(await readFile(path.join(root, 'package.json'), 'utf8'));

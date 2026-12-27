@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Add01Icon, Settings02Icon } from '@hugeicons/core-free-icons';
+import Add01Icon from '@hugeicons/core-free-icons/Add01Icon';
+import Settings02Icon from '@hugeicons/core-free-icons/Settings02Icon';
 import { Header } from '../components/Header';
 import { Icon } from '../components/Icon';
 import { StateBanner } from '../components/StateBanner';

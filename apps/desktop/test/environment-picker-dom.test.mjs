@@ -146,7 +146,7 @@ test('picking, previewing and searching in the real composer menu', async () => 
   let app;
   await act(async () => { app = mount(); });
   await open();
-  assert.equal(document.activeElement, field(), 'ready to type on open');
+  assert.ok(document.activeElement === field(), 'ready to type on open');
   assert.equal(panel(), null);
 
   // One mark per family; travelling lights that family without stealing focus.
@@ -156,7 +156,7 @@ test('picking, previewing and searching in the real composer menu', async () => 
     .filter((section) => /opacity-25/.test(section.className)).map((section) => section.dataset.envFamily);
   await act(async () => marks()[2].click());
   assert.deepEqual(dimmed(), ['gpt', 'claude', 'kimi']);
-  assert.equal(document.activeElement, field());
+  assert.ok(document.activeElement === field());
   await key(field(), 'ArrowRight');
   assert.deepEqual(dimmed(), ['gpt', 'claude', 'glm'], 'arrows step through families');
   await settle(1000);
@@ -196,7 +196,7 @@ test('picking, previewing and searching in the real composer menu', async () => 
   await open();
   await act(async () => row('gpt-6').focus());
   await key(row('gpt-6'), 'c');
-  assert.equal(document.activeElement, field());
+  assert.ok(document.activeElement === field());
   await type('copilot');
   assert.deepEqual(rows().map((item) => item.dataset.envGroupRow), ['claude-opus-5']);
   await key(field(), 'Escape');

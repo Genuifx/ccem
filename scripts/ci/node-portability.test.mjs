@@ -5,13 +5,14 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import ts from 'typescript';
+import { comparesDomNodes } from './dom-assertions.mjs';
 
 const root = path.resolve(import.meta.dirname, '../..');
 
 // A path is not an ESM specifier on Windows, and URL.pathname neither decodes
 // spaces nor strips the extra slash before a drive letter. Check actual import
 // bindings so ordinary URL parsing, strings and comments remain valid.
-function pathErrors(files) {
+function scriptErrors(files) {
   const program = ts.createProgram(files, {
     allowJs: true, noLib: true, noResolve: true, types: [],
   });
@@ -46,6 +47,9 @@ function pathErrors(files) {
       errors.push(`${path.relative(root, file.fileName)}:${line + 1} ${message}`);
     }
     function visit(node) {
+      if (comparesDomNodes(node, file)) {
+        report(node, 'Use assert.ok(actual === expected) to avoid formatting a DOM tree on failure.');
+      }
       if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword
         && node.arguments.length && createsPath(initializer(node.arguments[0]))) {
         report(node, 'Convert filesystem paths with pathToFileURL() before import().');
@@ -64,15 +68,26 @@ function pathErrors(files) {
   return errors;
 }
 
-test('Node scripts and test harnesses use portable ESM paths', () => {
+test('Node scripts use portable ESM paths and tests avoid whole DOM diffs', () => {
   const files = execFileSync('git', [
     'ls-files', '-z', '--', '*.mjs', '*.cjs', 'scripts/*.js', 'server/*.js', 'apps/*/scripts/*.js',
     ':(exclude)apps/desktop/src-tauri/resources/native-runtime-helper.mjs',
     ':(exclude)apps/desktop/src-tauri/resources/dsh-history/lib/**',
   ], { cwd: root, encoding: 'utf8' }).split('\0').filter(Boolean).map((file) => path.join(root, file));
   assert.ok(files.length, 'no Node scripts found');
-  const errors = pathErrors(files);
+  const errors = scriptErrors(files);
   assert.equal(errors.length, 0, errors.join('\n'));
+});
+
+test('DOM lint rejects direct node comparisons but permits identity checks and scalar diffs', () => {
+  const file = ts.createSourceFile('fixture.test.mjs', [
+    'assert.equal(node.querySelector("a"), null);',
+    'assert.notStrictEqual(other, document.activeElement);',
+    'assert.ok(node.querySelector("a") === null);',
+    'assert.equal(el.closest("button")?.title, "OK");',
+    'assert.equal(response.status, 200);',
+  ].join('\n'), ts.ScriptTarget.Latest, true);
+  assert.deepEqual(file.statements.map(s => comparesDomNodes(s.expression, file)), [true, true, false, false, false]);
 });
 
 test('path lint separates filesystem values from web and module URLs', async (t) => {
@@ -89,7 +104,7 @@ test('path lint separates filesystem values from web and module URLs', async (t)
     new URL('https://example.org').pathname;
     // import(bundle)
   `);
-  const errors = pathErrors([file]);
+  const errors = scriptErrors([file]);
   assert.equal(errors.length, 2, errors.join('\n'));
   assert.match(errors[0], /:5 .*pathToFileURL/u);
   assert.match(errors[1], /:7 .*fileURLToPath/u);

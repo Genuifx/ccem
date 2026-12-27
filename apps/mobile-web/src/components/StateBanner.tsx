@@ -1,4 +1,4 @@
-import { WifiDisconnected01Icon } from '@hugeicons/core-free-icons';
+import WifiDisconnected01Icon from '@hugeicons/core-free-icons/WifiDisconnected01Icon';
 import type { HostState } from '../lib/connection';
 import { t } from '../lib/i18n';
 import { Icon } from './Icon';

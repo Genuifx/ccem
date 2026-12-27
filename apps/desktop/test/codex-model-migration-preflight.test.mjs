@@ -609,7 +609,7 @@ test('migration dialog shows the consequence and exact replacement before either
     mounted.click(cancel);
     await harness.flush();
     assert.deepEqual(decisions, ['cancel']);
-    assert.equal(document.querySelector('[data-codex-model-migration-dialog]'), null);
+    assert.ok(document.querySelector('[data-codex-model-migration-dialog]') === null);
   } finally {
     mounted?.unmount();
     restore();
