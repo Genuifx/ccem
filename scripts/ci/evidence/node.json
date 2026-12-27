@@ -17,6 +17,12 @@
       ["apps/desktop/src/components/workspace/workspaceSidebarSessions.ts","if (liveEntries.length === 0) {","if (true) {"]
     ]
   },
+  "75": {
+    "reason": "Remount the native workspace on navigation, losing its live transcript and draft",
+    "edits": [
+      ["apps/desktop/src/App.tsx","<MemoizedWorkspace\n                    isActive=","<MemoizedWorkspace key={activeTab}\n                    isActive="]
+    ]
+  },
   "80": {
     "reason": "Omit transient native compaction progress",
     "edits": [
@@ -115,6 +121,18 @@
       ["apps/desktop/src/components/workspace/workspaceSubagents.ts","return subagents[0].agentId;","return selectedAgentId;"]
     ]
   },
+  "160": {
+    "reason": "Keep the accepted cron request in the draft on return to compose",
+    "edits": [
+      ["apps/desktop/src/pages/Workspace.tsx","resetComposePrompt('');","if (!isCronCommand) resetComposePrompt('');"]
+    ]
+  },
+  "161": {
+    "reason": "Stop routing valid cron requests to the workspace agent",
+    "edits": [
+      ["apps/desktop/src/components/workspace/workspaceCronCommand.ts","const request = getWorkspaceCronRequest(value);","const request = null;"]
+    ]
+  },
   "169": {
     "reason": "Send unified-only sessions to legacy close",
     "edits": [
@@ -195,16 +213,52 @@
       ["packages/native-runtime-helper/src/index.ts","const ttlMs = resolveClaudeIdleTtlMs();","const ttlMs = 1;"]
     ]
   },
+  "235": {
+    "reason": "Ignore native-only history when there is no provider transcript",
+    "edits": [
+      ["apps/desktop/src/pages/Workspace.tsx","if (nativeHistory && hasNativeHistoryTranscriptMessages(nativeHistory.messages)) {","if (false && nativeHistory && hasNativeHistoryTranscriptMessages(nativeHistory.messages)) {"]
+    ]
+  },
+  "246": {
+    "reason": "Push each editor keystroke through the workspace state and project tree",
+    "edits": [
+      ["apps/desktop/src/pages/Workspace.tsx","composePromptRef.current = value;","composePromptRef.current = value;\n    setComposePrompt(value);"]
+    ]
+  },
+  "256": {
+    "reason": "Keep a stalled transition as the only path to painting a transcript batch",
+    "edits": [
+      ["apps/desktop/src/components/workspace/workspaceTranscriptCommitRecovery.ts","flushSync(() => commit(isOwned, canReplayEvents));",""]
+    ]
+  },
   "265": {
     "reason": "Put new sessions below the retained rows",
     "edits": [
       ["apps/desktop/src/components/workspace/workspaceProjectTreeModel.ts","[...freshSessions, ...middle, ...backfilledSessions]","[...middle, ...freshSessions, ...backfilledSessions]"]
     ]
   },
+  "275": {
+    "reason": "Resolve Markdown images relative to the workspace instead of the open document",
+    "edits": [
+      ["apps/desktop/src/components/history/MarkdownRenderer.tsx","const path = localPath ? resolveWorkspaceDocumentLink(localPath, workspace?.documentPath) : null;","const path = localPath;"]
+    ]
+  },
   "285": {
     "reason": "Reuse the installed app identity in development",
     "edits": [
       ["apps/desktop/src-tauri/tauri.dev.conf.json","com.ccem.desktop.dev","com.ccem.desktop"]
+    ]
+  },
+  "287": {
+    "reason": "Lose the active history's native todo events during a transcript refresh",
+    "edits": [
+      ["apps/desktop/src/pages/Workspace.tsx","setHistoryEvents(nativeHistory?.events ?? []);","setHistoryEvents([]);"]
+    ]
+  },
+  "294": {
+    "reason": "Use broad ancestor selection boxes rather than per-text-node client rectangles",
+    "edits": [
+      ["apps/desktop/src/components/workspace/workspaceAnnotationRects.ts","Array.from(textRange.getClientRects())","Array.from(range.getClientRects())"]
     ]
   },
   "301": {
@@ -335,6 +389,18 @@
       ["apps/desktop/src/components/workspace/composerFileDrop.ts","/Mac/i.test(platform) ? appZoom : devicePixelRatio","devicePixelRatio"]
     ]
   },
+  "472": {
+    "reason": "Disable editing account settings while the gateway is offline",
+    "edits": [
+      ["apps/desktop/src/components/chat-app/hermes/HermesPanel.tsx","disabled={disabled || Boolean(busyActions[`account:${detailConnection.accountRef}`])} run={run}","disabled={disabled || status?.gateway.state !== 'running' || Boolean(busyActions[`account:${detailConnection.accountRef}`])} run={run}"]
+    ]
+  },
+  "483": {
+    "reason": "Resume the stale version bump instead of the candidate including the fixes",
+    "edits": [
+      ["scripts/ci/resolve-release-candidate.mjs","return { version, candidateTag, sourceCommit, previousTag, previousCommit };","return { version, candidateTag, sourceCommit: git(['log', '-1', '--format=%H', sourceCommit, '--', VERSION_FILES[0]]).output, previousTag, previousCommit };"]
+    ]
+  },
   "501": {
     "reason": "Include the time before the first delta in per-response generation time",
     "edits": [
@@ -353,12 +419,25 @@
       ["apps/desktop/src/components/workspace/workspaceSplitView.ts","  return previous;\n}","  return next;\n}"]
     ]
   },
+  "527": {
+    "reason": "Allow React to repeat the merge on every replay of the same pending updater",
+    "edits": [
+      ["apps/desktop/src/components/workspace/workspaceReplayState.ts","if (cached && Object.is(cached.input, previous)) return cached.output;",""]
+    ],
+    "title": "memoized replay updaters merge each batch once per distinct input"
+  },
   "535": {
     "reason": "Replace the entire AGY catalog on a partial options event",
     "edits": [
       ["packages/native-runtime-helper/src/agyRuntime.ts","if (this.configOptions.length === 0 || isFullConfigOptionsSnapshot(incoming)) {","if (incoming.length > 0) {"]
     ],
     "title": "agy acp dynamic model and effort switching clamps initial effort, hot-swaps models without respawn, and rejects invalid standalone updates"
+  },
+  "536": {
+    "reason": "Report an unfinished run as failure at the end of a bounded polling window",
+    "edits": [
+      ["scripts/ci/wait-workflow-run.mjs","exitCode: EXIT_IN_PROGRESS,","exitCode: EXIT_FAILED,"]
+    ]
   },
   "547": {
     "reason": "Retain arrival order instead of sequence order",
@@ -370,6 +449,12 @@
     "reason": "Use UTC dates for the usage calendar",
     "edits": [
       ["apps/cli/src/usage.ts","return `${date.getFullYear()}-${month}-${day}`;","return date.toISOString().slice(0, 10);"]
+    ]
+  },
+  "571": {
+    "reason": "Let a scroller cross the tiling threshold without releasing its previous native layer",
+    "edits": [
+      ["apps/desktop/src/components/workspace/useScrollLayerSwapGuard.ts","pauseNativeScroll(viewport);",""]
     ]
   },
   "576": {
@@ -400,6 +485,12 @@
     "reason": "Let stale todo snapshots replace the latest one",
     "edits": [
       ["apps/desktop/src/components/workspace/workspaceTodos.ts","event.seq > latest.event.seq","event.seq < latest.event.seq"]
+    ]
+  },
+  "590": {
+    "reason": "Discard removed queue rows before their exit motion",
+    "edits": [
+      ["apps/desktop/src/components/workspace/composerQueueMotion.ts","merged.splice(Math.min(index, merged.length), 0, row.leaving ? row : { ...row, leaving: true });",""]
     ]
   },
   "593": {
