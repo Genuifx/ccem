@@ -18,10 +18,35 @@
       ["apps/desktop/src/components/workspace/WorkspaceStatusStrip.tsx","'h-12',","'h-[52px] items-end',"]
     ]
   },
+  "58": {
+    "reason": "Use the pre-alignment fullscreen control vertical inset",
+    "edits": [
+      ["apps/desktop/src/index.css","top: var(--ccem-window-controls-top);","top: 11px;"]
+    ]
+  },
+  "83": {
+    "reason": "Remove native scrollbar suppression on the Radix viewport",
+    "edits": [
+      ["apps/desktop/src/index.css",".ccem-scroll-area-viewport {\n  scrollbar-width: none;",".ccem-scroll-area-viewport {\n  scrollbar-width: auto;"],
+      ["apps/desktop/src/index.css",".ccem-scroll-area-viewport::-webkit-scrollbar {",".__disabled::-webkit-scrollbar {"]
+    ]
+  },
   "85": {
     "reason": "Use the original fullscreen control top of 11px",
     "edits": [
       ["apps/desktop/src/index.css","var(--ccem-titlebar-control-center-y) - var(--ccem-window-controls-half-size)","11px"]
+    ]
+  },
+  "109": {
+    "reason": "Accept any control chord including an Alt modifier",
+    "edits": [
+      ["apps/desktop/src/hooks/useZoom.ts","if (!isZoomModifier(e, isMac)) return;","if (!(e.metaKey || e.ctrlKey)) return;"]
+    ]
+  },
+  "111": {
+    "reason": "Restore the old contenteditable wrap and overflow classes",
+    "edits": [
+      ["apps/desktop/src/components/prompt-area.tsx","w-full min-w-0 max-w-full overflow-x-hidden break-words whitespace-pre-wrap outline-none [overflow-wrap:anywhere] [word-break:break-word]","w-full min-w-0 break-words whitespace-pre-wrap outline-none"]
     ]
   },
   "119": {
@@ -36,9 +61,16 @@
       ["apps/desktop/src-tauri/tauri.conf.json","\"y\": 26","\"y\": 24"]
     ]
   },
-  "174": {
-    "reason": "Drop the overflow and intrinsic-width constraints on the strip",
+  "156": {
+    "reason": "Remove the skill file path from suggestions",
     "edits": [
+      ["apps/desktop/src/components/trigger-popover.tsx","const path = kind === 'skill' ? getSuggestionPath(suggestion) : null","const path = null"]
+    ]
+  },
+  "174": {
+    "reason": "Restore intrinsic minimum width and remove the overflow region on the status row",
+    "edits": [
+      ["apps/desktop/src/components/workspace/WorkspaceStatusStrip.tsx","workspace-status-strip flex shrink-0 items-center min-w-0","workspace-status-strip flex shrink-0 items-center min-w-max"],
       ["apps/desktop/src/components/workspace/WorkspaceStatusStrip.tsx","flex min-w-0 flex-1 items-center h-full pr-4 overflow-x-auto","flex flex-1 items-center h-full pr-4"]
     ]
   },
@@ -50,16 +82,135 @@
     "title": "macOS traffic light position includes the overlay titlebar visual offset",
     "file": "apps/desktop/test/macos-window-chrome.test.mjs"
   },
+  "181": {
+    "reason": "Restore the constrained chart width and automatic tick skipping",
+    "edits": [
+      ["apps/desktop/src/components/workspace/StreakChart.tsx","interval={0}","interval=\"preserveStartEnd\""],
+      ["apps/desktop/src/components/workspace/WorkspaceStatusCapsule.tsx","w-[360px] overflow-hidden","w-72 overflow-hidden"],
+      ["apps/desktop/src/components/workspace/StreakUsagePopover.tsx","<div className=\"p-4\">","<div className=\"w-[320px] p-4\">"]
+    ]
+  },
+  "190": {
+    "reason": "Restore the separate 148px scrolling region for pinned sessions",
+    "edits": [
+      ["apps/desktop/src/components/workspace/ProjectTreeSections.tsx","className=\"mt-0.5 pr-0.5\"","className=\"mt-1 max-h-[148px] overflow-y-auto pr-0.5\""]
+    ]
+  },
   "191": {
     "reason": "Drop overlay compensation from the native position",
     "edits": [
       ["apps/desktop/src-tauri/tauri.conf.json","\"y\": 26","\"y\": 18"]
     ]
   },
+  "192": {
+    "reason": "Keep the expanded search field on narrow windows",
+    "edits": [
+      ["apps/desktop/src/components/workspace/WorkspaceStatusStrip.tsx","browserOpen || width < SEARCH_ICON_ONLY_WIDTH","browserOpen"]
+    ]
+  },
+  "195": {
+    "reason": "Return the overlaid close control instead of reserving room in the search row",
+    "edits": [
+      ["apps/desktop/src/components/workspace/WorkspaceGlobalSearch.tsx","className=\"inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-muted-foreground","className=\"absolute right-5 top-4 inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-muted-foreground"],
+      ["apps/desktop/src/components/workspace/WorkspaceGlobalSearch.tsx","font-medium text-muted-foreground sm:inline-block","font-medium text-muted-foreground"]
+    ]
+  },
+  "207": {
+    "reason": "Use the click-triggered dropdown again for session rows",
+    "edits": [
+      ["apps/desktop/src/components/workspace/ProjectTree.tsx","import {\n  ContextMenu,\n  ContextMenuContent,\n  ContextMenuItem,\n  ContextMenuSeparator,\n  ContextMenuShortcut,\n  ContextMenuTrigger,\n} from '@/components/ui/context-menu';","import {\n  DropdownMenu as ContextMenu,\n  DropdownMenuContent as ContextMenuContent,\n  DropdownMenuItem as ContextMenuItem,\n  DropdownMenuSeparator as ContextMenuSeparator,\n  DropdownMenuShortcut as ContextMenuShortcut,\n  DropdownMenuTrigger as ContextMenuTrigger,\n} from '@/components/ui/dropdown-menu';"]
+    ]
+  },
+  "226": {
+    "reason": "Return ten project rows before the first load-more operation",
+    "edits": [
+      ["apps/desktop/src/components/workspace/ProjectTreeSections.tsx","const PROJECT_TREE_PAGE_SIZE = 6;","const PROJECT_TREE_PAGE_SIZE = 10;"]
+    ]
+  },
+  "243": {
+    "reason": "Skip the imperative DOM clear after an admitted prompt",
+    "edits": [
+      ["apps/desktop/src/components/workspace/WorkspaceSessionComposer.tsx","promptAreaRef.current?.clear();",""],
+      ["apps/desktop/src/components/use-prompt-area.ts","lastRenderedValue.current = []",""]
+    ]
+  },
+  "247": {
+    "reason": "Use the old hard-coded English relative time",
+    "edits": [
+      ["apps/desktop/src/lib/utils.ts","if (minutes < 1) return t('time.justNow');","if (minutes < 1) return 'just now';"]
+    ]
+  },
   "262": {
     "reason": "Bring back the translucent tray background",
     "edits": [
       ["apps/desktop/src/index.css","--tray-bg: #141416;","--tray-bg: rgba(20, 20, 22, 0.72);"]
+    ]
+  },
+  "266": {
+    "reason": "Keep all status details and full spacing in a small window",
+    "edits": [
+      ["apps/desktop/src/components/workspace/WorkspaceStatusStrip.tsx","browserOpen || width < COMPACT_WIDTH","browserOpen"]
+    ]
+  },
+  "299": {
+    "reason": "Restore the viewport-based editor cap and disable the composer auto-grow opt-in",
+    "edits": [
+      ["apps/desktop/src/components/workspace/WorkspaceSessionComposer.tsx","\n        autoGrow\n","\n"],
+      ["apps/desktop/src/components/prompt-area.tsx","maxHeight: maxHeight ? `${maxHeight}px` : '70dvh',","maxHeight: '70dvh',"]
+    ]
+  },
+  "302": {
+    "reason": "Always expand active projects after a manual collapse",
+    "edits": [
+      ["apps/desktop/src/components/workspace/ProjectTree.tsx","if (hasUserToggled && expandedProjects !== null) {","if (false && expandedProjects !== null) {"]
+    ]
+  },
+  "306": {
+    "reason": "Restore a scroll affordance shown only while hovering",
+    "edits": [
+      ["apps/desktop/src/components/workspace/EnvironmentPicker.tsx","type=\"always\"\n        data-ccem-composer-environment-scroll","type=\"hover\"\n        data-ccem-composer-environment-scroll"]
+    ]
+  },
+  "323": {
+    "reason": "Wait for the transcript scan on the initial tray render",
+    "edits": [
+      ["apps/desktop/src/pages/TrayCockpit.tsx","void invoke<UsageStats>('get_usage_stats')","await invoke<UsageStats>('get_usage_stats')"]
+    ]
+  },
+  "415": {
+    "reason": "Clip the nested effort menu in the parent popup",
+    "edits": [
+      ["apps/desktop/src/components/workspace/ComposerControls.tsx","w-[340px] flex-col overflow-visible p-0","w-[340px] flex-col overflow-hidden p-0"]
+    ]
+  },
+  "479": {
+    "reason": "Let the attention wrapper and the list both own vertical scrolling",
+    "edits": [
+      ["apps/desktop/src/components/workspace/WorkspaceSessionComposer.tsx","className=\"max-h-[min(35vh,280px)]\"","className=\"max-h-[min(45vh,400px)]\""]
+    ]
+  },
+  "497": {
+    "reason": "Restore visibility deferral on a remounted project group",
+    "edits": [
+      ["apps/desktop/src/components/workspace/ProjectTreeSections.tsx","className=\"mt-1 first:mt-0\"\n      >\n        <ContextMenu>","className=\"mt-1 first:mt-0 [content-visibility:auto] [contain-intrinsic-size:44px]\"\n      >\n        <ContextMenu>"]
+    ]
+  },
+  "506": {
+    "reason": "Remove the Radix available-height ceiling on the model menu",
+    "edits": [
+      ["apps/desktop/src/components/workspace/ComposerControls.tsx","flex max-h-[min(480px,var(--radix-dropdown-menu-content-available-height))] w-[340px] flex-col","flex w-[340px] flex-col"]
+    ]
+  },
+  "507": {
+    "reason": "Let singleton and grouped environment rows use different block sizes",
+    "edits": [
+      ["apps/desktop/src/components/workspace/EnvironmentPicker.tsx","'h-8 gap-1.5 px-2 text-[13px] leading-none text-foreground/90',","only ? 'py-1 gap-1.5 px-2 text-[13px] leading-none' : 'h-8 gap-1.5 px-2 text-[13px] leading-none text-foreground/90',"]
+    ]
+  },
+  "508": {
+    "reason": "Ignore the border and padding while measuring the environment submenu",
+    "edits": [
+      ["apps/desktop/src/components/workspace/EnvironmentPicker.tsx","const height = inner.offsetHeight + chrome;","const height = inner.offsetHeight;"]
     ]
   },
   "509": {
@@ -78,6 +229,24 @@
     "reason": "Use viewport width for compactness instead of the space left inside the toolbar",
     "edits": [
       ["apps/desktop/src/components/workspace/WorkspaceStatusStrip.tsx","const width = stripWidth ?? Number.POSITIVE_INFINITY;","const width = window.innerWidth;"]
+    ]
+  },
+  "537": {
+    "reason": "Collapse the narrow model selector to the same icon-only width as the engine",
+    "edits": [
+      ["apps/desktop/src/components/workspace/ComposerControls.tsx","flex h-8 min-w-0 max-w-full items-center gap-1.5 rounded-xl px-2.5 text-[12px] text-foreground","flex h-8 w-8 overflow-hidden min-w-0 max-w-full items-center gap-1.5 rounded-xl px-2.5 text-[12px] text-foreground"]
+    ]
+  },
+  "538": {
+    "reason": "Restore unbroken Markdown paragraphs and let long tokens dictate the intrinsic width",
+    "edits": [
+      ["apps/desktop/src/components/history/MarkdownRenderer.tsx","<p className=\"break-words text-[14px] leading-[1.75] mb-3 last:mb-0\">{wrapLongTokens(children)}</p>","<p className=\"text-[14px] leading-[1.75] mb-3 last:mb-0\">{children}</p>"]
+    ]
+  },
+  "540": {
+    "reason": "Replace rem scaling with the old CSS zoom behavior",
+    "edits": [
+      ["apps/desktop/src/hooks/useZoom.ts","root.style.fontSize = `${roundZoom(BASE_ROOT_FONT_SIZE_PX * value)}px`;","root.style.zoom = String(value);"]
     ]
   },
   "541": {

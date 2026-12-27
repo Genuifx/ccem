@@ -60,6 +60,7 @@ test('sidebar survives collapse and distinguishes open from context menu at the 
   await reachable(project);
   if (await project.getAttribute('aria-expanded') === 'false') await project.click();
   await first.click();
+  await paint(page);
   assert.equal(await selection.textContent(), 'claude:collapse-0');
   assert.equal(await menu.count(), 0);
   await collapse.click();
@@ -70,8 +71,9 @@ test('sidebar survives collapse and distinguishes open from context menu at the 
   const x = row.x + row.width / 2;
   const y = row.y + row.height / 2;
   await page.mouse.click(x, y, { button: 'right' });
-  await menu.waitFor();
   await paint(page);
+  assert.equal(await menu.count(), 1, 'right click opens a single context menu');
+  await menu.waitFor();
   const popup = await menu.boundingBox();
   assert.ok(Math.abs(popup.x - x) < 10 && Math.abs(popup.y - y) < 10, 'menu opens next to the pointer');
   assert.equal(await selection.textContent(), 'claude:collapse-0');
@@ -99,10 +101,13 @@ test('expanding a project paginates sessions and reports progress beside load mo
   const project = page.getByRole('button', { name: /^Project 0\b/ });
   if (await project.getAttribute('aria-expanded') === 'false') await project.click();
   const list = page.locator('[data-project-children]').filter({ hasText: 'Conversation 0' });
+  await list.waitFor();
+  assert.ok((await list.innerText()).includes(zh.time.justNow), 'relative times follow the active locale');
   await reachable(list.getByText(zh.time.justNow, { exact: true }));
   await reachable(list.getByText(zh.time.minutes.replace('{n}', '1'), { exact: true }));
   const last = list.getByText('Conversation 7', { exact: true });
   const more = button(list, zh.workspace.loadMore);
+  assert.equal(await last.count(), 0, 'the first page leaves more sessions to load');
   const shown = await list.getByText(/^\d+\/8$/).textContent();
   assert.equal(Number(shown.split('/')[0]), await list.getByText(/^Conversation \d+$/).count());
   assert.equal(await last.count(), 0);
@@ -116,9 +121,12 @@ test('expanding a project paginates sessions and reports progress beside load mo
 test('the tray is opaque and ready even with a stalled usage refresh', async t => {
   for (const theme of ['dark', 'light']) {
     const page = await browser.open(t, 'layout-regressions?tray&' + theme, 480, 740);
-    await page.locator('body[data-ready="true"][data-refreshing="true"]').waitFor();
+    await page.locator('body[data-refreshing="true"]').waitFor();
     const panel = page.locator('.tray-cockpit-panel');
     await reachable(panel);
+    await paint(page);
+    assert.equal(await page.locator('body').getAttribute('data-ready'), 'true',
+      'initial tray readiness must not depend on the pending transcript scan');
     const style = await panel.evaluate(el => ({
       light: document.documentElement.classList.contains('light'),
       background: getComputedStyle(el).backgroundColor,
@@ -137,6 +145,7 @@ test('the streak chart shows all seven dates inside its popup and the chart pale
   const popup = page.getByRole('dialog');
   await popup.getByText('1/7', { exact: true }).waitFor();
   await paint(page);
+  assert.equal(await popup.getByText(/^1\/[1-7]$/).count(), 7, 'every day has a tick');
   const box = await popup.boundingBox();
   for (let day = 1; day <= 7; day++) {
     const tick = await popup.getByText('1/' + day, { exact: true }).boundingBox();
@@ -159,6 +168,18 @@ test('workspace actions fit as the strip narrows and the search field leaves roo
   const search = page.locator('[data-ccem-workspace-search-trigger]');
   const panel = page.locator('[data-ccem-workspace-browser-toggle]');
   const wide = await reachable(search);
+  // Reproduce the reduced content width of a sidebar without resizing the
+  // window. A viewport breakpoint alone cannot tell how much space is left.
+  const holder = page.locator('.workspace-status-strip').locator('..');
+  await holder.evaluate(el => { el.style.width = '490px'; });
+  await paint(page);
+  const squeezed = await reachable(search);
+  assert.ok(squeezed.width < wide.width, 'the search field reacts to the available strip width');
+  const capsule = page.locator('[data-ccem-workspace-status-capsule]');
+  const tightWidth = (await reachable(capsule)).width;
+  await holder.evaluate(el => { el.style.width = ''; });
+  await paint(page);
+  assert.ok((await reachable(capsule)).width > tightWidth, 'the status capsule makes room in constrained layouts');
   await sidebar.click();
   const toggle = await reachable(sidebar);
   const compose = await reachable(page.locator('[data-ccem-workspace-new-session]'));
@@ -183,6 +204,7 @@ test('workspace actions fit as the strip narrows and the search field leaves roo
   const dialog = page.getByRole('dialog');
   const field = await reachable(dialog.getByRole('textbox'));
   const close = button(dialog, en.common.close);
+  assert.equal(await close.count(), 1, 'the search dialog has a single close control');
   const cross = await reachable(close);
   assert.ok(field.x + field.width <= cross.x, 'search text cannot run under the close button');
   await close.click();
@@ -232,9 +254,17 @@ test('the composer grows, wraps long input, keeps a new line and clears after se
   assert.match(layout.text, /\nfinal line/);
   await editor.press('Enter');
   await page.getByRole('status').getByText(/final line/).waitFor();
-  await page.waitForFunction(el => el.innerText === '', await editor.elementHandle());
   await paint(page);
+  assert.equal(await editor.innerText(), '', 'submitted content clears from the editable DOM');
   assert.ok(Math.abs((await editor.boundingBox()).height - empty.height) <= 1, 'submission restores the empty height');
+  await editor.click();
+  await page.keyboard.insertText(('Long draft line' + '\n').repeat(28));
+  await paint(page);
+  const overflow = await editor.evaluate(el => ({
+    height: el.clientHeight, scroll: el.scrollHeight, max: parseFloat(getComputedStyle(el).maxHeight),
+  }));
+  assert.ok(overflow.scroll > overflow.height && overflow.height <= 261 && overflow.max <= 261,
+    'a long draft scrolls at the composer height cap ' + JSON.stringify(overflow));
 });
 
 test('webview drops preserve the draft and submit deduplicated attachments at double pixel density', async t => {
@@ -278,6 +308,9 @@ test('short windows keep the effort slider, last environment and nested menu rea
   assert.match(await trigger.getAttribute('aria-label'), /Environment 2/);
   await trigger.click();
   const list = page.locator('[data-ccem-composer-environment-scroll]');
+  await list.waitFor();
+  assert.equal(await list.locator(':scope > [data-orientation="vertical"]').count(), 1,
+    'a long environment list shows the scroll affordance before using the wheel');
   await list.locator(':scope > [data-orientation="vertical"]').waitFor();
   await wheelToEdge(page, list.locator(viewport), true);
   const finalChoice = menu.getByRole('menuitem', { name: /Environment 19/ });
@@ -306,6 +339,9 @@ test('hover opens usage, switching to composition pins the panel and renders dis
   const ring = button(page, en.workspace.usagePanelTitle);
   await ring.hover();
   const composition = button(page, en.workspace.usagePanelViewComposition);
+  await page.clock.fastForward(400);
+  await paint(page);
+  assert.equal(await composition.count(), 1, 'hover presents the complete usage panel');
   await composition.click();
   assert.equal(await composition.getAttribute('aria-pressed'), 'true');
   await page.mouse.move(20, 20);
@@ -325,9 +361,11 @@ test('hover opens usage, switching to composition pins the panel and renders dis
 test('skill suggestions with the same name show both file paths before selection', async t => {
   const page = await browser.open(t, 'composer-scroll', 760, 540);
   await page.getByRole('textbox').pressSequentially('$review');
+  await page.getByRole('option').filter({ hasText: '$review' }).first().waitFor();
   for (const scope of ['global', 'project']) {
     const path = '/fixture/' + scope + '/review/SKILL.md';
     const option = page.getByRole('option').filter({ hasText: path });
+    assert.equal(await option.count(), 1, 'same-name skills are distinguished by ' + path);
     await reachable(option.getByText(path, { exact: true }));
     assert.match(await option.textContent(), /\$review/);
   }
@@ -530,11 +568,16 @@ test('zoomed Markdown fits the transcript and wide code or tables scroll locally
   await item.waitFor();
   await page.waitForFunction(() => document.documentElement.style.getPropertyValue('--ccem-app-zoom') === '1');
   const initial = await item.evaluate(el => parseFloat(getComputedStyle(el).fontSize));
+  await page.keyboard.press('Control+Alt+Equal');
+  await paint(page);
+  assert.equal(await item.evaluate(el => parseFloat(getComputedStyle(el).fontSize)), initial,
+    'an Alt chord is not a zoom command');
   for (let i = 0; i < 4; i++) {
     const before = await item.evaluate(el => parseFloat(getComputedStyle(el).fontSize));
     await page.keyboard.press('ControlOrMeta+Equal');
-    await page.waitForFunction(({ el, before }) => parseFloat(getComputedStyle(el).fontSize) > before,
-      { el: await item.elementHandle(), before });
+    await paint(page);
+    assert.ok((await item.evaluate(el => parseFloat(getComputedStyle(el).fontSize))) > before,
+      'the zoom command increases the computed type size');
   }
   await paint(page);
   const zoomed = await item.evaluate(el => {

@@ -14,6 +14,7 @@ const sessions: HistorySessionItem[] = Array.from({ length: 40 }, (_, index) => 
   projectName: `Project ${Math.floor(index / 8)}`,
   timestamp: Date.now() - index * 60_000,
 }));
+const activeSessionKeys = new Set(['claude:collapse-0']);
 
 if (new URLSearchParams(location.search).has('pins')) {
   localStorage.setItem('ccem-workspace-pinned-sessions',
@@ -43,6 +44,7 @@ function Fixture() {
                   <div className="workspace-main-container flex min-h-0 min-w-0 flex-1 overflow-hidden">
                     <ProjectTree
                       sessions={sessions}
+                      activeSessionKeys={activeSessionKeys}
                       isLoading={false}
                       selectedKey={selectedKey}
                       onSelect={(session) => setSelectedKey(`${session.source}:${session.id}`)}
