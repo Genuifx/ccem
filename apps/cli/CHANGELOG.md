@@ -1,5 +1,11 @@
 # ccem
 
+## 2.137.0
+
+### Minor Changes
+
+- Show bot sessions and custom avatars on the desktop remote control page, split it into a session list and a read-only transcript, and open a handed-off session in Workspace from its header.
+
 ## 2.136.0
 
 ### Minor Changes
