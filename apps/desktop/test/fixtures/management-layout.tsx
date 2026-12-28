@@ -21,8 +21,11 @@ const run: CronTaskRun = {
   id: 'report-1', taskId: task.id, status: 'running', startedAt: now, finishedAt: null,
   stdout: '', stderr: '', durationMs: null, exitCode: null,
 };
+const query = new URLSearchParams(location.search);
 mockWindows('main');
 mockIPC(async command => {
+  if (command === 'get_settings') return { language: query.has('en') ? 'en' : 'zh' };
+  if (command === 'get_wecom_task_binding_options' || command === 'hermes_notification_targets') return [];
   if (command === 'list_cron_tasks') return [task];
   if (command === 'get_cron_task_runs') return [run];
   if (command === 'get_cron_next_runs') return [now];
@@ -37,7 +40,6 @@ Object.assign(window, {
   },
 });
 
-const query = new URLSearchParams(location.search);
 const router = query.has('router');
 const sessions: Session[] = ['readonly', 'safe'].map(mode => ({
   id: mode, client: 'claude', envName: 'official', permMode: mode, workingDir: '/project/' + mode + '-repo',

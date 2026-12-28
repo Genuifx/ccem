@@ -191,7 +191,7 @@ test('the sessions toolbar keeps single launch available when narrowing the wind
 
 test('cron tasks and recent runs share a wide window and stack on a narrow one', async t => {
   const page = await browser.open(t, 'management-layout', 1440, 820);
-  const task = page.getByRole('button').filter({ hasText: 'Daily report' });
+  const task = page.locator('[data-cron-task-id] button[aria-expanded]').filter({ hasText: 'Daily report' });
   const runs = page.getByRole('heading', { name: zh.cron.recentRuns });
   const main = await reachable(task);
   const aside = await reachable(runs);
@@ -208,15 +208,30 @@ test('cron tasks and recent runs share a wide window and stack on a narrow one',
   assert.equal(await task.getAttribute('aria-expanded'), 'true');
 });
 
+test('the English cron editor exposes a named minute picker and keeps the selected schedule', async t => {
+  const page = await browser.open(t, 'management-layout?en', 1200, 840);
+  await page.locator('[data-cron-task-id] button[aria-expanded]').filter({ hasText: 'Daily report' }).click();
+  await button(page, en.common.edit).click();
+  const editor = page.locator('[data-cron-editor]');
+  await button(editor, en.cron.kind_hourly).click();
+  for (const [name, value] of [[en.cron.editHours, '4'], [en.cron.minuteLabel, '15']]) {
+    await editor.getByRole('combobox', { name, exact: true }).click();
+    const option = page.getByRole('option', { name: value, exact: true });
+    await option.click();
+  }
+  await button(editor, en.cron.kind_custom).click();
+  assert.equal(await editor.getByRole('textbox').inputValue(), '15 */4 * * *');
+});
+
 test('a completed run updates cron history without fading the existing task again', async t => {
   const page = await browser.open(t, 'management-layout', 1440, 820);
-  const task = page.getByRole('button').filter({ hasText: 'Daily report' });
+  const task = page.locator('[data-cron-task-id] button[aria-expanded]').filter({ hasText: 'Daily report' });
   await reachable(task);
   await page.emulateMedia({ reducedMotion: 'no-preference' });
   await paint(page);
   // Record even a short first frame of a second entrance animation.
   await task.evaluate(button => {
-    const card = button.parentElement;
+    const card = button.closest('[data-cron-motion-card]');
     const observer = new MutationObserver(changes => {
       for (const change of changes) {
         if ([change.oldValue, card.style.cssText].some(value => /opacity:\s*0\./.test(value))) {
@@ -228,6 +243,8 @@ test('a completed run updates cron history without fading the existing task agai
     window.finishReport();
   });
   await task.getByText(zh.cron.statusSuccess, { exact: true }).waitFor();
+  await page.getByRole('region', { name: zh.cron.recentRuns })
+    .getByRole('button', { name: /Daily report/ }).getByText(zh.cron.statusSuccess, { exact: true }).waitFor();
   await paint(page);
   assert.equal(await page.evaluate(() => Boolean(window.faded)), false, 'refresh must keep existing tasks opaque');
   await reachable(task);

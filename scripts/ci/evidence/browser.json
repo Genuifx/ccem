@@ -247,6 +247,7 @@
   "276": {
     "reason": "Replay the entrance transition on all existing tasks when new runs arrive",
     "edits": [
+      ["apps/desktop/src/pages/CronTasks.tsx","dependencies: [cronMotionStructureKey, isLoadingCron]","dependencies: [cronMotionStructureKey, isLoadingCron, cronRuns]"],
       ["apps/desktop/src/pages/CronTasks.tsx","return !seenCronMotionTargetsRef.current.has(key);","return true;"]
     ],
     "title": "a completed run updates cron history without fading the existing task again",
@@ -273,7 +274,7 @@
   "291": {
     "reason": "Keep the single column cron timeline at desktop widths",
     "edits": [
-      ["apps/desktop/src/pages/CronTasks.tsx","grid-cols-1 lg:grid-cols-[minmax(0,1.45fr)_minmax(280px,0.95fr)] xl:grid-cols-[minmax(0,1.55fr)_minmax(300px,0.9fr)] 2xl:grid-cols-[minmax(0,1.65fr)_minmax(320px,0.85fr)]","grid-cols-1"]
+      ["apps/desktop/src/pages/CronTasks.tsx","lg:grid-cols-[minmax(0,1.6fr)_minmax(300px,1fr)]",""]
     ],
     "title": "cron tasks and recent runs share a wide window and stack on a narrow one",
     "file": "apps/desktop/test/layout-regressions.browser.mjs"

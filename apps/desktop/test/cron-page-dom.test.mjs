@@ -102,6 +102,7 @@ test.before(async () => {
 });
 
 test.beforeEach(() => {
+  localStorage.clear();
   calls = [];
   tasks = [task('daily', 'Daily', '0 7 * * *'), task('weekly', 'Weekly', '30 18 * * 1-5'), task('yearly', 'Yearly', '0 9 1 1 *')];
   runs = {};
@@ -130,7 +131,7 @@ test('schedules survive a parse and format round trip', () => {
     assert.equal(formatCronSchedule(parseCronSchedule(expression)), expression);
   }
   for (const expression of ['0 9 1 1 *', '0 9 1 * 1', '0 9,18 * * *', '0 9 * * 7', '0 24 * * *', '60 * * * *', '0 9 * *', '*/0 * * * *', '0 9 * * 5-1']) {
-    assert.equal(parseCronSchedule(expression), null, expression);
+    assert.ok(parseCronSchedule(expression) === null, expression);
   }
 });
 
@@ -176,6 +177,25 @@ test('editing one task after another always shows the schedule of the task being
   assert.deepEqual([pressed(), pickers()], [['每周', '一', '二', '三', '四', '五'], ['18', '30']]);
 });
 
+for (const [language, edit, every, minuteLabel, expected] of [
+  ['en', 'Edit', 1, 'Minute', ['Every', 'hour at minute']],
+  ['en', 'Edit', 4, 'Minute', ['Every', 'hours at minute']],
+  ['zh', '编辑', 4, '分', ['每', '小时，在第', '分']],
+]) {
+  test(`hourly editor names the minute picker and renders the time once (${language}, ${every}h)`, async () => {
+    api.get_settings = () => ({ language });
+    tasks = [task('hourly', 'Hourly', every === 1 ? '15 * * * *' : '15 */4 * * *')];
+    await mount();
+    await click(button(edit, row('hourly')));
+    const [, minute] = document.querySelectorAll('[data-cron-editor] [role=combobox]');
+    assert.equal(minute.getAttribute('aria-label'), minuteLabel);
+    assert.deepEqual(pickers(), [String(every), '15']);
+    // Radix also renders a hidden native select with every possible option.
+    const labels = [...minute.parentElement.childNodes].filter((node) => node.nodeType === Node.TEXT_NODE);
+    assert.deepEqual(labels.map((node) => node.textContent.trim()).filter(Boolean), expected);
+  });
+}
+
 test('saving an unrelated edit keeps a schedule and timeout the form cannot simplify', async () => {
   await mount();
   await click(button('编辑', row('yearly')));
@@ -198,7 +218,7 @@ test('closing an edited form asks before discarding it', async () => {
   await escape();
   await click(button('放弃'));
   assert.ok(!dialog());
-  assert.equal(last('update_cron_task'), undefined);
+  assert.ok(!calls.some(([name]) => name === 'update_cron_task'));
 });
 
 test('an incomplete task names what is missing, and a failed save keeps the form', async () => {
@@ -206,7 +226,7 @@ test('an incomplete task names what is missing, and a failed save keeps the form
   await click(button('添加任务'));
   await click(button('保存'));
   assert.deepEqual([...document.querySelectorAll('[role=alert]')].map((item) => item.textContent), ['请填写任务名称', '请填写 Prompt', '请选择工作目录']);
-  assert.equal(last('add_cron_task'), undefined);
+  assert.ok(!calls.some(([name]) => name === 'add_cron_task'));
   api.add_cron_task = () => { throw 'minute field: invalid value'; };
   await type('#cron-name', 'New');
   await type('#cron-prompt', 'Do it');
@@ -221,7 +241,7 @@ test('a template fills the form without creating an enabled task', async () => {
   await mount();
   await click(buttons().find((item) => item.textContent.includes('Test Runner')));
   assert.equal(document.querySelector('#cron-name').value, 'Test Runner');
-  assert.equal(last('add_cron_task'), undefined);
+  assert.ok(!calls.some(([name]) => name === 'add_cron_task'));
 });
 
 test('a task event refreshes rows in place instead of replacing the page with a skeleton', async () => {

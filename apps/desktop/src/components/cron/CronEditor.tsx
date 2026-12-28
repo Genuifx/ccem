@@ -94,9 +94,9 @@ export function CronEditor({ value, onChange }: { value: string; onChange: (expr
           {visual.kind === 'hourly' && <>
             {t('cron.editEvery')}
             <NumberSelect label={t('cron.editHours')} value={visual.every} options={[1, 2, 3, 4, 6, 8, 12]} onChange={(every) => update({ ...visual, every })} />
-            {t('cron.editHoursAt')}
-            <NumberSelect label={t('cron.editMinuteOfHour')} value={visual.minute} options={range(0, 59)} format={pad2} onChange={(minute) => update({ ...visual, minute })} />
-            {t('cron.editMinuteOfHour')}
+            {visual.every === 1 ? t('cron.editHourAt') : t('cron.editHoursAt')}
+            <NumberSelect label={t('cron.minuteLabel')} value={visual.minute} options={range(0, 59)} format={pad2} onChange={(minute) => update({ ...visual, minute })} />
+            {lang === 'zh' && t('cron.minuteLabel')}
           </>}
           {visual.kind === 'monthly' && <>
             {t('cron.editMonthDay')}
