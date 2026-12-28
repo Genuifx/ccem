@@ -1,5 +1,13 @@
 # ccem
 
+## 2.138.0
+
+### Minor Changes
+
+- Add `--here` to `ccem cron list` so it shows only the tasks whose working directory is the current directory, combinable with `--name` and `--status`.
+- Name tasks and show past traces on the desktop cron timeline: one track covering twelve hours either side of now, the last five days' runs under the same time of day, and a light on live runs.
+- Rework the desktop scheduled tasks page: show schedules in plain language, group tasks by the day they run next, put run-now and on/off on every row, and show a failed run's last error line in the list.
+
 ## 2.137.0
 
 ### Minor Changes
