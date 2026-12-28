@@ -85,6 +85,29 @@ describe('read-only cron queries', () => {
     expect(fs.readFileSync(path.join(dir, 'config.json'), 'utf8')).toBe('invalid JSON');
   });
 
+  it('limits --here to the current directory and combines it with name and status', async () => {
+    fs.mkdirSync(dir);
+    const project = path.join(home, '工作 repo');
+    fs.mkdirSync(project);
+    fs.mkdirSync(path.join(project, 'child'));
+    const task = { name: 'Check', enabled: true, workingDir: project };
+    const tasks = [
+      task,
+      { ...task, workingDir: '~/工作 repo/' },
+      { ...task, workingDir: path.join(project, 'child') },
+      { ...task, workingDir: '.' },
+      { ...task, workingDir: '~' },
+      { ...task, workingDir: undefined },
+      { ...task, enabled: false },
+      { ...task, name: 'Other' },
+    ];
+    fs.writeFileSync(path.join(dir, 'cron-tasks.json'), JSON.stringify({ tasks }));
+    vi.spyOn(process, 'cwd').mockReturnValue(project);
+    process.argv.push('--here', '--name', 'check', '--status', 'enabled');
+
+    expect(await list()).toEqual(tasks.slice(0, 2));
+  });
+
   it('matches literal name fragments ignoring case and respecting status offline', async () => {
     fs.mkdirSync(dir);
     const tasks = [

@@ -1,3 +1,6 @@
+import { realpathSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import chalk from 'chalk';
 import Table from 'cli-table3';
 import { type Command, Option } from 'commander';
@@ -13,6 +16,19 @@ import {
   triggerCronTask,
 } from './cron.js';
 
+function matchesWorkingDir(dir: string, cwd: string): boolean {
+  if (typeof dir !== 'string') return false;
+  // Mirror Desktop's home prefixes. Relative paths have no known launch base.
+  if (dir === '~') dir = os.homedir();
+  else if (/^~[\\/]/.test(dir)) dir = path.join(os.homedir(), dir.slice(2));
+  if (!path.isAbsolute(dir)) return false;
+  try {
+    return path.relative(cwd, realpathSync.native(dir)) === '';
+  } catch {
+    return false;
+  }
+}
+
 export function registerCronCommands(program: Command): void {
   // cron 命令组（结构化管理 CCEM 定时任务）
   const cronCmd = program
@@ -24,14 +40,17 @@ export function registerCronCommands(program: Command): void {
     .description('List CCEM cron tasks')
     .addOption(new Option('--status <status>', 'Filter by scheduling status').choices(['enabled', 'disabled']))
     .option('--name <text>', 'Match part of a task name (case-insensitive)')
+    .option('--here', 'Only tasks whose working directory is the current directory')
     .option('--json', 'Output as JSON')
     .action(async (options) => {
       try {
         const allTasks = await listCronTasksViaDesktop();
         const name = options.name?.toLowerCase();
+        const cwd = options.here ? realpathSync.native(process.cwd()) : undefined;
         const tasks = allTasks.filter(task =>
           (!options.status || task.enabled === (options.status === 'enabled')) &&
-          (!name || task.name?.toLowerCase().includes(name))
+          (!name || task.name?.toLowerCase().includes(name)) &&
+          (!cwd || matchesWorkingDir(task.workingDir, cwd))
         );
         if (options.json) {
           console.log(JSON.stringify(tasks, null, 2));
