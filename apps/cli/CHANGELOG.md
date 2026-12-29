@@ -1,5 +1,15 @@
 # ccem
 
+## 2.139.0
+
+### Minor Changes
+
+- Add `--since` and `--until` to `ccem usage` so the report covers an inclusive range of local dates, and label the total row with that range instead of `All Time`.
+
+### Patch Changes
+
+- Give the desktop black cat all four paws when it waves or yawns, so the raised paw no longer hides the leg it belongs to.
+
 ## 2.138.0
 
 ### Minor Changes
