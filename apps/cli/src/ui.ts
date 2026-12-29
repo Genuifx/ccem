@@ -550,7 +550,7 @@ export const renderDailyModelUsage = (rows: DailyModelUsage[]): string => {
 };
 
 // Usage 详细统计页面
-export const renderUsageDetail = (stats: UsageStats): string => {
+export const renderUsageDetail = (stats: UsageStats, totalLabel = 'All Time'): string => {
   const lines: string[] = [];
 
   lines.push('');
@@ -591,7 +591,7 @@ export const renderUsageDetail = (stats: UsageStats): string => {
 
   periodTable.push(formatRow('Today', stats.today));
   periodTable.push(formatRow('This Week', stats.week));
-  periodTable.push(formatRow('All Time', stats.total));
+  periodTable.push(formatRow(totalLabel, stats.total));
 
   lines.push(periodTable.toString());
 

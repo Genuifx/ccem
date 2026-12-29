@@ -95,7 +95,7 @@ function normalizeModelName(model: string): string {
 // 加载价格数据
 let pricesCache: Record<string, ModelPrice> | null = null;
 
-type UsageOptions = { offline?: boolean; model?: string };
+type UsageOptions = { offline?: boolean; model?: string; since?: string; until?: string };
 
 export async function loadPrices({ offline }: UsageOptions = {}): Promise<Record<string, ModelPrice>> {
   if (offline) return loadLocalPrices();
@@ -472,6 +472,17 @@ async function parseJSONLFileAsync(filePath: string, prices: Record<string, Mode
 async function loadUsageEntries(options: UsageOptions, signal?: AbortSignal): Promise<FileStatsEntry[]> {
   if (signal?.aborted) throw new Error('Aborted');
 
+  const { since, until } = options;
+  for (const [flag, value] of Object.entries({ since, until })) {
+    if (value === undefined) continue;
+    const date = new Date(value);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(value) || !Number.isFinite(date.getTime()) ||
+        date.toISOString().slice(0, 10) !== value) {
+      throw new Error(`--${flag} 需要有效日期（YYYY-MM-DD）`);
+    }
+  }
+  if (since && until && since > until) throw new Error('--since 不能晚于 --until');
+
   const prices = await loadPrices(options);
   if (signal?.aborted) throw new Error('Aborted');
 
@@ -554,9 +565,16 @@ async function loadUsageEntries(options: UsageOptions, signal?: AbortSignal): Pr
   }
 
   const entries = mergeClaudeUsage(newCache.files, CLAUDE_PROJECTS_DIRS);
-  if (options.model === undefined) return entries;
-  const model = normalizeModelName(options.model.trim());
-  return entries.filter(entry => normalizeModelName(entry.model) === model);
+  if (options.model === undefined && !since && !until) return entries;
+  const model = options.model === undefined ? undefined : normalizeModelName(options.model.trim());
+  return entries.filter(entry => {
+    if (model !== undefined && normalizeModelName(entry.model) !== model) return false;
+    if (!since && !until) return true;
+    const time = new Date(entry.timestamp);
+    if (!Number.isFinite(time.getTime())) return false;
+    const day = localDateKey(time);
+    return (!since || day >= since) && (!until || day <= until);
+  });
 }
 
 export type DailyModelUsage = TokenUsageWithCost & { date: string; model: string };

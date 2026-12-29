@@ -76,6 +76,30 @@ describe('JSONL usage accounting', () => {
     await vi.waitFor(() => expect(usage.getUsageStatsFromCache()?.total.inputTokens).toBeGreaterThan(0));
   }
 
+  it('includes both local dates in both reports without trimming cached history', async () => {
+    const rows = [
+      new Date(2024, 1, 28, 23, 59, 59, 999), new Date(2024, 1, 29),
+      new Date(2024, 2, 1, 23, 59, 59, 999), new Date(2024, 2, 2),
+    ].map((time, i) => ({ ...message(String(i)), timestamp: time.toISOString() }));
+    const other = message('other');
+    other.message.model = 'other';
+    await writeSession([...rows, { ...other, timestamp: rows[1].timestamp }]);
+    const range = { since: '2024-02-29', until: '2024-03-01', model };
+    const stats = await usage.getUsageStats(undefined, range);
+    expect(stats.total.inputTokens).toBe(200);
+    await waitForUsageCache();
+    expect(usage.getUsageStatsFromCache()?.total.inputTokens).toBe(500);
+    expect((await usage.getDailyModelUsage(range)).map(row => row.date)).toEqual([range.until, range.since]);
+    await waitForUsageCache();
+  });
+
+  it('rejects invalid dates and inverted bounds before loading prices', async () => {
+    await expect(usage.getDailyModelUsage({ since: '2025-02-29' })).rejects.toThrow('--since');
+    await expect(usage.getDailyModelUsage({ until: '2025-2-1' })).rejects.toThrow('--until');
+    await expect(usage.getDailyModelUsage({ since: '2025-03-01', until: '2025-02-28' })).rejects.toThrow('--until');
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
   it('filters both reports by normalized model without narrowing the cache', async () => {
     const dated = message('dated');
     dated.message.model = model + '-20250929';
