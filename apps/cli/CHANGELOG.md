@@ -1,5 +1,12 @@
 # ccem
 
+## 2.140.0
+
+### Minor Changes
+
+- fix(desktop): make inline code in transcripts read as part of the text
+- fix(deps): move ws onto 8.23.4 (GHSA-25QV-J4H4-X525, GHSA-8862-65X6-997W, GHSA-RX28-C24H-X234, GHSA-W7P6-25GG-JPPR)
+
 ## 2.139.0
 
 ### Minor Changes
