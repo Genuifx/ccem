@@ -72,7 +72,7 @@ import {
   deleteEnvironmentWithAuthority,
   renameEnvironmentWithAuthority,
 } from './environmentMutations.js';
-import { getDailyModelUsage, getUsageStats, getUsageStatsFromCache } from './usage.js';
+import { getDailyModelUsage, getUsageStats, getUsageStatsFromCache, usageDateRange } from './usage.js';
 import { runSetupInit } from './setup.js';
 import type { UsageStats } from '@ccem/core';
 import {
@@ -1628,13 +1628,14 @@ program
   .description('显示使用统计并刷新缓存')
   .option('--offline', '跳过联网更新价格，使用本地缓存或内置价格估算费用')
   .option('--model <name>', '按报表中的模型名精确筛选，合并同名日期版本')
+  .option('--days <N>', '统计含今天在内的最近 N 个本地自然日，不能与 --since 或 --until 同用')
   .option('--since <YYYY-MM-DD>', '从指定本地日期开始统计（含当天）')
   .option('--until <YYYY-MM-DD>', '统计至指定本地日期（含当天）')
   .option('--daily-models', '按本地日期和模型列出用量及估算费用')
   .option('--json', '以 JSON 格式输出')
   .action(async function(this: any) {
     const opts = this.opts();
-    const options = { offline: opts.offline, model: opts.model, since: opts.since, until: opts.until };
+    const options = { offline: opts.offline, model: opts.model, ...usageDateRange(opts) };
     if (opts.dailyModels) {
       const rows = await getDailyModelUsage(options);
       console.log(opts.json ? JSON.stringify(rows, null, 2) : renderDailyModelUsage(rows));
@@ -1645,7 +1646,7 @@ program
       console.log(JSON.stringify(stats, null, 2));
     } else {
       if (stats) {
-        const range = opts.since || opts.until ? `${opts.since ?? '…'} – ${opts.until ?? '…'}` : undefined;
+        const range = options.since || options.until ? `${options.since ?? '…'} – ${options.until ?? '…'}` : undefined;
         console.log(renderUsageDetail(stats, range));
       } else {
         console.log(chalk.yellow('No usage data available'));

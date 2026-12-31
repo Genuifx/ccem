@@ -97,6 +97,22 @@ let pricesCache: Record<string, ModelPrice> | null = null;
 
 type UsageOptions = { offline?: boolean; model?: string; since?: string; until?: string };
 
+export function usageDateRange(
+  { days, since, until }: { days?: string; since?: string; until?: string },
+  now = new Date(),
+) {
+  if (days === undefined) return { since, until };
+  if (since !== undefined || until !== undefined) {
+    throw new Error('--days 不能与 --since 或 --until 同时使用');
+  }
+  const start = new Date(now);
+  start.setDate(start.getDate() - Number(days) + 1);
+  if (!/^[1-9][0-9]*$/.test(days) || !Number.isFinite(start.getTime()) || start.getFullYear() < 1000) {
+    throw new Error('--days 需要有效范围内的正整数');
+  }
+  return { since: localDateKey(start), until: localDateKey(now) };
+}
+
 export async function loadPrices({ offline }: UsageOptions = {}): Promise<Record<string, ModelPrice>> {
   if (offline) return loadLocalPrices();
   if (pricesCache) return pricesCache;

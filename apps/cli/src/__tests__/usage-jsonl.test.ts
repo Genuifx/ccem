@@ -76,6 +76,24 @@ describe('JSONL usage accounting', () => {
     await vi.waitFor(() => expect(usage.getUsageStatsFromCache()?.total.inputTokens).toBeGreaterThan(0));
   }
 
+  it('counts local calendar days including today across year and leap day boundaries', () => {
+    expect(usage.usageDateRange({ days: '7' }, new Date(2026, 0, 1, 0, 5)))
+      .toEqual({ since: '2025-12-26', until: '2026-01-01' });
+    expect(usage.usageDateRange({ days: '2' }, new Date(2024, 2, 1, 23, 55)))
+      .toEqual({ since: '2024-02-29', until: '2024-03-01' });
+    expect(usage.usageDateRange({ days: '1' }, new Date(2026, 2, 8)))
+      .toEqual({ since: '2026-03-08', until: '2026-03-08' });
+  });
+
+  it('rejects invalid day counts and conflicting date filters', () => {
+    for (const days of ['', '0', '-2', '1.5', '7d', '1e3', '999999999']) {
+      expect(() => usage.usageDateRange({ days })).toThrow('--days');
+    }
+    for (const flag of ['since', 'until']) {
+      expect(() => usage.usageDateRange({ days: '7', [flag]: '2026-01-01' })).toThrow('--days');
+    }
+  });
+
   it('includes both local dates in both reports without trimming cached history', async () => {
     const rows = [
       new Date(2024, 1, 28, 23, 59, 59, 999), new Date(2024, 1, 29),
