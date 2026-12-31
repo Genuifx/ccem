@@ -88,7 +88,8 @@ export default {
       },
       fontFamily: {
         sans: ['Inter', '-apple-system', 'BlinkMacSystemFont', 'Segoe UI', 'sans-serif'],
-        mono: ['JetBrains Mono', 'SF Mono', 'Cascadia Code', 'monospace'],
+        // WebKit only exposes SF Mono through ui-monospace; without it macOS falls back to Courier.
+        mono: ['JetBrains Mono', 'ui-monospace', 'SF Mono', 'Cascadia Code', 'Menlo', 'monospace'],
       },
       fontSize: {
         '2xs': ['0.625rem', { lineHeight: '0.875rem' }],

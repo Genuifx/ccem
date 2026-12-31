@@ -24,7 +24,7 @@ type RenderStatus = 'pending' | 'ready' | 'error';
 const CONTAINER_ANCESTOR_SELECTOR =
   '.workspace-msg-virtualized, [data-ccem-markdown-preview], [data-workspace-transcript-column]';
 
-const CODE_FONT_FAMILY = "'JetBrains Mono', 'SF Mono', 'Cascadia Code', monospace";
+const CODE_FONT_FAMILY = "'JetBrains Mono', ui-monospace, 'SF Mono', 'Cascadia Code', Menlo, monospace";
 
 function formatErrorSummary(error: unknown): string {
   const raw = error instanceof Error ? error.message : String(error ?? '');

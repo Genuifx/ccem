@@ -401,7 +401,7 @@
 .ccem-source {
   padding-block: 0.75rem 1.5rem;
   color: hsl(var(--foreground) / 0.9);
-  font-family: 'JetBrains Mono', 'SF Mono', 'Cascadia Code', monospace;
+  font-family: 'JetBrains Mono', ui-monospace, 'SF Mono', 'Cascadia Code', Menlo, monospace;
   font-size: 0.75rem;
   line-height: 1.65;
   overflow-wrap: anywhere;

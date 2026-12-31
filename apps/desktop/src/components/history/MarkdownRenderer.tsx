@@ -77,7 +77,7 @@ const CODE_BLOCK_METRICS = {
   reading: { padding: '0.875rem 1rem', fontSize: '0.78125rem', lineHeight: '1.65' },
 } as const;
 /** Matches the app's Tailwind `font-mono` stack (tailwind.config.js). */
-const CODE_FONT_FAMILY = "'JetBrains Mono', 'SF Mono', 'Cascadia Code', monospace";
+const CODE_FONT_FAMILY = "'JetBrains Mono', ui-monospace, 'SF Mono', 'Cascadia Code', Menlo, monospace";
 
 let syntaxLanguagesRegistered = false;
 
@@ -558,7 +558,6 @@ function getMarkdownComponents(
     return cached;
   }
   const isUser = variant === 'user';
-  const isReadingCode = codeTone === 'reading';
   const components: Components = {
           // Headings
           h1: ({ children }) => (
@@ -651,18 +650,15 @@ function getMarkdownComponents(
               );
             }
 
-            // Inline code
+            // Inline code — set apart by typeface alone. Agent replies often carry a
+            // dozen identifiers per paragraph, where chips drown out the prose.
+            // Color and weight inherit, so code inside links, headings and quotes fits in.
             return (
               <code className={cn(
-                'box-decoration-clone break-words rounded-[5px] px-1.5 py-[0.125rem] text-[12.5px] font-mono leading-[1.55]',
-                isUser
-                  ? 'bg-white/20 text-inherit'
-                  : isReadingCode
-                    ? 'border border-[color:var(--workspace-reading-inline-border)] bg-[var(--workspace-reading-inline-bg)] text-[color:var(--workspace-reading-inline-text)]'
-                    : 'bg-muted text-primary'
-              )}>
-                {children}
-              </code>
+                'font-mono text-[0.9em]',
+                // Keep short tokens whole: `--bare` otherwise wraps after its first dash.
+                codeString.length <= 24 ? 'whitespace-nowrap' : 'break-words'
+              )}>{children}</code>
             );
           },
 
