@@ -1,5 +1,16 @@
 # ccem
 
+## 2.141.0
+
+### Minor Changes
+
+- feat(desktop): archive whole projects and multi-selections from the sidebar
+- feat(cli): report usage for the last N local days
+
+### Patch Changes
+
+- fix(cli): exclude future dates from today and week-to-date usage
+
 ## 2.140.0
 
 ### Minor Changes
