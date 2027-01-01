@@ -1025,6 +1025,94 @@ test('ProjectTree archives a row from its hover button and a project batch from 
   assert.deepEqual(archiveCalls.at(-1).slice().sort(), ['stale-a', 'stale-b']);
 });
 
+test('ProjectTree archives several projects at once from a multi-selection', async (t) => {
+  const { dom } = installDom();
+  const { harness, tempDir } = await importProjectTreeHarness();
+  const container = document.querySelector('#root');
+  let mounted;
+  t.after(async () => {
+    await mounted?.unmount();
+    dom.window.close();
+    await fs.rm(tempDir, { recursive: true, force: true });
+    await stopEsbuild();
+  });
+
+  const now = Date.now();
+  const names = ['a', 'b', 'c', 'd'];
+  const archiveCalls = [];
+  mounted = await harness.mountProjectTree(container, {
+    historySessions: names.map((name, index) => historySession({
+      id: `s-${name}`, timestamp: now - index * 1000, project: `/work/${name}`, projectName: name,
+    })),
+    liveEntries: [],
+    onSelect: () => {},
+    onArchiveSessions: async (targets) => {
+      archiveCalls.push(targets.map((session) => session.id).sort());
+    },
+  });
+
+  const header = (name) => container.querySelector(
+    `[data-project-motion-key="project:main:/work/${name}"] [data-project-toggle]`,
+  );
+  const press = (name, init = {}) => mounted.dispatch(
+    header(name), new window.MouseEvent('click', { bubbles: true, cancelable: true, ...init }),
+  );
+  const openMenu = async (element) => {
+    await mounted.dispatch(element, new window.MouseEvent('contextmenu', { bubbles: true, clientX: 5, clientY: 5 }));
+    return (label) => Array.from(document.querySelectorAll('[role="menuitem"]'))
+      .find((item) => item.textContent.includes(label));
+  };
+  const bar = () => container.querySelector('[data-testid="project-selection-bar"]');
+  const escape = () => mounted.dispatch(
+    document.body, new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }),
+  );
+
+  // A fresh one-session project can be archived outright.
+  let item = await openMenu(header('d'));
+  assert.match(item('归档全部会话').textContent, /（1）/);
+  assert.equal(item('归档 7 天前的会话'), undefined);
+  await mounted.click(item('归档全部会话'));
+  assert.deepEqual(archiveCalls.at(-1), ['s-d']);
+
+  // Cmd+click starts selecting without expanding; plain clicks then toggle.
+  const expandedBefore = header('a').getAttribute('aria-expanded');
+  await press('a', { metaKey: true });
+  assert.equal(header('a').getAttribute('aria-pressed'), 'true');
+  assert.equal(header('a').getAttribute('aria-expanded'), expandedBefore);
+  await press('b');
+  assert.match(bar().textContent, /已选 2 个项目/);
+  await press('b');
+  assert.match(bar().textContent, /已选 1 个项目/);
+
+  // Escape leaves selection mode and restores the normal click.
+  await escape();
+  assert.equal(bar(), null);
+  await press('a');
+  assert.notEqual(header('a').getAttribute('aria-expanded'), expandedBefore);
+
+  // Shift+click takes the range; the menu on a selected project covers it all.
+  await press('a', { metaKey: true });
+  await press('c', { shiftKey: true });
+  assert.match(bar().textContent, /已选 3 个项目/);
+  item = await openMenu(header('b'));
+  await mounted.click(item('归档全部会话'));
+  assert.deepEqual(archiveCalls.at(-1), ['s-a', 's-b', 's-c']);
+  assert.equal(bar(), null);
+
+  // The menu entry is the discoverable way in; the bar archives the same set.
+  item = await openMenu(header('b'));
+  await mounted.click(item('选择多个项目'));
+  await press('c');
+  await mounted.click(bar().querySelector('button'));
+  assert.deepEqual(archiveCalls.at(-1), ['s-b', 's-c']);
+
+  // A time bucket archives everything it holds.
+  await mounted.click(container.querySelector('[aria-label="按时间排序"]'));
+  item = await openMenu(container.querySelector('[data-recent-bucket] button[aria-expanded]'));
+  await mounted.click(item('归档全部会话'));
+  assert.ok(archiveCalls.at(-1).length > 0);
+});
+
 test('ProjectTree expands only the focused workspace project by default when focusedProjectPath is supplied', async (t) => {
   const { dom } = installDom();
   const { harness, tempDir } = await importProjectTreeHarness();

@@ -47,8 +47,9 @@ test('bulk archive offers stale and done sessions but protects pinned or running
     session('running-done', { taskStage: 'done' }),
   ];
   const protectedIds = new Set(['pinned-stale', 'running-done']);
-  const { stale, done } = selectBulkArchiveCandidates(sessions, (item) => protectedIds.has(item.id), NOW);
+  const { all, stale, done } = selectBulkArchiveCandidates(sessions, (item) => protectedIds.has(item.id), NOW);
 
+  assert.deepEqual(all.map((item) => item.id), ['fresh', 'stale', 'edge', 'done']);
   assert.deepEqual(stale.map((item) => item.id), ['stale', 'edge']);
   assert.deepEqual(done.map((item) => item.id), ['done']);
 });

@@ -65,6 +65,7 @@ import {
   type SessionOrigin,
 } from './workspaceSidebarGrouping';
 import { selectBulkArchiveCandidates } from './sessionArchive';
+import { ProjectSelectionBar, useProjectSelection } from './projectSelection';
 import { WorkspaceArchivedSessions } from './WorkspaceArchivedSessions';
 
 interface ProjectTreeProps {
@@ -986,6 +987,9 @@ export const ProjectTree = memo(function ProjectTree({
     [projectOrder, stableSidebarNodes]
   );
 
+  const projectSelection = useProjectSelection(projectNodes);
+  const clearProjectSelection = projectSelection.clear;
+
   // Fixed groups always follow the projects in their canonical order.
   const groupNodes = useMemo(
     () => stableSidebarNodes.filter((node) => node.kind === 'group'),
@@ -1110,6 +1114,7 @@ export const ProjectTree = memo(function ProjectTree({
     () => recentBuckets.map((bucket) => ({
       ...bucket,
       totalCount: bucket.sessions.length,
+      allSessions: bucket.sessions,
       sessions: selectVisibleProjectSessions(
         bucket.sessions,
         recentBucketVisibleCount[bucket.id] ?? RECENT_BUCKET_PAGE_SIZE,
@@ -1664,7 +1669,7 @@ export const ProjectTree = memo(function ProjectTree({
               if (e.key === 'Escape') setEditingKey(null);
             }}
             onBlur={() => setEditingKey(null)}
-            className="h-5 text-[12px] bg-transparent outline-none border-b border-primary/40 flex-1 min-w-0"
+            className="h-5 select-text text-[12px] bg-transparent outline-none border-b border-primary/40 flex-1 min-w-0"
           />
         </div>
       );
@@ -2017,6 +2022,10 @@ export const ProjectTree = memo(function ProjectTree({
     togglePinnedSession,
   ]);
 
+  const selectedArchivable = projectSelection.isActive
+    ? projectActions.getArchiveCandidates?.(projectSelection.nodes.flatMap((node) => node.sessions)).all ?? []
+    : [];
+
   // Collapsed hides the list entirely; the toggle lives in the workspace top bar.
   // Returning after the hooks keeps expanded projects and scroll state mounted.
   if (collapsed) return null;
@@ -2025,7 +2034,7 @@ export const ProjectTree = memo(function ProjectTree({
     <div
       ref={treeMotionRef}
       style={width ? { width } : undefined}
-      className="relative flex w-[clamp(220px,30vw,280px)] shrink-0 flex-col bg-sidebar"
+      className="relative flex w-[clamp(220px,30vw,280px)] shrink-0 select-none flex-col bg-sidebar"
     >
       <div
         data-ccem-workspace-sidebar-resize-handle="true"
@@ -2055,7 +2064,10 @@ export const ProjectTree = memo(function ProjectTree({
             <TooltipTrigger asChild>
               <button
                 type="button"
-                onClick={toggleSortMode}
+                onClick={() => {
+                  clearProjectSelection();
+                  toggleSortMode();
+                }}
                 aria-label={sortMode === 'project' ? t('workspace.sortByTime') : t('workspace.sortByProject')}
                 aria-pressed={sortMode === 'recent'}
                 className={cn(
@@ -2125,6 +2137,7 @@ export const ProjectTree = memo(function ProjectTree({
         pinnedSessionsCount={pinnedSessions.length}
         projectActions={projectActions}
         projectNodes={projectNodes}
+        projectSelection={projectSelection}
         recentBuckets={sortMode === 'recent' ? visibleRecentBuckets : undefined}
         recentTotalCount={sortMode === 'recent' ? recentPartition.timeline.length : undefined}
         collapsedRecentBucketIds={sortMode === 'recent' ? collapsedRecentBucketIds : undefined}
@@ -2140,7 +2153,19 @@ export const ProjectTree = memo(function ProjectTree({
         t={t}
       />
 
-      {/* Footer: stats + archived sessions */}
+      {/* Footer: bulk actions while selecting, otherwise stats + archived sessions */}
+      {projectSelection.isActive ? (
+        <ProjectSelectionBar
+          projectCount={projectSelection.nodes.length}
+          sessionCount={selectedArchivable.length}
+          onArchive={onArchiveSessions ? () => {
+            archiveSessions(selectedArchivable);
+            clearProjectSelection();
+          } : undefined}
+          onClear={clearProjectSelection}
+          t={t}
+        />
+      ) : (
       <div className="shrink-0 flex items-center gap-1 border-t border-border-subtle/30 px-2 py-1.5">
         {totalSessions > 0 && (
           <span className="min-w-0 flex-1 truncate px-1 text-2xs tabular-nums text-muted-foreground/60">
@@ -2159,6 +2184,7 @@ export const ProjectTree = memo(function ProjectTree({
           />
         )}
       </div>
+      )}
     </div>
   );
 });

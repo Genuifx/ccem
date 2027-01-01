@@ -1,19 +1,23 @@
-import { memo } from 'react';
+import { memo, useState } from 'react';
 import type { ReactNode } from 'react';
 import {
   Archive,
   Bot,
+  CheckCircle2,
   ChevronRight,
   ChevronsUp,
+  Circle,
   FlaskConical,
   FolderClosed,
   FolderOpen,
   Layers3,
+  ListChecks,
   MessageSquare,
   RefreshCw,
   RotateCcw,
   SquarePen,
   Timer,
+  X,
   type LucideIcon,
 } from '@/lib/lucide-react';
 import { cn } from '@/lib/utils';
@@ -23,7 +27,9 @@ import {
   ContextMenu,
   ContextMenuContent,
   ContextMenuItem,
+  ContextMenuLabel,
   ContextMenuSeparator,
+  ContextMenuShortcut,
   ContextMenuTrigger,
 } from '@/components/ui/context-menu';
 import type { HistorySessionItem } from '@/features/conversations/types';
@@ -33,6 +39,7 @@ import {
   type RecentSessionBucket,
   type SidebarGroupId,
 } from './workspaceProjectTreeModel';
+import type { ProjectSelection } from './projectSelection';
 import type { BulkArchiveCandidates } from './sessionArchive';
 
 export const PROJECT_TREE_PAGE_SIZE = 6;
@@ -54,7 +61,7 @@ type ProjectActionCallbacks = {
   onArchiveSessions: (sessions: HistorySessionItem[]) => void;
 };
 
-function ProjectArchiveMenuItems({
+function ArchiveMenuItems({
   actions,
   sessions,
   t,
@@ -66,22 +73,105 @@ function ProjectArchiveMenuItems({
   // Rendered only while the context menu is open, so candidates are fresh.
   const candidates = actions.getArchiveCandidates?.(sessions);
   if (!candidates) return null;
+  const { all, stale, done } = candidates;
+  const item = (labelKey: string, targets: HistorySessionItem[]) => (
+    <ContextMenuItem
+      disabled={targets.length === 0}
+      onClick={() => actions.onArchiveSessions(targets)}
+    >
+      <Archive className="mr-2 h-3.5 w-3.5" />
+      {t(labelKey).replace('{count}', String(targets.length))}
+    </ContextMenuItem>
+  );
+  // The narrower choices only appear when they would archive something else.
   return (
     <>
+      {item('workspace.archiveAllSessions', all)}
+      {stale.length > 0 && stale.length < all.length && item('workspace.archiveStaleSessions', stale)}
+      {done.length > 0 && done.length < all.length && item('workspace.archiveDoneSessions', done)}
+    </>
+  );
+}
+
+/** Menu for a header whose only actions are bulk archiving. */
+function ArchiveContextMenu({
+  actions,
+  sessions,
+  t,
+  children,
+}: {
+  actions: ProjectActionCallbacks;
+  sessions: HistorySessionItem[];
+  t: (key: string) => string;
+  children: ReactNode;
+}) {
+  if (!actions.getArchiveCandidates) return children;
+  return (
+    <ContextMenu>
+      <ContextMenuTrigger asChild>{children}</ContextMenuTrigger>
+      <ContextMenuContent className="w-56">
+        <ArchiveMenuItems actions={actions} sessions={sessions} t={t} />
+      </ContextMenuContent>
+    </ContextMenu>
+  );
+}
+
+/**
+ * Mounted once per menu opening. Keeping the selection it opened with stops the
+ * items from swapping under the closing animation when an action changes it.
+ */
+function ProjectMenuItems({
+  selection,
+  children,
+  ...rest
+}: {
+  actions: ProjectActionCallbacks;
+  /** Set when the header belongs to the current multi-selection. */
+  selection: ProjectSelection | null;
+  t: (key: string) => string;
+  children: ReactNode;
+}) {
+  const [openedWith] = useState(selection);
+  return openedWith ? <SelectionMenuItems selection={openedWith} {...rest} /> : children;
+}
+
+/** Menu for a header inside the current multi-selection: acts on all of it. */
+function SelectionMenuItems({
+  actions,
+  selection,
+  t,
+}: {
+  actions: ProjectActionCallbacks;
+  selection: ProjectSelection;
+  t: (key: string) => string;
+}) {
+  const sessions = selection.nodes.flatMap((node) => node.sessions);
+  const archiveActions: ProjectActionCallbacks = {
+    ...actions,
+    onArchiveSessions: (targets) => {
+      actions.onArchiveSessions(targets);
+      selection.clear();
+    },
+  };
+  return (
+    <>
+      <ContextMenuLabel className="text-xs font-medium text-muted-foreground">
+        {t('workspace.selectedProjects').replace('{count}', String(selection.nodes.length))}
+      </ContextMenuLabel>
+      <ArchiveMenuItems actions={archiveActions} sessions={sessions} t={t} />
       <ContextMenuSeparator />
       <ContextMenuItem
-        disabled={candidates.stale.length === 0}
-        onClick={() => actions.onArchiveSessions(candidates.stale)}
+        onClick={() => {
+          for (const node of selection.nodes) actions.onMarkTemporary(node.project);
+          selection.clear();
+        }}
       >
-        <Archive className="mr-2 h-3.5 w-3.5" />
-        {t('workspace.archiveStaleSessions').replace('{count}', String(candidates.stale.length))}
+        <FlaskConical className="mr-2 h-3.5 w-3.5" />
+        {t('workspace.markProjectTemporary')}
       </ContextMenuItem>
-      <ContextMenuItem
-        disabled={candidates.done.length === 0}
-        onClick={() => actions.onArchiveSessions(candidates.done)}
-      >
-        <Archive className="mr-2 h-3.5 w-3.5" />
-        {t('workspace.archiveDoneSessions').replace('{count}', String(candidates.done.length))}
+      <ContextMenuItem onClick={selection.clear}>
+        <X className="mr-2 h-3.5 w-3.5" />
+        {t('workspace.clearSelection')}
       </ContextMenuItem>
     </>
   );
@@ -135,7 +225,11 @@ const RECENT_BUCKET_LABEL_KEYS = {
   older: 'workspace.recentOlder',
 } as const;
 
+/** `sessions` is the visible page; `allSessions` is the whole bucket. */
+type PagedRecentBucket = RecentSessionBucket & { totalCount: number; allSessions: HistorySessionItem[] };
+
 export const RecentSessionsSection = memo(function RecentSessionsSection({
+  actions,
   buckets,
   collapsedBucketIds,
   onToggleBucket,
@@ -144,7 +238,8 @@ export const RecentSessionsSection = memo(function RecentSessionsSection({
   renderSessionRow,
   t,
 }: {
-  buckets: Array<RecentSessionBucket & { totalCount: number }>;
+  actions: ProjectActionCallbacks;
+  buckets: PagedRecentBucket[];
   collapsedBucketIds?: ReadonlySet<RecentSessionBucket['id']>;
   onToggleBucket?: (bucketId: RecentSessionBucket['id']) => void;
   onLoadMoreBucket: (bucketId: RecentSessionBucket['id']) => void;
@@ -160,25 +255,27 @@ export const RecentSessionsSection = memo(function RecentSessionsSection({
         const canCollapse = bucket.sessions.length > RECENT_BUCKET_PAGE_SIZE;
         return (
           <div key={bucket.id} data-recent-bucket={bucket.id} className="mt-3.5 first:mt-0.5 px-1">
-            <button
-              type="button"
-              onClick={() => onToggleBucket?.(bucket.id)}
-              aria-expanded={!isCollapsed}
-              className="group/bucket flex h-6 w-full items-center gap-1.5 rounded-md px-2 text-left transition-colors duration-150 hover:bg-muted/45"
-            >
-              <ChevronRight
-                className={cn(
-                  'h-3 w-3 shrink-0 text-muted-foreground/50 transition-transform duration-150 group-hover/bucket:text-foreground/75',
-                  !isCollapsed && 'rotate-90',
-                )}
-              />
-              <span className="text-[11px] font-semibold text-muted-foreground/85 group-hover/bucket:text-foreground">
-                {t(RECENT_BUCKET_LABEL_KEYS[bucket.id])}
-              </span>
-              <span className="ml-auto text-[10px] tabular-nums text-muted-foreground/55">
-                {bucket.totalCount}
-              </span>
-            </button>
+            <ArchiveContextMenu actions={actions} sessions={bucket.allSessions} t={t}>
+              <button
+                type="button"
+                onClick={() => onToggleBucket?.(bucket.id)}
+                aria-expanded={!isCollapsed}
+                className="group/bucket flex h-6 w-full items-center gap-1.5 rounded-md px-2 text-left transition-colors duration-150 hover:bg-muted/45"
+              >
+                <ChevronRight
+                  className={cn(
+                    'h-3 w-3 shrink-0 text-muted-foreground/50 transition-transform duration-150 group-hover/bucket:text-foreground/75',
+                    !isCollapsed && 'rotate-90',
+                  )}
+                />
+                <span className="text-[11px] font-semibold text-muted-foreground/85 group-hover/bucket:text-foreground">
+                  {t(RECENT_BUCKET_LABEL_KEYS[bucket.id])}
+                </span>
+                <span className="ml-auto text-[10px] tabular-nums text-muted-foreground/55">
+                  {bucket.totalCount}
+                </span>
+              </button>
+            </ArchiveContextMenu>
             {!isCollapsed && (
               <>
                 <div className="mt-0.5 pr-0.5">
@@ -234,6 +331,7 @@ export const ProjectTreeContent = memo(function ProjectTreeContent({
   pinnedSessionsCount,
   projectActions,
   projectNodes,
+  projectSelection,
   recentBuckets,
   recentTotalCount,
   collapsedRecentBucketIds,
@@ -261,8 +359,9 @@ export const ProjectTreeContent = memo(function ProjectTreeContent({
   pinnedSessionsCount: number;
   projectActions: ProjectActionCallbacks;
   projectNodes: ProjectNode[];
+  projectSelection: ProjectSelection;
   /** When defined, the tree renders time-bucketed flat groups instead of project groups. */
-  recentBuckets?: Array<RecentSessionBucket & { totalCount: number }>;
+  recentBuckets?: PagedRecentBucket[];
   recentTotalCount?: number;
   collapsedRecentBucketIds?: ReadonlySet<RecentSessionBucket['id']>;
   onToggleRecentBucket?: (bucketId: RecentSessionBucket['id']) => void;
@@ -297,6 +396,8 @@ export const ProjectTreeContent = memo(function ProjectTreeContent({
     const overrideKey = groupId ? undefined : getProjectOverrideKey(node.project);
     const createPath = groupId ? undefined : node.createPath;
     const isFocused = !groupId && focusedProject === node.project;
+    const isInSelection = !groupId && projectSelection.has(node.project);
+    const isSelectable = !groupId && projectSelection.isActive;
     const showHeaderCount = Boolean(groupId) || !isExpanded;
 
     // Projects and groups share one header vocabulary; the icon and the
@@ -306,19 +407,32 @@ export const ProjectTreeContent = memo(function ProjectTreeContent({
       <div
         className={cn(
           'group/project relative mx-1.5 flex items-center gap-2 rounded-md px-2 py-1.5 transition-colors duration-150',
-          'hover:bg-muted/50',
+          isInSelection ? 'bg-primary/[0.08]' : 'hover:bg-muted/50',
         )}
       >
         <button
           type="button"
           data-project-toggle="true"
-          onClick={() => toggleProject(node.project)}
+          onClick={(event) => {
+            if (!groupId && event.shiftKey) {
+              projectSelection.extendTo(node.project);
+            } else if (!groupId && (projectSelection.isActive || event.metaKey || event.ctrlKey)) {
+              projectSelection.toggle(node.project);
+            } else {
+              toggleProject(node.project);
+            }
+          }}
           aria-expanded={isExpanded}
+          aria-pressed={isSelectable ? isInSelection : undefined}
           title={createPath}
           className="flex min-w-0 flex-1 items-center gap-2 text-left"
         >
           {GroupIcon ? (
             <GroupIcon className="h-4 w-4 shrink-0 text-muted-foreground/80" />
+          ) : isInSelection ? (
+            <CheckCircle2 className="h-4 w-4 shrink-0 text-primary" />
+          ) : isSelectable ? (
+            <Circle className="h-4 w-4 shrink-0 text-muted-foreground/50" />
           ) : isExpanded ? (
             <FolderOpen className={cn('h-4 w-4 shrink-0', isFocused ? 'text-primary' : 'text-foreground/80')} />
           ) : (
@@ -338,14 +452,14 @@ export const ProjectTreeContent = memo(function ProjectTreeContent({
             <span
               className={cn(
                 'shrink-0 text-[10px] tabular-nums text-muted-foreground/55 transition-opacity duration-150',
-                createPath && onCreateForProject && 'group-hover/project:opacity-0',
+                createPath && onCreateForProject && !isSelectable && 'group-hover/project:opacity-0',
               )}
             >
               {node.sessions.length}
             </span>
           )}
         </button>
-        {createPath && onCreateForProject && (
+        {createPath && onCreateForProject && !isSelectable && (
           <Tooltip>
             <TooltipTrigger asChild>
               <button
@@ -385,26 +499,38 @@ export const ProjectTreeContent = memo(function ProjectTreeContent({
         <ContextMenu>
           <ContextMenuTrigger asChild>{header}</ContextMenuTrigger>
           <ContextMenuContent className="w-56">
-            {!groupId && (
-              <>
-                <ContextMenuItem onClick={() => projectActions.onMarkTemporary(node.project)}>
-                  <FlaskConical className="mr-2 h-3.5 w-3.5" />
-                  {t('workspace.markProjectTemporary')}
-                </ContextMenuItem>
-                {overrideKey && (
-                  <ContextMenuItem onClick={() => projectActions.onResetProjectClassification(overrideKey)}>
-                    <RotateCcw className="mr-2 h-3.5 w-3.5" />
-                    {t('workspace.resetProjectClassification')}
+            <ProjectMenuItems
+              actions={projectActions}
+              selection={isInSelection ? projectSelection : null}
+              t={t}
+            >
+              <ArchiveMenuItems actions={projectActions} sessions={node.sessions} t={t} />
+              {projectActions.getArchiveCandidates && <ContextMenuSeparator />}
+              {!groupId && (
+                <>
+                  <ContextMenuItem onClick={() => projectSelection.toggle(node.project)}>
+                    <ListChecks className="mr-2 h-3.5 w-3.5" />
+                    {t('workspace.selectProjects')}
+                    <ContextMenuShortcut>{t('workspace.splitShortcut')}</ContextMenuShortcut>
                   </ContextMenuItem>
-                )}
-                <ContextMenuSeparator />
-              </>
-            )}
-            <ContextMenuItem onClick={projectActions.onOrganizeSidebar}>
-              <RefreshCw className="mr-2 h-3.5 w-3.5" />
-              {t('workspace.organizeSidebar')}
-            </ContextMenuItem>
-            <ProjectArchiveMenuItems actions={projectActions} sessions={node.sessions} t={t} />
+                  <ContextMenuSeparator />
+                  <ContextMenuItem onClick={() => projectActions.onMarkTemporary(node.project)}>
+                    <FlaskConical className="mr-2 h-3.5 w-3.5" />
+                    {t('workspace.markProjectTemporary')}
+                  </ContextMenuItem>
+                  {overrideKey && (
+                    <ContextMenuItem onClick={() => projectActions.onResetProjectClassification(overrideKey)}>
+                      <RotateCcw className="mr-2 h-3.5 w-3.5" />
+                      {t('workspace.resetProjectClassification')}
+                    </ContextMenuItem>
+                  )}
+                </>
+              )}
+              <ContextMenuItem onClick={projectActions.onOrganizeSidebar}>
+                <RefreshCw className="mr-2 h-3.5 w-3.5" />
+                {t('workspace.organizeSidebar')}
+              </ContextMenuItem>
+            </ProjectMenuItems>
           </ContextMenuContent>
         </ContextMenu>
 
@@ -467,6 +593,7 @@ export const ProjectTreeContent = memo(function ProjectTreeContent({
             {isRecentMode ? (
               hasPrimaryContent && (
                 <RecentSessionsSection
+                  actions={projectActions}
                   buckets={recentBuckets ?? []}
                   collapsedBucketIds={collapsedRecentBucketIds}
                   onToggleBucket={onToggleRecentBucket}
@@ -487,29 +614,31 @@ export const ProjectTreeContent = memo(function ProjectTreeContent({
                 {directGroupNodes.map((node) => renderProjectNode(node, 'group'))}
                 {backgroundGroupNodes.length > 0 && (
                   <div className="mt-1 first:mt-0">
-                    <button
-                      type="button"
-                      data-sidebar-background-toggle="true"
-                      aria-expanded={backgroundGroupsExpanded}
-                      onClick={onToggleBackgroundGroups}
-                      className="group/bg relative mx-1.5 flex w-[calc(100%-12px)] items-center gap-2 rounded-md px-2 py-1.5 text-left transition-colors duration-150 hover:bg-muted/50"
-                    >
-                      <Layers3 className="h-4 w-4 shrink-0 text-muted-foreground/75" />
-                      <span className="min-w-0 flex-1 truncate text-[13px] font-medium text-muted-foreground group-hover/bg:text-foreground">
-                        {t('workspace.backgroundGroups')}
-                      </span>
-                      <span className="inline-flex shrink-0 items-center gap-1">
-                        <span className="text-[10px] tabular-nums text-muted-foreground/55">
-                          {backgroundTotalCount}
+                    <ArchiveContextMenu actions={projectActions} sessions={backgroundGroupNodes.flatMap((node) => node.sessions)} t={t}>
+                      <button
+                        type="button"
+                        data-sidebar-background-toggle="true"
+                        aria-expanded={backgroundGroupsExpanded}
+                        onClick={onToggleBackgroundGroups}
+                        className="group/bg relative mx-1.5 flex w-[calc(100%-12px)] items-center gap-2 rounded-md px-2 py-1.5 text-left transition-colors duration-150 hover:bg-muted/50"
+                      >
+                        <Layers3 className="h-4 w-4 shrink-0 text-muted-foreground/75" />
+                        <span className="min-w-0 flex-1 truncate text-[13px] font-medium text-muted-foreground group-hover/bg:text-foreground">
+                          {t('workspace.backgroundGroups')}
                         </span>
-                        <ChevronRight
-                          className={cn(
-                            'h-3 w-3 shrink-0 text-muted-foreground/50 transition-transform duration-150',
-                            backgroundGroupsExpanded && 'rotate-90',
-                          )}
-                        />
-                      </span>
-                    </button>
+                        <span className="inline-flex shrink-0 items-center gap-1">
+                          <span className="text-[10px] tabular-nums text-muted-foreground/55">
+                            {backgroundTotalCount}
+                          </span>
+                          <ChevronRight
+                            className={cn(
+                              'h-3 w-3 shrink-0 text-muted-foreground/50 transition-transform duration-150',
+                              backgroundGroupsExpanded && 'rotate-90',
+                            )}
+                          />
+                        </span>
+                      </button>
+                    </ArchiveContextMenu>
                     {backgroundGroupsExpanded && (
                       <div data-sidebar-background-groups="true" className="mt-0.5 pl-1.5">
                         {backgroundGroupNodes.map((node) => renderProjectNode(node, 'group'))}

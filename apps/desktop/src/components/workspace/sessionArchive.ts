@@ -4,12 +4,14 @@ import type { HistorySessionItem } from '@/features/conversations/types';
 export const STALE_SESSION_MS = 7 * 24 * 60 * 60 * 1000;
 
 export interface BulkArchiveCandidates {
+  /** Every session that may be archived; `stale` and `done` are subsets. */
+  all: HistorySessionItem[];
   stale: HistorySessionItem[];
   done: HistorySessionItem[];
 }
 
 /**
- * Project-level bulk archive candidates. Pinned and running sessions are
+ * Bulk archive candidates. Pinned and running sessions are
  * protected: pinning is an explicit "keep this visible" signal, and a running
  * session would resurface on its next turn anyway.
  */
@@ -18,14 +20,16 @@ export function selectBulkArchiveCandidates(
   isProtected: (session: HistorySessionItem) => boolean,
   now = Date.now(),
 ): BulkArchiveCandidates {
+  const all: HistorySessionItem[] = [];
   const stale: HistorySessionItem[] = [];
   const done: HistorySessionItem[] = [];
   for (const session of sessions) {
     if (isProtected(session)) continue;
+    all.push(session);
     if (now - session.timestamp >= STALE_SESSION_MS) stale.push(session);
     if (session.taskStage === 'done') done.push(session);
   }
-  return { stale, done };
+  return { all, stale, done };
 }
 
 export function filterArchivedSessions(
