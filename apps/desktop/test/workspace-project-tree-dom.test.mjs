@@ -1070,7 +1070,7 @@ test('ProjectTree archives several projects at once from a multi-selection', asy
   // A fresh one-session project can be archived outright.
   let item = await openMenu(header('d'));
   assert.match(item('归档全部会话').textContent, /（1）/);
-  assert.equal(item('归档 7 天前的会话'), undefined);
+  assert.ok(item('归档 7 天前的会话') === undefined);
   await mounted.click(item('归档全部会话'));
   assert.deepEqual(archiveCalls.at(-1), ['s-d']);
 
@@ -1086,7 +1086,7 @@ test('ProjectTree archives several projects at once from a multi-selection', asy
 
   // Escape leaves selection mode and restores the normal click.
   await escape();
-  assert.equal(bar(), null);
+  assert.ok(bar() === null);
   await press('a');
   assert.notEqual(header('a').getAttribute('aria-expanded'), expandedBefore);
 
@@ -1097,7 +1097,7 @@ test('ProjectTree archives several projects at once from a multi-selection', asy
   item = await openMenu(header('b'));
   await mounted.click(item('归档全部会话'));
   assert.deepEqual(archiveCalls.at(-1), ['s-a', 's-b', 's-c']);
-  assert.equal(bar(), null);
+  assert.ok(bar() === null);
 
   // The menu entry is the discoverable way in; the bar archives the same set.
   item = await openMenu(header('b'));
