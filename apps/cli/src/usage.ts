@@ -311,49 +311,7 @@ export function getUsageStatsFromCache(): UsageStats | null {
   const cache = loadCacheSync();
   if (!cache) return null;
 
-  // 从缓存中聚合统计
-  const now = new Date();
-  const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-  const weekStart = new Date(todayStart);
-  weekStart.setDate(weekStart.getDate() - weekStart.getDay());
-
-  const stats: UsageStats = {
-    today: emptyUsage(),
-    week: emptyUsage(),
-    total: emptyUsage(),
-    dailyHistory: {},
-    byModel: {},
-    lastUpdated: now.toISOString(),
-  };
-
-  for (const entry of mergeClaudeUsage(cache.files, CLAUDE_PROJECTS_DIRS)) {
-    const entryTime = new Date(entry.timestamp);
-    const dateKey = localDateKey(entryTime);
-
-    stats.total = mergeUsage(stats.total, entry.usage);
-
-    // Daily History
-    if (!stats.dailyHistory[dateKey]) {
-      stats.dailyHistory[dateKey] = emptyUsage();
-    }
-    stats.dailyHistory[dateKey] = mergeUsage(stats.dailyHistory[dateKey], entry.usage);
-
-    const normalizedModel = normalizeModelName(entry.model);
-    if (!stats.byModel[normalizedModel]) {
-      stats.byModel[normalizedModel] = emptyUsage();
-    }
-    stats.byModel[normalizedModel] = mergeUsage(stats.byModel[normalizedModel], entry.usage);
-
-    if (entryTime >= todayStart) {
-      stats.today = mergeUsage(stats.today, entry.usage);
-    }
-
-    if (entryTime >= weekStart) {
-      stats.week = mergeUsage(stats.week, entry.usage);
-    }
-  }
-
-  return stats;
+  return aggregateUsage(mergeClaudeUsage(cache.files, CLAUDE_PROJECTS_DIRS));
 }
 
 // 保存缓存 (Async)
@@ -610,9 +568,13 @@ export async function getDailyModelUsage(options: UsageOptions = {}): Promise<Da
 }
 
 export async function getUsageStats(signal?: AbortSignal, options: UsageOptions = {}): Promise<UsageStats> {
-  const entries = await loadUsageEntries(options, signal);
+  return aggregateUsage(await loadUsageEntries(options, signal));
+}
+
+function aggregateUsage(entries: FileStatsEntry[]): UsageStats {
   const now = new Date();
   const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  const tomorrow = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
   const weekStart = new Date(todayStart);
   weekStart.setDate(weekStart.getDate() - weekStart.getDay()); // 本周日开始
 
@@ -645,7 +607,9 @@ export async function getUsageStats(signal?: AbortSignal, options: UsageOptions 
     }
     stats.byModel[normalizedModel] = mergeUsage(stats.byModel[normalizedModel], entry.usage);
 
-    // 今日
+    // 保留未来日期的历史明细和总量，但不计入今日和本周累计。
+    if (entryTime >= tomorrow) continue;
+
     if (entryTime >= todayStart) {
       stats.today = mergeUsage(stats.today, entry.usage);
     }

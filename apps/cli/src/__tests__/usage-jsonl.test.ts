@@ -76,6 +76,32 @@ describe('JSONL usage accounting', () => {
     await vi.waitFor(() => expect(usage.getUsageStatsFromCache()?.total.inputTokens).toBeGreaterThan(0));
   }
 
+  it('ends today and week-to-date at the next local midnight, including cached reports', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      vi.setSystemTime(new Date(2026, 11, 31, 12));
+      const dates = [
+        new Date(2026, 11, 26, 23, 59, 59, 999), // Saturday
+        new Date(2026, 11, 27), // Sunday
+        new Date(2026, 11, 31, 23, 59, 59, 999),
+        new Date(2027, 0, 1),
+      ];
+      await writeSession(dates.map((date, i) => ({
+        ...message(String(i)), timestamp: date.toISOString(),
+      })));
+      for (const stats of [await readStats(), usage.getUsageStatsFromCache()!]) {
+        expect(stats.today.inputTokens).toBe(100);
+        expect(stats.week.inputTokens).toBe(200);
+        expect(stats.total.inputTokens).toBe(400);
+        expect(stats.dailyHistory['2027-01-01'].inputTokens).toBe(100);
+      }
+      vi.setSystemTime(new Date(2027, 0, 1));
+      expect(usage.getUsageStatsFromCache()?.week.inputTokens).toBe(300);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('counts local calendar days including today across year and leap day boundaries', () => {
     expect(usage.usageDateRange({ days: '7' }, new Date(2026, 0, 1, 0, 5)))
       .toEqual({ since: '2025-12-26', until: '2026-01-01' });
